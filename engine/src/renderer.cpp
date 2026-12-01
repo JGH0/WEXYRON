@@ -426,6 +426,18 @@ void Renderer::submitRotatedBox(const glm::vec3& center, const glm::vec3& size,
     }
 }
 
+void Renderer::submitOrientedBox(const glm::vec3& center,
+                                 const glm::vec3& axisX, const glm::vec3& axisY,
+                                 const glm::vec3& axisZ,
+                                 const glm::vec3& color, BlendMode mode,
+                                 float alpha) {
+    const BatchId id = inUi_ ? UI_SCRATCH
+        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_ALPHA);
+    pushBoxFaces(id, center, axisX, axisY, axisZ, glm::vec4(color, alpha),
+                 glm::vec4(0.0f, 0.0f, 1.0f, 1.0f), glm::vec4(1.0f),
+                 glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
+}
+
 void Renderer::submitOverlay(const glm::vec3& color, float alpha) {
     // One quad covering the whole visible UI canvas. The bounds come from the
     // canvas <-> pixel mapping computed by setProjection(): the canvas can be

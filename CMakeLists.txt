@@ -96,6 +96,31 @@ if(NOT EXISTS "${SPATIALKIT_DIR}/include/spatialkit/geometry.hpp")
     set(SPATIALKIT_DIR "${CMAKE_SOURCE_DIR}/third_party/spatialkit")
 endif()
 
+# Optional rigid-body module (skphysics) from the same checkout. It is a
+# separate library, so the engine and the game can opt in without pulling the
+# solver into SpatialKit itself.
+set(SPATIALKIT_PHYSICS_DIR "${SPATIALKIT_DIR}/physics")
+if(EXISTS "${SPATIALKIT_PHYSICS_DIR}/src/world.cpp")
+    set(WEXYRON_HAS_SKPHYSICS ON)
+    add_library(skphysics STATIC
+        ${SPATIALKIT_DIR}/src/spatial_grid.cpp
+        ${SPATIALKIT_PHYSICS_DIR}/src/world.cpp
+    )
+    target_include_directories(skphysics PUBLIC
+        ${SPATIALKIT_DIR}/include
+        ${SPATIALKIT_PHYSICS_DIR}/include
+    )
+    target_compile_features(skphysics PUBLIC cxx_std_17)
+    if(MSVC)
+        target_compile_options(skphysics PRIVATE /W4)
+    else()
+        target_compile_options(skphysics PRIVATE -Wall -Wextra)
+    endif()
+else()
+    set(WEXYRON_HAS_SKPHYSICS OFF)
+    message(STATUS "skphysics not found at '${SPATIALKIT_PHYSICS_DIR}'; physics props disabled")
+endif()
+
 # Include directories
 include_directories(
     ${CMAKE_SOURCE_DIR}/include
@@ -109,6 +134,9 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/src/ui
     ${SPATIALKIT_DIR}/include
 )
+if(WEXYRON_HAS_SKPHYSICS)
+    include_directories(${SPATIALKIT_PHYSICS_DIR}/include)
+endif()
 
 # Source files
 set(CORE_SOURCES
@@ -130,6 +158,7 @@ set(SYSTEMS_SOURCES
     src/systems/input.cpp
     src/systems/weapon.cpp
     src/systems/physics.cpp
+    src/systems/physics_props.cpp
     src/systems/enemy.cpp
     src/systems/projectile.cpp
     src/systems/player.cpp
@@ -213,6 +242,9 @@ target_link_libraries(game PRIVATE
     Threads::Threads
     ${PLATFORM_LIBS}
 )
+if(WEXYRON_HAS_SKPHYSICS)
+    target_link_libraries(game PRIVATE skphysics)
+endif()
 if(TARGET glm::glm)
     target_link_libraries(game PRIVATE glm::glm)
 endif()
@@ -246,6 +278,20 @@ else()
     target_compile_options(swept_hit_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME swept_hit_test COMMAND swept_hit_test)
+
+# Regression test for the optional rigid-body module (broad phase + solver).
+if(WEXYRON_HAS_SKPHYSICS)
+    add_executable(physics_world_test
+        tests/physics_world_test.cpp
+    )
+    target_link_libraries(physics_world_test PRIVATE skphysics)
+    if(MSVC)
+        target_compile_options(physics_world_test PRIVATE /W4)
+    else()
+        target_compile_options(physics_world_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME physics_world_test COMMAND physics_world_test)
+endif()
 
 # Set output directories
 set_target_properties(game server swept_hit_test

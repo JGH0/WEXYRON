@@ -37,6 +37,8 @@ struct Vec3 {
     constexpr Vec3() = default;
     constexpr Vec3(float xValue, float yValue, float zValue)
         : x(xValue), y(yValue), z(zValue) {}
+    /// Uniform vector: every component is set to `value`.
+    constexpr explicit Vec3(float value) : x(value), y(value), z(value) {}
 
     constexpr Vec3 operator+(const Vec3& other) const {
         return Vec3(x + other.x, y + other.y, z + other.z);

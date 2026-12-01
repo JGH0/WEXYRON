@@ -21,6 +21,8 @@ the game, open an issue describing the idea and how it would improve gameplay.
 - Blocky animated humanoid enemies/teammates (skinned glTF model) with hit zones
 - Hit zones: head shots deal 2x, body 1x, arms/legs/feet 0.5x; explosions deal fixed damage
 - Physics-based movement and collisions
+- Optional rigid-body sandbox (F8 toggles map colliders + props, F9 throws more;
+  set `WEXYRON_PHYSICS_PROPS=1` to enable it on map load)
 - Enemy AI
 - Map editor with mouse placement, undo/redo, new/open/save dialogs and spawn tools
 - Discord Rich Presence (optional): shows the current mode, map or editor state

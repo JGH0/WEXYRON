@@ -34,6 +34,7 @@
 #include "../systems/physics.hpp"
 #include "../systems/input.hpp"
 #include "../systems/enemy.hpp"
+#include <skphysics/world.hpp>
 #include "../network/network.hpp"
 #include "../game/economy.hpp"
 #include "engine/audio_manager.hpp"
@@ -573,6 +574,17 @@ private:
     
     // Physics system
     Physics physics;
+
+    // Optional rigid-body props (skphysics). F8 toggles a local sandbox:
+    // map blocks become static colliders and a few boxes can be dropped in.
+    // Disabled by default; set WEXYRON_PHYSICS_PROPS=1 to enable on map load.
+    std::unique_ptr<skphysics::PhysicsWorld> physicsProps_;
+    std::unordered_map<std::uint32_t, glm::vec3> physicsPropColors_;
+    bool physicsPropsEnabled_ = false;
+    bool physicsToggleHeld_ = false;
+    bool physicsThrowHeld_ = false;
+    std::uint32_t nextPhysicsPropId_ = 1;
+
     /// Player position
     glm::vec3 playerPos;
     /// Player velocity
@@ -1616,6 +1628,19 @@ private:
      * @param deltaTime Time since last frame
      */
     void updatePlayerPhysics(float deltaTime);
+
+    /// Build the optional rigid-body sandbox from the current map.
+    void initPhysicsProps();
+    /// Step the sandbox and recycle props that fell out of the world.
+    void updatePhysicsProps(float deltaTime);
+    /// Draw the dynamic props as oriented boxes.
+    void renderPhysicsProps();
+    /// Toggle the sandbox (F8) and throw a first burst when enabling it.
+    void togglePhysicsProps();
+    /// Drop one box above the player, aimed slightly forward.
+    void spawnPhysicsProp(const glm::vec3& position, const glm::vec3& velocity);
+    /// Throw a handful of boxes in front of the camera (F9).
+    void throwPhysicsProps();
     
     /**
      * @brief Handle player jumping

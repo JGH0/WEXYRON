@@ -27,7 +27,8 @@ DEPFLAGS = -MMD -MP
 # fast projectiles. Prefer the live checkout next to this repository; fall back
 # to the vendored header snapshot so CI and fresh clones build without it.
 SPATIALKIT_DIR ?= $(if $(wildcard ../Einzelkleinprojekt/spartialkit/include/spatialkit/geometry.hpp),../Einzelkleinprojekt/spartialkit,third_party/spatialkit)
-CPPFLAGS = -I./include -I./include/stb -I./engine/include -I./src -I$(SPATIALKIT_DIR)/include \
+SPATIALKIT_PHYSICS_DIR ?= $(if $(wildcard ../Einzelkleinprojekt/spartialkit/physics/src/world.cpp),../Einzelkleinprojekt/spartialkit/physics,third_party/spatialkit/physics)
+CPPFLAGS = -I./include -I./include/stb -I./engine/include -I./src -I$(SPATIALKIT_DIR)/include -I$(SPATIALKIT_PHYSICS_DIR)/include \
            -I./third_party/discord-rpc/include -I./third_party/rapidjson
 CXXFLAGS = -std=c++17 -Wall $(CPPFLAGS)
 
@@ -95,7 +96,7 @@ SERVER_TARGET = $(BIN_DIR)/server
 
 # Source files
 CORE_SOURCES = $(CORE_DIR)/game.cpp $(CORE_DIR)/game_input.cpp $(CORE_DIR)/game_loop.cpp $(CORE_DIR)/game_gameplay.cpp $(CORE_DIR)/game_hud.cpp $(CORE_DIR)/game_menus.cpp $(CORE_DIR)/game_server.cpp $(CORE_DIR)/game_server_menu.cpp $(CORE_DIR)/game_audio.cpp $(CORE_DIR)/game_editor.cpp $(CORE_DIR)/discord_presence.cpp $(CORE_DIR)/settings.cpp
-SYSTEMS_SOURCES = $(SYSTEMS_DIR)/input.cpp $(SYSTEMS_DIR)/weapon.cpp $(SYSTEMS_DIR)/physics.cpp $(SYSTEMS_DIR)/enemy.cpp $(SYSTEMS_DIR)/projectile.cpp $(SYSTEMS_DIR)/player.cpp $(SYSTEMS_DIR)/game_state.cpp
+SYSTEMS_SOURCES = $(SYSTEMS_DIR)/input.cpp $(SYSTEMS_DIR)/weapon.cpp $(SYSTEMS_DIR)/physics.cpp $(SYSTEMS_DIR)/physics_props.cpp $(SYSTEMS_DIR)/enemy.cpp $(SYSTEMS_DIR)/projectile.cpp $(SYSTEMS_DIR)/player.cpp $(SYSTEMS_DIR)/game_state.cpp
 NETWORK_SOURCES = $(NETWORK_DIR)/network.cpp $(NETWORK_DIR)/server_config.cpp
 GAME_BOT_SOURCES = $(GAME_DIR)/bot.cpp
 LOCAL_BOT_SOURCES = $(GAME_DIR)/local_bots.cpp
@@ -108,6 +109,7 @@ SERVER_SOURCES = server_main.cpp $(NETWORK_SOURCES) $(GAME_BOT_SOURCES) $(SERVER
 GLAD_SOURCES = glad.c
 DISCORD_SOURCES = third_party/discord-rpc/src/discord_rpc.cpp third_party/discord-rpc/src/rpc_connection.cpp third_party/discord-rpc/src/serialization.cpp third_party/discord-rpc/src/discord_register_stub.cpp third_party/discord-rpc/src/connection_unix.cpp
 ENGINE_TEST_SOURCES = engine/tests/engine_smoke_test.cpp
+SKPHYSICS_OBJECTS = $(BUILD_DIR)/skphysics/spatial_grid.o $(BUILD_DIR)/skphysics/world.o
 ALL_SOURCES = $(CORE_SOURCES) $(SYSTEMS_SOURCES) $(NETWORK_SOURCES) $(GAME_BOT_SOURCES) $(UI_SOURCES) $(MAIN_SOURCES)
 
 # Object files
@@ -123,7 +125,7 @@ ENGINE_LIB_OBJECTS = $(addprefix $(BUILD_DIR)/engine_lib/, $(notdir $(ENGINE_LIB
 DISCORD_OBJECTS = $(addprefix $(BUILD_DIR)/discord/, $(notdir $(DISCORD_SOURCES:.cpp=.o)))
 MAIN_OBJECT = $(BUILD_DIR)/main.o
 SERVER_MAIN_OBJECT = $(BUILD_DIR)/server_main.o
-ALL_OBJECTS = $(CORE_OBJECTS) $(SYSTEMS_OBJECTS) $(NETWORK_OBJECTS) $(GAME_BOT_OBJECTS) $(LOCAL_BOT_OBJECTS) $(UI_OBJECTS) $(DISCORD_OBJECTS) $(MAIN_OBJECT)
+ALL_OBJECTS = $(CORE_OBJECTS) $(SYSTEMS_OBJECTS) $(NETWORK_OBJECTS) $(GAME_BOT_OBJECTS) $(LOCAL_BOT_OBJECTS) $(UI_OBJECTS) $(DISCORD_OBJECTS) $(MAIN_OBJECT) $(SKPHYSICS_OBJECTS)
 SERVER_OBJECTS = $(SERVER_MAIN_OBJECT) $(NETWORK_OBJECTS) $(GAME_BOT_OBJECTS) $(SERVER_BOT_OBJECTS)
 
 all: $(TARGET) $(SERVER_TARGET)
@@ -136,6 +138,12 @@ engine-test: $(BIN_DIR)/engine_smoke_test
 
 # Regression test for the continuous (swept) projectile-vs-body detection.
 swept-test: $(BIN_DIR)/swept_hit_test
+
+# Regression test for the optional rigid-body module.
+physics-test: $(BIN_DIR)/physics_world_test
+
+$(BIN_DIR)/physics_world_test: tests/physics_world_test.cpp $(BUILD_DIR)/skphysics/spatial_grid.o $(BUILD_DIR)/skphysics/world.o | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) $< $(BUILD_DIR)/skphysics/spatial_grid.o $(BUILD_DIR)/skphysics/world.o -o $@ $(LDFLAGS)
 
 # `deps` is order-only: it runs (and can fail with a helpful message) before
 # linking, but never forces a relink or appears in $^.
@@ -167,6 +175,13 @@ $(ENGINE_LIB): $(ENGINE_LIB_OBJECTS) | $(LIB_DIR)
 	ar rcs $@ $(ENGINE_LIB_OBJECTS)
 
 $(BUILD_DIR)/engine_lib/%.o: $(ENGINE_SRC_DIR)/%.cpp $(CONFIG_STAMP) | $(BUILD_DIR)/engine_lib
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+
+# Optional rigid-body module from the SpatialKit checkout.
+$(BUILD_DIR)/skphysics/spatial_grid.o: $(SPATIALKIT_DIR)/src/spatial_grid.cpp | $(BUILD_DIR)/skphysics
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/skphysics/world.o: $(SPATIALKIT_PHYSICS_DIR)/src/world.cpp | $(BUILD_DIR)/skphysics
 	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Render backends (object names are flattened like the other engine sources)
@@ -249,6 +264,9 @@ $(BUILD_DIR)/ui:
 $(BUILD_DIR)/engine_lib:
 	mkdir -p $(BUILD_DIR)/engine_lib
 
+$(BUILD_DIR)/skphysics:
+	mkdir -p $(BUILD_DIR)/skphysics
+
 $(BUILD_DIR)/game:
 	mkdir -p $(BUILD_DIR)/game
 
@@ -312,6 +330,6 @@ help:
 
 .DELETE_ON_ERROR:
 
-.PHONY: all clean run run-server debug client server engine-test swept-test render-tests deps deps-check help
+.PHONY: all clean run run-server debug client server engine-test swept-test physics-test render-tests deps deps-check help
 
 endif # !Windows

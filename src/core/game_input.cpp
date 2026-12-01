@@ -405,6 +405,22 @@ void Game::processGameInput(float deltaTime) {
     }
     matchEnterHeld_ = false;
 
+    // Optional rigid-body sandbox: F8 toggles it, F9 throws another handful.
+    const bool physicsToggle = keyDown(GLFW_KEY_F8);
+    if (physicsToggle && !physicsToggleHeld_) {
+        physicsToggleHeld_ = true;
+        togglePhysicsProps();
+    } else if (!physicsToggle) {
+        physicsToggleHeld_ = false;
+    }
+    const bool physicsThrow = keyDown(GLFW_KEY_F9);
+    if (physicsThrow && !physicsThrowHeld_) {
+        physicsThrowHeld_ = true;
+        throwPhysicsProps();
+    } else if (!physicsThrow) {
+        physicsThrowHeld_ = false;
+    }
+
     // Counter-Strike style round end: players may still walk around for a
     // few seconds, but shooting and bomb interactions are disabled and any
     // plant/defuse in progress is cancelled.

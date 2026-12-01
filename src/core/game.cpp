@@ -845,6 +845,10 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
 
     resetGame();
 
+    // (Re)build the optional rigid-body sandbox for this map. It stays
+    // disabled unless WEXYRON_PHYSICS_PROPS=1 or the player presses F8.
+    initPhysicsProps();
+
     // A single-player match requested bots: the map is now available, so the
     // AI can load its collision/navigation copy of the same file.
     if (localBotsPending_) {

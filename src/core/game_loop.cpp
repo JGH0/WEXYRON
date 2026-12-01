@@ -108,6 +108,10 @@ void Game::update(float deltaTime) {
         // Update projectiles
         updateProjectiles(deltaTime);
 
+        // Optional rigid-body sandbox (F8). It runs after the player so the
+        // static map colliders and the prop scene see the same frame time.
+        if (physicsPropsEnabled_) updatePhysicsProps(deltaTime);
+
         // Update enemies
         updateEnemies(deltaTime);
 
@@ -291,6 +295,9 @@ void Game::render() {
 
         // Render bullet holes
         renderBulletHoles();
+
+        // Optional rigid-body props (F8 sandbox)
+        if (physicsPropsEnabled_) renderPhysicsProps();
 
         // Render projectiles (visible debug cubes)
         for (int i = 0; i < MAX_PROJECTILES; i++) {

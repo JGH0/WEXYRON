@@ -97,6 +97,14 @@ public:
                           float alpha = 1.0f,
                           BlendMode mode = BlendMode::Opaque);
 
+    /// Submit a fully oriented box. `axisX/Y/Z` are the full edge vectors of
+    /// the box (direction * size), so arbitrary quaternion rotations work.
+    void submitOrientedBox(const glm::vec3& center,
+                           const glm::vec3& axisX, const glm::vec3& axisY,
+                           const glm::vec3& axisZ, const glm::vec3& color,
+                           BlendMode mode = BlendMode::Alpha,
+                           float alpha = 1.0f);
+
     /// Submit a batched quad in 2D space (screen/UI coordinates).
     void submitQuad(const glm::vec2& center, const glm::vec2& size,
                     const glm::vec3& color, float alpha = 1.0f,
