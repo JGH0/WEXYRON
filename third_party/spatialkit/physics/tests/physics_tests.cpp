@@ -116,7 +116,7 @@ void testFreeFallAndResting() {
     world.addStaticBox(1000, Vec3(0.0f, -0.5f, 0.0f),
                        Vec3(4.0f, 0.5f, 4.0f));
     RigidBody& box =
-        world.addBox(1, Vec3(0.0f, 2.0f, 0.0f), Vec3(0.5f), 1.0f);
+        world.addBox(1, Vec3(0.0f, 2.0f, 0.0f), Vec3(0.5f, 0.5f, 0.5f), 1.0f);
     box.restitution = 0.0f;
     box.friction = 0.6f;
 
@@ -135,7 +135,7 @@ void testRestitution() {
     world.addStaticBox(1000, Vec3(0.0f, -0.5f, 0.0f),
                        Vec3(4.0f, 0.5f, 4.0f));
     RigidBody& box =
-        world.addBox(1, Vec3(0.0f, 0.51f, 0.0f), Vec3(0.5f), 1.0f);
+        world.addBox(1, Vec3(0.0f, 0.51f, 0.0f), Vec3(0.5f, 0.5f, 0.5f), 1.0f);
     box.restitution = 0.8f;
     box.linearVelocity = Vec3(0.0f, -2.0f, 0.0f);
     for (int i = 0; i < 4; ++i) world.stepFixed(1.0f / 120.0f);
@@ -153,7 +153,7 @@ void testStacking() {
     for (int i = 0; i < 3; ++i) {
         boxes[i] = &world.addBox(static_cast<std::uint32_t>(i + 1),
                                  Vec3(0.0f, 0.5f + i * 1.01f, 0.0f),
-                                 Vec3(0.5f), 1.0f);
+                                 Vec3(0.5f, 0.5f, 0.5f), 1.0f);
         boxes[i]->restitution = 0.0f;
         boxes[i]->friction = 0.8f;
     }
@@ -178,7 +178,7 @@ void testFriction() {
     world.addStaticBox(1000, Vec3(0.0f, -0.5f, 0.0f),
                        Vec3(4.0f, 0.5f, 4.0f));
     RigidBody& box =
-        world.addBox(1, Vec3(0.0f, 0.5f, 0.0f), Vec3(0.5f), 1.0f);
+        world.addBox(1, Vec3(0.0f, 0.5f, 0.0f), Vec3(0.5f, 0.5f, 0.5f), 1.0f);
     box.friction = 0.8f;
     box.linearVelocity = Vec3(3.0f, 0.0f, 0.0f);
 
@@ -190,7 +190,7 @@ void testFriction() {
 void testCCD() {
     g_currentTest = "CCD";
     WorldConfig config = testConfig();
-    config.gravity = Vec3(0.0f);
+    config.gravity = Vec3(0.0f, 0.0f, 0.0f);
     config.enableSleeping = false;
     config.enableCCD = true;
     PhysicsWorld world(config);
@@ -199,7 +199,7 @@ void testCCD() {
     world.addStaticBox(1000, Vec3(0.0f, 0.0f, 0.0f),
                        Vec3(0.05f, 2.0f, 2.0f));
     RigidBody& box =
-        world.addBox(1, Vec3(-2.0f, 0.0f, 0.0f), Vec3(0.2f), 1.0f);
+        world.addBox(1, Vec3(-2.0f, 0.0f, 0.0f), Vec3(0.2f, 0.2f, 0.2f), 1.0f);
     box.restitution = 0.0f;
     box.linearVelocity = Vec3(120.0f, 0.0f, 0.0f);
 
@@ -225,7 +225,7 @@ void testDeterminism() {
             RigidBody& body = world->addBox(
                 static_cast<std::uint32_t>(i + 1),
                 Vec3(-1.5f + 0.4f * i, 1.0f + 0.6f * i, 0.2f * i),
-                Vec3(0.25f), 1.0f);
+                Vec3(0.25f, 0.25f, 0.25f), 1.0f);
             body.linearVelocity = Vec3(0.2f * i, 0.0f, -0.1f * i);
         }
     }
@@ -245,7 +245,7 @@ void testDeterminism() {
 void testBroadPhase() {
     g_currentTest = "Broad phase";
     WorldConfig config = testConfig();
-    config.gravity = Vec3(0.0f);
+    config.gravity = Vec3(0.0f, 0.0f, 0.0f);
     config.enableSleeping = false;
     PhysicsWorld world(config);
 
@@ -253,7 +253,7 @@ void testBroadPhase() {
         world.addBox(static_cast<std::uint32_t>(i + 1),
                      Vec3(static_cast<float>(i % 8) * 3.0f, 0.0f,
                           static_cast<float>(i / 8) * 3.0f),
-                     Vec3(0.4f), 1.0f);
+                     Vec3(0.4f, 0.4f, 0.4f), 1.0f);
     }
 
     world.stepFixed(1.0f / 120.0f);
@@ -270,7 +270,7 @@ void testWakeFromSleep() {
     world.addStaticBox(1000, Vec3(0.0f, -0.5f, 0.0f),
                        Vec3(4.0f, 0.5f, 4.0f));
     RigidBody& box =
-        world.addBox(1, Vec3(0.0f, 0.5f, 0.0f), Vec3(0.5f), 1.0f);
+        world.addBox(1, Vec3(0.0f, 0.5f, 0.0f), Vec3(0.5f, 0.5f, 0.5f), 1.0f);
     box.restitution = 0.0f;
 
     settle(world, 2.0f);
@@ -294,7 +294,7 @@ void testRotationAndInertia() {
     CHECK(body.inverseInertiaLocal.z > 0.0f);
 
     // A world-space impulse at an offset must create angular velocity.
-    body.position = Vec3(0.0f);
+    body.position = Vec3(0.0f, 0.0f, 0.0f);
     body.applyImpulse(Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f));
     CHECK(body.linearVelocity.x > 0.0f);
     CHECK(body.angularVelocity.z < 0.0f);

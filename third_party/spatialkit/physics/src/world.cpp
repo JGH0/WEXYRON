@@ -71,7 +71,7 @@ void addContactPoint(Contact& contact, const Vec3& point, float separation) {
     out.position = point;
     out.separation = separation;
     out.normalImpulse = 0.0f;
-    out.tangentImpulse = Vec3(0.0f);
+    out.tangentImpulse = Vec3(0.0f, 0.0f, 0.0f);
 }
 
 /**
@@ -481,10 +481,10 @@ void PhysicsWorld::stepFixed(float dt) {
         // Sleep thresholds are squared below; clamp tiny velocities to zero so
         // a resting stack does not keep itself awake through rounding noise.
         if (body.linearVelocity.lengthSquared() < 1.0e-8f) {
-            body.linearVelocity = Vec3(0.0f);
+            body.linearVelocity = Vec3(0.0f, 0.0f, 0.0f);
         }
         if (body.angularVelocity.lengthSquared() < 1.0e-8f) {
-            body.angularVelocity = Vec3(0.0f);
+            body.angularVelocity = Vec3(0.0f, 0.0f, 0.0f);
         }
     }
 
@@ -948,8 +948,8 @@ void PhysicsWorld::updateSleeping(float dt) {
         if (globalTriggered || timerIt->second >= config_.sleepTime ||
             forceSleep) {
             body.awake = false;
-            body.linearVelocity = Vec3(0.0f);
-            body.angularVelocity = Vec3(0.0f);
+            body.linearVelocity = Vec3(0.0f, 0.0f, 0.0f);
+            body.angularVelocity = Vec3(0.0f, 0.0f, 0.0f);
             body.sleepTime = 0.0f;
             body.awakeTime = 0.0f;
         }
