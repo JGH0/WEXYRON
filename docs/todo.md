@@ -1,0 +1,105 @@
+## Todos and plans for stuff to create
+
+### Bugs:
+When dieing from your bomb in bomb defusal mode you will not have any weapons any more next round as you died
+
+### New weapon concepts:
+Anti-personal mine, mine that demages enemies (or allies if they dont watch out)
+Flamethorwer (new phisiks elements and graphci ih for that needed)
+RPG, launches rockets traight forwards
+Gatling gun, Rapit fireing gun with many barrels that turn
+Smoke granades
+More ammo types to buy for the weapons such as: 
+  | Type                                     | Penetration              | Damage vs. Unarmored | Damage vs. Armored | Notes                                                                                                                       |
+  | ---------------------------------------- | ------------------------ | -------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+  | **FMJ** (Full Metal Jacket)              | Medium                   | Medium               | Medium             | Default/balanced round. Baseline ammunition for all classes.                                                                |
+  | **AP** (Armor Piercing)                  | High                     | Low                  | High               | Clean through-hole, minimal spalling. Passes straight through soft targets, dealing reduced damage.                         |
+  | **HE** (High Explosive)                  | None                     | Very High            | Very Low           | AoE splash damage, no penetration.                                                                                          |
+  | **Shrapnel**                             | Low                      | High                 | Low                | Fragmentation cone, light penetration.                                                                                      |
+  | **APHE** (Armor Piercing High Explosive) | High                     | High                 | High               | Marksman-exclusive. Combines good penetration with strong post-penetration damage.                                          |
+  | **JHP** (Jacketed Hollow Point)          | None                     | Very High            | Very Low           | Expands on impact — devastating against unarmored targets, useless against armor. Excellent against light classes.          |
+  | **Frangible**                            | None (shatters on armor) | High                 | Near Zero          | Anti-personnel round. Shatters on impact with armor. Useless against Juggernaut.                                            |
+  | **Bean-Bag / Rubber**                    | None                     | None (non-lethal)    | None               | Heavy stagger/suppression. Ties into the weapon-control accuracy-loss system — knocks enemy weapon control without killing. |
+  | **APCR** / Tungsten Core                 | Very High                | Very Low             | Very High          | Premium shop round. Overpenetrates soft targets, shreds Juggernaut armor. Expensive/limited count.                          |
+  | **Sabot** / Flechette                    | Very High                | Low                  | High               | Very high velocity, high penetration, low mass damage. Shotgun/special variant. Tight spread, armor-focused.                |
+  | **Subsonic**                             | Low                      | Medium               | Low                | Reduced report, no tracer, lower velocity and range. Stealth rounds for Recon. Damage falloff at range.                     |
+  | **Incendiary** / Tracer                  | Medium                   | Medium + Minor DoT   | Low + Minor DoT    | Damage-over-time effect. Tracer variant reveals shooter position. Good for suppression.                                     |
+
+
+Based on you loadout, how much armor how big your weapons are will restirict your movement: you will jump lower and run slower
+Certain gamemodes can regist certain weapons (e.g. RPG will be restricted in some compadative mode for balancing)
+
+### New gamemodes:
+Undead mode,
+  single player and co-op you start with a pistol and a knife only with limited ammo and you try to survive rounds.
+  Undead elementations give you money and you can buy/order stuff which gets delivered via a Plane cargo drop with drag shoot.
+  New gamemechanics:
+    New models for different types of Undead (also bosses)
+    Weapons are pickupable and dropable as well as ammonition
+    Preetier shop menu
+Role based modes:
+  All pvp modes will have the option so that the player can chose a role they want to have (simular to valorant with there agents but very different)
+  Potencial Roles:
+    Radio operator:
+      Has a radio and can call a air strike and call for supply grates
+      Can buy in the shop a stronge air strike in the next round
+    Sniper:
+      has a periscope with wich he can scout from behind cover
+      can mount his rifle to have less recoil and stabler waepon control (we will inplement simular weapon control as in enlisted where when you are hit or a explosion happend near you that you are not accurate and while/after sprinting)
+      Can buy a thermal scope upgrade in the shop for all sniper class weapons
+    Assaulter:
+      Has a extended magazine on all non oneshot weapons (need to add magacine logic (the extended magazine can be bougth by other classes as well))
+      Can buy a drumb mag magazine for all pistols and rifels
+      Carries More ammo that other classes
+    Jugernaut:
+      Spawns with default armor
+      Can buy the class unique Jugernaut armor heavaly discounted
+      Can buy the Gatling gun heavaly discounted
+      Is larger and has more stamina (in therory more but he has more weight so overall he will be slower/faster exausted)
+      Losses less weapon control when shoot at or explosion next to it
+    Enginier:
+      Can build walls
+      Can place mounted 50cal maschine guns on a swivel (need to buy in the shop first)
+      Allways has a defuse kit (in bomb mode)
+    Medic
+      Passive: Carries a medkit that can heal teammates (or self at reduced rate). Nearby downed allies bleed out slower.
+      Unique ability: Can throw a healing grenade / deploy a small AoE heal station with limited charges.
+      Shop: Buy a "Revive Stim" — instantly revives one downed teammate per round. Upgrade medkit to heal more / faster.
+      rade-off: Weaker primary weapons or smaller ammo pool so they rely on teamplay.
+    Recon
+      Passive: Enemies he damages are "marked" (outlined through walls for the team) for a few seconds.
+      Unique ability: Throwable motion sensor / drone that pings enemies in a small radius.
+      Shop: Buy a "Target Designator" — marks a position, and the next airstrike (radio operator) or teammate artillery gets increased accuracy/radius there.
+      Trade-off: Low damage output, utility-focused.
+    Breacher
+      Passive: Takes reduced damage from own explosives. Can place breaching charges on walls (opens holes in buildable walls / destructible cover).
+      Unique ability: Throwable satchel / C4 with remote detonation.
+       Shop: Buy extra charges, or a "Shaped Charge" that destroys Engineer walls instantly.
+      Trade-off: Slow, no long-range options.
+    Drone Operator
+      Passive: Deploys a small recon drone (short range, easily shot down) — similar to Sniper periscope but mobile.
+      Unique ability: Can spot for airstrikes more accurately than Radio Operator (reduces friendly-fire risk / tightens strike radius).
+      Shop: Buy a one-way "kamikaze drone" or an EMP drone that disables enemy gadgets (mounted 50cal, sensors, drones) for a few seconds.
+      Trade-off: Very vulnerable while operating the drone (character is stationary/defenseless).
+    Grenadier
+      Passive: Carries extra grenades; reduced self-damage from explosives.
+      Unique ability: Lobbed grenades have a trajectory indicator (arcing aim line).
+      Shop: Buy a grenade launcher attachment or smoke/flash variants.
+    Saboteur
+      Passive: Places traps (tripwire, bear trap, proximity mine) — limited count.
+      Unique ability: Can disarm enemy traps faster; sees enemy traps highlighted at close range.
+      Shop: Buy extra traps or a "decoy" that mimics footsteps/gunfire to bait enemies.
+      Trade-off: Poor direct engagement, relies on setup.
+    Marksman:
+      Faster reload
+      default bullets type is Armor piercing
+      Can buy APHE rounds
+
+### Graphics/Physics changes
+the physics engine will be improved and will in a later state support following features:
+Light calculation/shining objects
+transperancy of menus and walls (glass)
+granades will no longer be requiret to be inpact fuse but we also can make time fuse granades that bounce of walls
+armor penetration through walls and body armor (based on element of wall angle velocity of round) they can ricochet
+  with that a ffa gamemode can be added with armored wehicles and light tanks
+granades (and explosions in general) have realistic fragmentation, no longer just a cube that symbolises the demage but randmo sharpnel that fly with the
