@@ -553,18 +553,20 @@ private:
     /// and development runs): no "restart to apply" hint then.
     bool renderApiForcedByEnv_ = false;
     
-    // New weapon system
-    Weapon* currentWeaponInstance;
-    Pistol* pistol;
-    ProPistol* proPistol;
-    PumpShotgun* shotgun;
-    Sniper* sniper;
-    Grenade* grenade;
-    Flashbang* flashbang;
-    Knife* knife;
-    BattleAxe* battleAxe;
-    Mace* mace;
-    LungeMine* lungeMine;
+    // New weapon system. Zero-initialised: loadSettings() runs in the
+    // constructor before these are allocated and calls
+    // refreshWeaponInfiniteAmmo(), which null-checks every slot.
+    Weapon* currentWeaponInstance = nullptr;
+    Pistol* pistol = nullptr;
+    ProPistol* proPistol = nullptr;
+    PumpShotgun* shotgun = nullptr;
+    Sniper* sniper = nullptr;
+    Grenade* grenade = nullptr;
+    Flashbang* flashbang = nullptr;
+    Knife* knife = nullptr;
+    BattleAxe* battleAxe = nullptr;
+    Mace* mace = nullptr;
+    LungeMine* lungeMine = nullptr;
 
     /// Sniper scope (held SCOPE binding, right mouse by default): zooms the
     /// camera and draws the scope overlay while the sniper is held.

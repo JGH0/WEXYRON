@@ -294,6 +294,9 @@ $(BUILD_DIR)/ui: $(BUILD_DIR)
 $(BUILD_DIR)/engine_lib: $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)/engine_lib
 
+$(BUILD_DIR)/skphysics: $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/skphysics
+
 $(BUILD_DIR)/game: $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)/game
 
