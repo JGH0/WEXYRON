@@ -85,8 +85,8 @@ struct RigidBody {
         isStatic = true;
         inverseMass = 0.0f;
         inverseInertiaLocal = Vec3(0.0f, 0.0f, 0.0f);
-        linearVelocity = Vec3(0.0f, 0.0f, 0.0f);
-        angularVelocity = Vec3(0.0f, 0.0f, 0.0f);
+        linearVelocity = Vec3(0.0f);
+        angularVelocity = Vec3(0.0f);
         awake = false;
         sleepTime = 0.0f;
     }

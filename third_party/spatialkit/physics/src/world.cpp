@@ -71,7 +71,7 @@ void addContactPoint(Contact& contact, const Vec3& point, float separation) {
     out.position = point;
     out.separation = separation;
     out.normalImpulse = 0.0f;
-    out.tangentImpulse = Vec3(0.0f, 0.0f, 0.0f);
+    out.tangentImpulse = Vec3(0.0f);
 }
 
 /**
@@ -190,8 +190,20 @@ void buildEdgeFallback(const RigidBody& a, const RigidBody& b,
 
 void applyContactImpulse(RigidBody& a, RigidBody& b, const Vec3& impulse,
                          const Vec3& point) {
-    a.applyImpulse(-impulse, point, false);
-    b.applyImpulse(impulse, point, false);
+    // A sleeping body behaves like static support: it must not be pushed by a
+    // contact unless it has been woken. Otherwise a slow neighbour can drag it
+    // out of the grid (the broad-phase box is only refreshed while awake) and
+    // the pile slowly sinks through the floor.
+    if (!a.isStatic && a.awake) a.applyImpulse(-impulse, point, false);
+    if (!b.isStatic && b.awake) b.applyImpulse(impulse, point, false);
+}
+
+float solverInverseMass(const RigidBody& body) {
+    return !body.isStatic && body.awake ? body.inverseMass : 0.0f;
+}
+
+Mat3 solverInverseInertia(const RigidBody& body) {
+    return !body.isStatic && body.awake ? body.worldInverseInertia() : Mat3{};
 }
 
 float effectiveMass(const RigidBody& a, const RigidBody& b, const Vec3& rA,
@@ -201,7 +213,7 @@ float effectiveMass(const RigidBody& a, const RigidBody& b, const Vec3& rA,
     const Vec3 rnB = cross(rB, direction);
     const float angularA = rnA.dot(invInertiaA * rnA);
     const float angularB = rnB.dot(invInertiaB * rnB);
-    return a.inverseMass + b.inverseMass + angularA + angularB;
+    return solverInverseMass(a) + solverInverseMass(b) + angularA + angularB;
 }
 
 Vec3 tangentVelocity(const Vec3& relativeVelocity, const Vec3& normal) {
@@ -323,6 +335,10 @@ RigidBody& PhysicsWorld::addBodyInternal(std::uint32_t id, const Vec3& position,
         for (std::size_t i = 0; i < bodies_.size(); ++i) {
             indexById_[bodies_[i].id] = i;
         }
+        // `contacts_` stores raw pointers into `bodies_`; erasing an element
+        // invalidates all of them.
+        contacts_.clear();
+        contactFlags_.clear();
     }
 
     RigidBody body;
@@ -373,6 +389,11 @@ bool PhysicsWorld::removeBody(std::uint32_t id) {
         indexById_[bodies_[i].id] = i;
     }
 
+    // `contacts_` stores raw pointers into `bodies_`; erasing an element
+    // invalidates all of them. The next step rebuilds the list.
+    contacts_.clear();
+    contactFlags_.clear();
+
     // Drop cached impulses that mention the removed body.
     for (auto cacheIt = cache_.begin(); cacheIt != cache_.end();) {
         const std::uint32_t low =
@@ -401,6 +422,8 @@ const RigidBody* PhysicsWorld::body(std::uint32_t id) const {
 void PhysicsWorld::clear() {
     bodies_.clear();
     indexById_.clear();
+    awakeIndices_.clear();
+    contactFlags_.clear();
     contacts_.clear();
     cache_.clear();
     clusterSleepTimers_.clear();
@@ -469,6 +492,8 @@ void PhysicsWorld::stepFixed(float dt) {
     // for a settled scene and keeps a large pile cheap.
     if (awakeIndices_.empty()) return;
 
+    contactFlags_.assign(bodies_.size(), 0);
+
     // ── Forces ──────────────────────────────────────────────────────────────
     const float linearDamping = std::exp(-config_.linearDamping * dt);
     const float angularDamping = std::exp(-config_.angularDamping * dt);
@@ -481,10 +506,10 @@ void PhysicsWorld::stepFixed(float dt) {
         // Sleep thresholds are squared below; clamp tiny velocities to zero so
         // a resting stack does not keep itself awake through rounding noise.
         if (body.linearVelocity.lengthSquared() < 1.0e-8f) {
-            body.linearVelocity = Vec3(0.0f, 0.0f, 0.0f);
+            body.linearVelocity = Vec3(0.0f);
         }
         if (body.angularVelocity.lengthSquared() < 1.0e-8f) {
-            body.angularVelocity = Vec3(0.0f, 0.0f, 0.0f);
+            body.angularVelocity = Vec3(0.0f);
         }
     }
 
@@ -595,6 +620,12 @@ void PhysicsWorld::collectContacts() {
         }
 
         stats_.contactPoints += static_cast<std::size_t>(contact.pointCount);
+        if (!a->isStatic) {
+            contactFlags_[static_cast<std::size_t>(a - bodies_.data())] = 1;
+        }
+        if (!b->isStatic) {
+            contactFlags_[static_cast<std::size_t>(b - bodies_.data())] = 1;
+        }
         contacts_.push_back(contact);
     }
     stats_.contactPairs = contacts_.size();
@@ -642,8 +673,8 @@ void PhysicsWorld::solveVelocities() {
             RigidBody& a = *contact.a;
             RigidBody& b = *contact.b;
             const Vec3 normal = contact.normal;
-            const Mat3 invInertiaA = a.worldInverseInertia();
-            const Mat3 invInertiaB = b.worldInverseInertia();
+            const Mat3 invInertiaA = solverInverseInertia(a);
+            const Mat3 invInertiaB = solverInverseInertia(b);
 
             for (int i = 0; i < contact.pointCount; ++i) {
                 ContactPoint& point = contact.points[i];
@@ -716,20 +747,6 @@ void PhysicsWorld::solveVelocities() {
 void PhysicsWorld::applyContactDamping(float dt) {
     if (!config_.enableContactDamping || contacts_.empty()) return;
 
-    std::vector<unsigned char> inContact(bodies_.size(), 0);
-    for (const Contact& contact : contacts_) {
-        if (!contact.a->isStatic) {
-            const std::size_t index =
-                static_cast<std::size_t>(contact.a - bodies_.data());
-            if (index < inContact.size()) inContact[index] = 1;
-        }
-        if (!contact.b->isStatic) {
-            const std::size_t index =
-                static_cast<std::size_t>(contact.b - bodies_.data());
-            if (index < inContact.size()) inContact[index] = 1;
-        }
-    }
-
     const float linearFactor =
         std::exp(-config_.contactLinearDamping * dt);
     const float angularFactor =
@@ -741,7 +758,7 @@ void PhysicsWorld::applyContactDamping(float dt) {
 
     for (std::size_t i : awakeIndices_) {
         RigidBody& body = bodies_[i];
-        if (!inContact[i]) continue;
+        if (!contactFlags_[i]) continue;
         if (body.linearVelocity.lengthSquared() >= linearLimit) continue;
         if (body.angularVelocity.lengthSquared() >= angularLimit) continue;
         body.linearVelocity *= linearFactor;
@@ -768,7 +785,9 @@ void PhysicsWorld::correctPositions() {
         for (Contact& contact : contacts_) {
             RigidBody& a = *contact.a;
             RigidBody& b = *contact.b;
-            const float invSum = a.inverseMass + b.inverseMass;
+            const float invA = solverInverseMass(a);
+            const float invB = solverInverseMass(b);
+            const float invSum = invA + invB;
             if (invSum <= 0.0f) continue;
 
             for (int i = 0; i < contact.pointCount; ++i) {
@@ -782,8 +801,8 @@ void PhysicsWorld::correctPositions() {
                     config_.maxPositionCorrection);
                 if (correction <= 0.0f) continue;
 
-                a.position -= contact.normal * (correction * a.inverseMass);
-                b.position += contact.normal * (correction * b.inverseMass);
+                a.position -= contact.normal * (correction * invA);
+                b.position += contact.normal * (correction * invB);
                 point.separation += correction * invSum;
                 maxCorrection = std::max(maxCorrection, correction);
             }
@@ -805,6 +824,9 @@ void PhysicsWorld::updateSleeping(float dt) {
         config_.sleepMaxLinearSpeed * config_.sleepMaxLinearSpeed;
     const float maxAngular =
         config_.sleepMaxAngularSpeed * config_.sleepMaxAngularSpeed;
+    const float moveTolerance =
+        config_.sleepMoveTolerance > 0.0f ? config_.sleepMoveTolerance : 0.05f;
+    const float moveToleranceSquared = moveTolerance * moveTolerance;
 
     auto clusterKey = [clusterSize](const Vec3& position) {
         const std::int32_t x =
@@ -828,49 +850,57 @@ void PhysicsWorld::updateSleeping(float dt) {
     struct ClusterStats {
         float sumLinear = 0.0f;
         float sumAngular = 0.0f;
-        std::size_t slowCount = 0;
-        std::size_t fastCount = 0;
+        std::size_t contactingCount = 0;
         bool allowSleep = true;
-        bool zeroTimer = false;
+        bool disturbed = false;
     };
 
     std::unordered_map<std::uint64_t, ClusterStats> clusters;
     clusters.reserve(bodies_.size() / 8 + 8);
 
-    const float anchorDistance = clusterSize * 0.5f;
-    const float anchorDistanceSquared = anchorDistance * anchorDistance;
-
+    // Pass 1: per-body sleep timer and cluster aggregation. A body only
+    // accumulates sleep time while it is supported by a contact and stays
+    // inside a small radius. Displacement is far more reliable in a deep
+    // stack than an instantaneous velocity threshold.
     for (std::size_t index : awakeIndices_) {
         RigidBody& body = bodies_[index];
         const bool fast =
             body.linearVelocity.lengthSquared() >= maxLinear ||
             body.angularVelocity.lengthSquared() >= maxAngular;
+        const bool supported = contactFlags_[index] != 0;
+
+        bool displaced = false;
         if (fast) {
             body.sleepAnchorPosition = body.position;
-        } else if ((body.position - body.sleepAnchorPosition).lengthSquared() >
-                   anchorDistanceSquared) {
-            body.sleepAnchorPosition = body.position;
+            body.sleepTime = 0.0f;
+            body.awakeTime = 0.0f;
+        } else {
+            displaced =
+                (body.position - body.sleepAnchorPosition).lengthSquared() >
+                moveToleranceSquared;
+            if (displaced) body.sleepAnchorPosition = body.position;
+            if (!supported || displaced) {
+                body.sleepTime = 0.0f;
+            } else {
+                body.sleepTime += dt;
+            }
         }
 
-        const Vec3& clusterPosition =
-            fast ? body.position : body.sleepAnchorPosition;
-        ClusterStats& cluster = clusters[clusterKey(clusterPosition)];
+        ClusterStats& cluster =
+            clusters[clusterKey(body.sleepAnchorPosition)];
         if (!body.allowSleep) cluster.allowSleep = false;
-
-        if (fast) {
-            ++cluster.fastCount;
-            continue;
-        }
-        if (body.sleepTime <= 0.0f) cluster.zeroTimer = true;
-        ++cluster.slowCount;
+        if (fast) continue;
+        if (displaced) cluster.disturbed = true;
+        if (!supported) continue;
+        ++cluster.contactingCount;
         cluster.sumLinear += body.linearVelocity.lengthSquared();
         cluster.sumAngular += body.angularVelocity.lengthSquared();
     }
 
-    std::unordered_map<std::uint64_t, float> nextTimers;
-    nextTimers.reserve(clusters.size());
     std::unordered_map<std::uint64_t, float> timers;
     timers.reserve(clusters.size());
+    std::unordered_map<std::uint64_t, float> nextTimers;
+    nextTimers.reserve(clusters.size());
 
     for (const auto& entry : clusters) {
         const std::uint64_t key = entry.first;
@@ -881,18 +911,16 @@ void PhysicsWorld::updateSleeping(float dt) {
                           : previous->second;
 
         const bool calm =
-            cluster.allowSleep && cluster.slowCount > 0 &&
-            cluster.sumLinear / static_cast<float>(cluster.slowCount) <=
+            cluster.allowSleep && !cluster.disturbed &&
+            cluster.contactingCount > 0 &&
+            cluster.sumLinear /
+                    static_cast<float>(cluster.contactingCount) <=
                 linearLimit &&
-            cluster.sumAngular / static_cast<float>(cluster.slowCount) <=
+            cluster.sumAngular /
+                    static_cast<float>(cluster.contactingCount) <=
                 angularLimit;
 
-        if (!calm) {
-            timer = 0.0f;
-        } else {
-            if (cluster.zeroTimer) timer = 0.0f;
-            timer += dt;
-        }
+        timer = calm ? timer + dt : 0.0f;
         timers.emplace(key, timer);
         nextTimers.emplace(key, timer);
     }
@@ -900,58 +928,68 @@ void PhysicsWorld::updateSleeping(float dt) {
 
     float globalSumLinear = 0.0f;
     float globalSumAngular = 0.0f;
-    std::size_t globalSlowCount = 0;
+    std::size_t globalContacting = 0;
     bool globalAllowSleep = true;
+    bool globalDisturbed = false;
     for (const auto& entry : clusters) {
         const ClusterStats& cluster = entry.second;
         globalSumLinear += cluster.sumLinear;
         globalSumAngular += cluster.sumAngular;
-        globalSlowCount += cluster.slowCount;
+        globalContacting += cluster.contactingCount;
         if (!cluster.allowSleep) globalAllowSleep = false;
+        if (cluster.disturbed) globalDisturbed = true;
     }
 
     const bool globalCalm =
-        globalAllowSleep && globalSlowCount > 0 &&
-        globalSumLinear / static_cast<float>(globalSlowCount) <= linearLimit &&
-        globalSumAngular / static_cast<float>(globalSlowCount) <= angularLimit;
+        globalAllowSleep && !globalDisturbed && globalContacting > 0 &&
+        globalSumLinear / static_cast<float>(globalContacting) <= linearLimit &&
+        globalSumAngular / static_cast<float>(globalContacting) <= angularLimit;
     if (!globalCalm) {
         globalSleepTimer_ = 0.0f;
     } else {
         globalSleepTimer_ += dt;
     }
-    const bool globalTriggered =
-        globalSleepTimer_ >= config_.sleepTime;
+    const bool globalTriggered = globalSleepTimer_ >= config_.sleepTime;
 
+    // Pass 2: sleep a body when its own timer, its spatial cluster or the
+    // whole scene has been calm long enough. Contact damping has already
+    // removed the residual jitter, so this mostly closes the last bodies of a
+    // big pile at once instead of leaving a few stragglers awake forever.
     for (std::size_t index : awakeIndices_) {
         RigidBody& body = bodies_[index];
         const bool fast =
             body.linearVelocity.lengthSquared() >= maxLinear ||
             body.angularVelocity.lengthSquared() >= maxAngular;
-        const Vec3& clusterPosition =
-            fast ? body.position : body.sleepAnchorPosition;
-        const auto timerIt = timers.find(clusterKey(clusterPosition));
-        if (fast || timerIt == timers.end()) {
-            body.sleepTime = 0.0f;
-            body.awakeTime = 0.0f;
-            continue;
-        }
+        if (fast) continue;
 
-        body.sleepTime = timerIt->second;
+        const bool supported = contactFlags_[index] != 0;
+        if (!supported) continue;
+
+        const auto timerIt =
+            timers.find(clusterKey(body.sleepAnchorPosition));
+        const bool bodyCalm = body.sleepTime >= config_.sleepTime * 0.5f;
+        const bool clusterReady = bodyCalm && timerIt != timers.end() &&
+                                  timerIt->second >= config_.sleepTime;
+        const bool individualReady = body.sleepTime >= config_.sleepTime;
+
         body.awakeTime += dt;
         const bool forceSleep =
             body.awakeTime >= config_.sleepForceTime &&
             body.linearVelocity.lengthSquared() <
-                config_.sleepForceLinearSpeed * config_.sleepForceLinearSpeed &&
+                config_.sleepForceLinearSpeed *
+                    config_.sleepForceLinearSpeed &&
             body.angularVelocity.lengthSquared() <
-                config_.sleepForceAngularSpeed * config_.sleepForceAngularSpeed;
+                config_.sleepForceAngularSpeed *
+                    config_.sleepForceAngularSpeed;
 
-        if (globalTriggered || timerIt->second >= config_.sleepTime ||
-            forceSleep) {
+        if (individualReady || clusterReady ||
+            (globalTriggered && bodyCalm) || forceSleep) {
             body.awake = false;
-            body.linearVelocity = Vec3(0.0f, 0.0f, 0.0f);
-            body.angularVelocity = Vec3(0.0f, 0.0f, 0.0f);
+            body.linearVelocity = Vec3(0.0f);
+            body.angularVelocity = Vec3(0.0f);
             body.sleepTime = 0.0f;
             body.awakeTime = 0.0f;
+            body.sleepAnchorPosition = body.position;
         }
     }
 }

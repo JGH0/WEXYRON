@@ -43,6 +43,10 @@ struct WorldConfig {
 
     bool enableSleeping = true;
     float sleepTime = 0.20f;
+    /// A body must stay inside this radius for `sleepTime` before it may
+    /// sleep. This is much more robust for deep stacks than an instantaneous
+    /// velocity test: slow contact creep no longer keeps a pile awake.
+    float sleepMoveTolerance = 0.06f;
     /// A slow body that has been awake for this long is forced to sleep even
     /// if its cluster is still jittering. This clears the last stragglers in
     /// very large piles.
@@ -77,7 +81,7 @@ struct WorldConfig {
     float contactDampingAngularSpeed = 1.00f;
 
     bool enableCCD = true;
-    float ccdMotionThreshold = 0.50f;
+    float ccdMotionThreshold = 0.25f;
     float ccdSafeMargin = 0.002f;
 
     /// Broad-phase cell size. A value around the typical box size works well.
@@ -196,6 +200,10 @@ private:
     /// Scratch list of awake dynamic body indices, rebuilt once per step so
     /// sleeping bodies are not visited by every solver phase.
     std::vector<std::size_t> awakeIndices_;
+    /// Per-body contact marker, rebuilt once per step from the contact list.
+    /// Used by contact damping and by the sleep heuristic (a body may only
+    /// sleep while something supports it).
+    std::vector<unsigned char> contactFlags_;
     std::vector<Contact> contacts_;
     std::unordered_map<std::uint64_t, CachedContact> cache_;
     std::unordered_map<std::uint64_t, float> clusterSleepTimers_;

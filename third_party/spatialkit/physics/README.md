@@ -38,23 +38,32 @@ The solver uses a coarse **spatial cluster** grid for sleep decisions:
 - the solver phases iterate an awake-index list, so sleeping bodies are not
   visited by forces, integration, CCD or contact damping,
 - sleeping bodies keep their grid entries and are not re-inserted every step,
+- a sleeping body behaves like static support: contacts never push it without
+  waking it. This matters for deep piles, because a body that is moved while
+  asleep would leave a stale broad-phase box behind and the pile could slowly
+  sink through the floor,
 - nearby bodies are grouped into stable spatial clusters; the cluster key is
   anchored so a box on a cell boundary does not flip cells every frame,
-- a cluster sleeps when its **average speed** is low for a short time, so
-  internal contact jitter does not keep the pile awake,
-- a global calm check sleeps the remaining slow bodies once the whole scene has
-  settled, and a timed safety net catches the last stragglers,
+- each body also keeps its own sleep timer. It only accumulates while the body
+  is supported by a contact and stays inside a small radius
+  (`sleepMoveTolerance`), so slow contact creep does not keep a pile awake,
+- a cluster sleeps when the average speed of its supported bodies is low for a
+  short time; a global calm check and a timed safety net catch the last
+  stragglers,
 - fast outliers (falling or thrown boxes) are split out and stay simulated,
 - a sleeping body is woken only by a body that is actually moving,
 - contact damping removes residual jitter before the sleep check.
 
-In the demo, escaped bodies are removed instead of recycled for large scenes:
+Escaped bodies are removed instead of recycled in the demo's large scenes:
 respawning them keeps dropping new boxes into the pile and waking whole
 clusters again.
 
 For very large active scenes the demo also switches to a 60 Hz step with fewer
 solver iterations. Once the pile settles, the sleeper makes the step almost
-free. A 2000-box scene drops from tens of milliseconds per step to a few
+free. A 10'000-box pile starts as a spaced lattice, most of it is asleep within
+about 20–30 seconds, and a settled physics step then costs well under 0.1 ms
+(measured headless; rendering the 10'000 boxes is usually the larger cost in
+the demo). A 2000-box scene drops from tens of milliseconds per step to a few
 milliseconds after about ten seconds, and to well under a millisecond a few
 seconds later.
 
