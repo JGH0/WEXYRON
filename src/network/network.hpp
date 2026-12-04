@@ -486,6 +486,9 @@ public:
 
     /// Ask the server to buy one buy-menu item (economy::Item).
     void sendBuyAction(uint8_t item);
+    /// Ask the server to sell one owned buy-menu item (whether it came from a
+    /// buy action is flagged with a high bit on the item byte).
+    void sendSellAction(uint8_t item);
 
     /// Tell the server a one-use melee weapon was spent.
     void sendMeleeUse(uint8_t weapon);
@@ -579,6 +582,11 @@ struct ServerPlayer {
     uint8_t sidearm = 0;
     bool hasHEGrenade = false;
     bool hasFlashbang = false;
+    bool hasAPMine = false;
+    /// Current carried pieces of each owned grenade type (0..kMaxGrenadePieces).
+    uint8_t hePieces = 0;
+    uint8_t flashbangPieces = 0;
+    uint8_t apMinePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
     int lossStreak = 0;
     bool economyInitialised = false; ///< round-1 loadout was applied

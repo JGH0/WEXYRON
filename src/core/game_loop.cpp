@@ -99,6 +99,25 @@ void Game::update(float deltaTime) {
         if (currentWeaponInstance) {
             currentWeaponInstance->updateCooldown(deltaTime);
         }
+        // Gatling barrels spin while the trigger is held OR the player holds
+        // the scope/right-mouse binding to pre-spin the barrels so shots come
+        // out faster (a "spin-up before firing" feel). They wind down after.
+        if (gatlingGun) {
+            const bool triggerHeld = currentWeapon == GATLING_GUN &&
+                                     (bindingDown(gameSettings_.bindShoot) ||
+                                      bindingDown(gameSettings_.bindScope)) &&
+                                     !roundIntermission && !isDead &&
+                                     !(isEconomyMode() && canOpenBuyMenu());
+            gatlingGun->updateSpin(deltaTime, triggerHeld);
+            // Accumulate the visible barrel rotation: faster the more spun up,
+            // and always winding back down to rest when not firing.
+            if (gatlingGun->getSpin() > 0.0f) {
+                gatlingSpinAngle_ += deltaTime * (2.0f + 30.0f * gatlingGun->getSpin());
+                while (gatlingSpinAngle_ > 6.2831853f) gatlingSpinAngle_ -= 6.2831853f;
+            }
+        } else {
+            gatlingSpinAngle_ = 0.0f;
+        }
 
         // Single-player bot AI runs before projectiles so a shot fired this
         // frame can already collide with the body's new position. Bots hold
@@ -107,6 +126,12 @@ void Game::update(float deltaTime) {
 
         // Update projectiles
         updateProjectiles(deltaTime);
+
+        // Placed anti-personnel mines: arm delay + proximity trigger.
+        updatePlacedMines(deltaTime);
+
+        // Dropped weapons: age them out and let them rest on the ground.
+        updateDroppedWeapons(deltaTime);
 
         // Optional rigid-body sandbox (F8). It runs after the player so the
         // static map colliders and the prop scene see the same frame time.
@@ -321,6 +346,14 @@ void Game::render() {
                     // Sniper round
                     model = glm::scale(model, glm::vec3(0.07f, 0.07f, 0.07f));
                     renderer.drawCube(model, glm::vec3(0.55f, 0.80f, 1.0f));
+                } else if (projectiles[i].type == 5) {
+                    // RPG rocket: a small warm/orange projectile.
+                    model = glm::scale(model, glm::vec3(0.11f, 0.11f, 0.18f));
+                    renderer.drawCube(model, glm::vec3(1.0f, 0.45f, 0.12f));
+                } else if (projectiles[i].type == 7) {
+                    // Placed AP mine: a low, dark disc on the ground.
+                    model = glm::scale(model, glm::vec3(0.18f, 0.05f, 0.18f));
+                    renderer.drawCube(model, glm::vec3(0.12f, 0.18f, 0.10f));
                 } else {
                     // Pistol bullet: a compact round, not a streaking beam.
                     model = glm::scale(model, glm::vec3(0.1f, 0.1f, 0.1f));
@@ -328,6 +361,12 @@ void Game::render() {
                 }
             }
         }
+
+        // Placed AP mines lying on the ground.
+        renderPlacedMines();
+
+        // Dropped weapons lying on the ground.
+        renderDroppedWeapons();
 
         // Render remote players (multiplayer) or single-player bots.
         if (multiplayerMode || localBots_) {

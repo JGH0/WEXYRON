@@ -464,7 +464,10 @@ int main(int argc, char* argv[]) {
                 (w == 7 && player->melee != economy::MELEE_MACE) ||
                 (w == 8 && player->melee != economy::MELEE_LUNGE) ||
                 (w == 5 && player->melee != economy::MELEE_KNIFE) ||
-                (w == 9 && player->sidearm != 1);
+                (w == 9 && player->sidearm != 1) ||
+                (w == 10 && player->primary != 3) ||
+                (w == 11 && player->primary != 4) ||
+                (w == 12 && !player->hasAPMine);
             if (invalid) player->weaponId = 0;
         }
 
@@ -768,7 +771,8 @@ int main(int argc, char* argv[]) {
         state.defuseKit = player->defuseKit ? 1 : 0;
         state.primary = player->primary;
         state.grenades = static_cast<uint8_t>((player->hasHEGrenade ? 1 : 0) |
-                                              (player->hasFlashbang ? 2 : 0));
+                                              (player->hasFlashbang ? 2 : 0) |
+                                              (player->hasAPMine ? 4 : 0));
         state.melee = player->melee;
         state.sidearm = player->sidearm;
         state.economic = player->gameMode == 2 ? 1 : 0;
@@ -797,6 +801,7 @@ int main(int argc, char* argv[]) {
                 player->defuseKit = false;
                 player->hasHEGrenade = freshMatch;
                 player->hasFlashbang = freshMatch;
+                player->hasAPMine = false;
                 // The melee slot starts as the default knife.
                 player->melee = economy::MELEE_KNIFE;
             }
@@ -842,7 +847,65 @@ int main(int argc, char* argv[]) {
             if (!buyPhaseOpen(*player)) return;
         }
 
-        const economy::Item item = static_cast<economy::Item>(request.item);
+        const bool isSell = (request.item & 0x80u) != 0;
+        const economy::Item item =
+            static_cast<economy::Item>(request.item & 0x7fu);
+
+        if (isSell) {
+            // Sell: refund the full price and drop the item from the loadout.
+            int refund = 0;
+            switch (item) {
+                case economy::ITEM_KEVLAR:
+                    if (player->armor <= 0) return;
+                    refund = economy::price(item); player->armor = 0; break;
+                case economy::ITEM_DEFUSE_KIT:
+                    if (!player->defuseKit) return;
+                    refund = economy::price(item); player->defuseKit = false; break;
+                case economy::ITEM_PRIMARY_SHOTGUN:
+                    if (player->primary != 1) return;
+                    refund = economy::price(item); player->primary = 0; break;
+                case economy::ITEM_PRIMARY_SNIPER:
+                    if (player->primary != 2) return;
+                    refund = economy::price(item); player->primary = 0; break;
+                case economy::ITEM_PRIMARY_RPG:
+                    if (player->primary != 3) return;
+                    refund = economy::price(item); player->primary = 0; break;
+                case economy::ITEM_PRIMARY_GATLING:
+                    if (player->primary != 4) return;
+                    refund = economy::price(item); player->primary = 0; break;
+                case economy::ITEM_SIDEARM_PRO_PISTOL:
+                    if (player->sidearm != 1) return;
+                    refund = economy::price(item); player->sidearm = 0; break;
+                case economy::ITEM_MELEE_AXE:
+                    if (player->melee != economy::MELEE_AXE) return;
+                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                case economy::ITEM_MELEE_MACE:
+                    if (player->melee != economy::MELEE_MACE) return;
+                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                case economy::ITEM_MELEE_LUNGE:
+                    if (player->melee != economy::MELEE_LUNGE) return;
+                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                case economy::ITEM_HE_GRENADE:
+                    if (!player->hasHEGrenade) return;
+                    refund = economy::price(item); player->hasHEGrenade = false; break;
+                case economy::ITEM_FLASHBANG:
+                    if (!player->hasFlashbang) return;
+                    refund = economy::price(item); player->hasFlashbang = false; break;
+                case economy::ITEM_GRENADE_AP_MINE:
+                    if (!player->hasAPMine) return;
+                    refund = economy::price(item); player->hasAPMine = false; break;
+                default:
+                    return;
+            }
+            if (economic) {
+                player->money = static_cast<uint16_t>(std::min<int>(
+                    economy::kMaxMoney, player->money + refund));
+            }
+            if (sendEconomy) sendEconomy(player);
+            std::cout << "[Economy] Player " << player->id << " sold item "
+                      << static_cast<int>(item) << std::endl;
+            return;
+        }
         const int cost = economic ? economy::price(item) : 0;
         if (economic && (cost < 0 || player->money < cost)) return;
 
@@ -863,6 +926,14 @@ int main(int argc, char* argv[]) {
                 if (economic && player->primary == 2) return;
                 player->primary = 2;
                 break;
+            case economy::ITEM_PRIMARY_RPG:
+                if (economic && player->primary == 3) return;
+                player->primary = 3;
+                break;
+            case economy::ITEM_PRIMARY_GATLING:
+                if (economic && player->primary == 4) return;
+                player->primary = 4;
+                break;
             case economy::ITEM_SIDEARM_PISTOL:
                 player->sidearm = 0;
                 break;
@@ -872,11 +943,27 @@ int main(int argc, char* argv[]) {
                 break;
             case economy::ITEM_HE_GRENADE:
                 if (economic && player->hasHEGrenade) return;
+                // Max grenade types total.
+                if (economic && (int(player->hasFlashbang) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
                 player->hasHEGrenade = true;
+                player->hePieces = static_cast<uint8_t>(std::min<int>(
+                    economy::kMaxGrenadePieces, player->hePieces + 1));
                 break;
             case economy::ITEM_FLASHBANG:
                 if (economic && player->hasFlashbang) return;
+                // Max grenade types total.
+                if (economic && (int(player->hasHEGrenade) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
                 player->hasFlashbang = true;
+                player->flashbangPieces = static_cast<uint8_t>(std::min<int>(
+                    economy::kMaxGrenadePieces, player->flashbangPieces + 1));
+                break;
+            case economy::ITEM_GRENADE_AP_MINE:
+                if (economic && player->hasAPMine) return;
+                // Max grenade types total.
+                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang)) >= economy::kMaxGrenadeTypes) return;
+                player->hasAPMine = true;
+                player->apMinePieces = static_cast<uint8_t>(std::min<int>(
+                    economy::kMaxGrenadePieces, player->apMinePieces + 1));
                 break;
             case economy::ITEM_MELEE_KNIFE:
                 if (economic && player->melee == economy::MELEE_KNIFE) return;

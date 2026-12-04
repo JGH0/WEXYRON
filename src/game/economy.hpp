@@ -28,7 +28,10 @@ enum Item : uint8_t {
     ITEM_MELEE_LUNGE = 9,     ///< one-use lunge mine in the melee slot (3)
     ITEM_MELEE_KNIFE = 10,    ///< equip the default knife again (free)
     ITEM_SIDEARM_PISTOL = 11, ///< equip the always-owned starter pistol (free)
-    ITEM_SIDEARM_PRO_PISTOL = 12 ///< pro pistol in the sidearm slot (semi-auto)
+    ITEM_SIDEARM_PRO_PISTOL = 12, ///< pro pistol in the sidearm slot (semi-auto)
+    ITEM_PRIMARY_RPG = 13,      ///< rocket launcher in the primary slot
+    ITEM_PRIMARY_GATLING = 14,  ///< rapid-fire minigun in the primary slot
+    ITEM_GRENADE_AP_MINE = 15   ///< anti-personnel mine in the grenade slot
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -58,6 +61,10 @@ constexpr float kBuyGraceSeconds = 20.0f;
 /// Single-player default freeze time before a round starts (seconds). The
 /// dedicated server overrides this from gameplay.freezeTime.
 constexpr float kSinglePlayerFreezeTime = 10.0f;
+/// At most this many different grenade types can be carried at once.
+constexpr int kMaxGrenadeTypes = 2;
+/// At most this many pieces of each grenade type can be carried.
+constexpr int kMaxGrenadePieces = 2;
 
 /// Cost of one buy-menu item (0 for the free modes).
 inline int price(Item item) {
@@ -68,6 +75,9 @@ inline int price(Item item) {
         case ITEM_PRIMARY_SNIPER:  return 4750;
         case ITEM_HE_GRENADE:      return 300;
         case ITEM_FLASHBANG:       return 200;
+        case ITEM_PRIMARY_RPG:     return 5000;
+        case ITEM_PRIMARY_GATLING: return 8000;
+        case ITEM_GRENADE_AP_MINE: return 4000;
         case ITEM_MELEE_AXE:       return 600;
         case ITEM_MELEE_MACE:      return 800;
         case ITEM_MELEE_LUNGE:     return 1000;

@@ -79,6 +79,7 @@ public:
     friend class BattleAxe;
     friend class Mace;
     friend class LungeMine;
+    friend class AntiPersonnelMine; ///< plants mines through Game::placeApMine
     /**
      * @brief Construct a new Game object
      * 
@@ -349,8 +350,7 @@ public:
     float debugEyeHeightForTest() const { return eyeHeightCurrent_; }
     /// Queue wheel notches exactly like scrollCallback (tests).
     void debugScrollWeaponForTest(int direction) { pendingWeaponScroll_ = direction; }
-    /// Held weapon index (0 pistol, 1 shotgun, 2 sniper, 3 grenade, 4 flash, 5 knife).
-    int debugWeaponForTest() const { return static_cast<int>(currentWeapon); }
+    /// Held weapon index (0 pistol, 1 shotgun, 2 sniper, 3 grenade, 4 flash, 5 knife).    int debugWeaponForTest() const { return static_cast<int>(currentWeapon); }
     /// Infinite-ammo flag actually used by the held weapon.
     bool debugWeaponInfiniteForTest() const {
         return currentWeaponInstance && currentWeaponInstance->isInfiniteAmmo();
@@ -567,6 +567,9 @@ private:
     BattleAxe* battleAxe = nullptr;
     Mace* mace = nullptr;
     LungeMine* lungeMine = nullptr;
+    Rpg* rpg = nullptr;
+    GatlingGun* gatlingGun = nullptr;
+    AntiPersonnelMine* apMine = nullptr;
 
     /// Sniper scope (held SCOPE binding, right mouse by default): zooms the
     /// camera and draws the scope overlay while the sniper is held.
@@ -616,6 +619,10 @@ private:
     bool mouseClicked;
     /// Previous-frame LMB state for edge detection
     bool prevMouseDown;
+    /// Whether RMB has transitioned to pressed this frame (edge trigger).
+    bool mouseRightClicked = false;
+    /// Previous-frame RMB state for edge detection.
+    bool prevMouseRightDown = false;
     /// Hand cursor for hover-over-clickable items
     GLFWcursor* handCursor;
     
@@ -643,7 +650,10 @@ private:
         BATTLE_AXE,      ///< melee slot: bought heavy axe
         MACE,            ///< melee slot: bought heavy mace
         LUNGE_MINE,      ///< melee slot: one-use forward blast
-        PRO_PISTOL       ///< sidearm: semi-automatic pistol (one shot per click)
+        PRO_PISTOL,      ///< sidearm: semi-automatic pistol (one shot per click)
+        RPG,             ///< primary: rocket launcher, explodes on impact
+        GATLING_GUN,     ///< primary: rapid-fire minigun
+        AP_MINE          ///< grenade slot: anti-personnel mine (placed)
     };
     
     /// Current weapon
@@ -735,6 +745,8 @@ private:
         bool gameplayInspectPressed = false;
         bool gameplayBuyPressed = false;
         bool gameplayShootPressed = false; // shot-trigger edge (semi-automatic)
+        bool gameplayDropPressed = false;  // weapon-drop trigger edge
+        bool gameplayPickupPressed = false; // pickup trigger edge
         bool gameplayWeaponPressed[5] = {false, false, false, false, false}; // indices 0-4
 
         InputState() {
@@ -772,6 +784,8 @@ private:
             gameplayInspectPressed = false;
             gameplayBuyPressed = false;
             gameplayShootPressed = false;
+            gameplayDropPressed = false;
+            gameplayPickupPressed = false;
             for (int i = 0; i < 5; i++) gameplayWeaponPressed[i] = false;
         }
     } inp;
@@ -805,6 +819,8 @@ private:
         int inspect;      ///< play the weapon inspect animation
         int buy;          ///< open the buy menu
         int use;          ///< plant / defuse
+        int drop;         ///< drop the held weapon (physics prop)
+        int pickup;       ///< pick up a nearby dropped weapon
         int unstuck;
     } keyBindings;
 
@@ -924,7 +940,10 @@ private:
         bool active;
         bool detonated; // Prevents double detonation
         uint32_t owner; // 0 = local player, other = remote player ID
-        int type; // 0=pistol bullet, 1=grenade, 2=flashbang, 3=shotgun pellet, 4=sniper
+        int type; // 0=pistol bullet, 1=grenade, 2=flashbang, 3=shotgun pellet, 4=sniper, 5=rpg, 6=gatling, 7=ap mine
+        bool isMine = false;   ///< true once a type-7 mine has settled on the floor
+        float armTimer = 0.0f; ///< seconds until a settled mine becomes live
+        float mineY = 0.0f;    ///< resting height the mine sticks to
     };
     
     /// Bullet hole structure for wall impacts
@@ -1002,6 +1021,28 @@ private:
     Enemy enemies[MAX_ENEMIES];
     /// Array of explosions
     Explosion explosions[MAX_EXPLOSIONS];
+    /// Placed anti-personnel mines waiting on the ground for a victim.
+    struct PlacedMine {
+        glm::vec3 position;
+        float armTimer = 0.0f;   ///< > 0: still arming, will not trigger yet
+        bool active = false;
+        uint32_t owner = 0;
+    };
+    static const int MAX_PLACED_MINES = 16;
+    PlacedMine placedMines[MAX_PLACED_MINES];
+
+    /// A weapon lying on the ground after being dropped, waiting to be picked
+    /// back up (E). It rests on the floor like a physics prop.
+    struct DroppedWeapon {
+        WeaponType weapon = PISTOL;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};  ///< thrown velocity while airborne
+        float lifetime = 0.0f;     ///< seconds left before it despawns
+        bool active = false;
+        bool settled = false;      ///< true once resting on the ground
+    };
+    static const int MAX_DROPPED_WEAPONS = 8;
+    DroppedWeapon droppedWeapons[MAX_DROPPED_WEAPONS];
     /// Array of bomb sites
     BombSite bombSites[MAX_BOMB_SITES];
     /// Bomb for bomb defusal mode
@@ -1059,6 +1100,8 @@ private:
     float weaponBobAmount_ = 0.0f;   ///< 0..1, eased by movement speed
     float weaponRecoil_ = 0.0f;      ///< 0..1 kick that decays after a shot
     float weaponSwitch_ = 0.0f;      ///< 0..1 lower-the-gun switch animation
+    /// Accumulated gatling barrel spin angle (radians), advanced while firing.
+    float gatlingSpinAngle_ = 0.0f;
     float weaponSwayX_ = 0.0f;       ///< smoothed mouse-look sway
     float weaponSwayY_ = 0.0f;
     /// Seconds left in the "inspect weapon" viewmodel animation (0 = idle).
@@ -1196,11 +1239,11 @@ private:
     // Shared model data; each actor owns a GltfInstance with its own pose.
     std::unique_ptr<GltfModel> playerModel_;
     std::unique_ptr<GltfModel> bombModel_;
-    std::unique_ptr<GltfModel> weaponModels_[5];  ///< indexed by WeaponType
+    std::unique_ptr<GltfModel> weaponModels_[13];  ///< indexed by WeaponType
     GltfInstance remoteModelAnims[MAX_REMOTE_PLAYERS];
     GltfInstance enemyModelAnims[MAX_ENEMIES];
     GltfInstance bombModelAnim_;
-    GltfInstance weaponModelAnims_[5];
+    GltfInstance weaponModelAnims_[13];
     int playerIdleClip_ = -1;
     int playerWalkClip_ = -1;
     int playerShootClip_ = -1;
@@ -1558,6 +1601,7 @@ private:
     int shotgunAmmo;
     int grenadeCount;
     int flashbangCount;
+    int apMineCount;
     
     /// Simple grenade system (using projectile array)
     float grenadeCooldown;
@@ -1588,8 +1632,11 @@ private:
     /// Owned loadout. In non-economic modes every weapon is always owned.
     bool hasPrimaryShotgun_ = true;
     bool hasPrimarySniper_ = true;
+    bool hasPrimaryRpg_ = false;
+    bool hasPrimaryGatling_ = false;
     bool hasHEGrenade_ = true;
     bool hasFlashbang_ = true;
+    bool hasAPMine_ = false;
     /// The bought pro pistol in the sidearm slot (the starter pistol is always
     /// owned). Both sidearms remain selectable; key 2 toggles between them.
     bool hasProPistol_ = false;
@@ -1616,6 +1663,9 @@ private:
     WeaponType lastPrimary_ = PUMP_SHOTGUN;
     /// Last weapon held in the sidearm slot (key 2 toggles pistol / pro pistol).
     WeaponType lastSidearm_ = PISTOL;
+    /// Last grenade-type throwable held (HE / Flashbang / AP Mine). Key 4
+    /// re-equips it instead of falling back to HE when only other types exist.
+    WeaponType lastGrenade_ = GRENADE;
 
     /// True when the held / requested weapon belongs to the player loadout.
     bool weaponOwned(WeaponType weapon) const;
@@ -1635,6 +1685,12 @@ private:
     /// are validated by the server: the request is sent and the authoritative
     /// EconomyStatePacket updates the local state.
     void buyItem(economy::Item item);
+    /// Sell an owned item (right-click in the buy menu). Refunds the full
+    /// price. The equipment rows (pistol/knife) and the starter grenades are
+    /// not sellable. Returns true when something was actually sold.
+    bool sellItem(economy::Item item);
+    /// Server-authoritative apply of a sell (money refund + loadout removal).
+    bool applySellItem(economy::Item item, bool free);
 
     /// One tile of the Counter-Strike-style buy screen.
     struct BuyEntry {
@@ -1735,6 +1791,30 @@ private:
     void shootShotgun();
     void throwGrenade();
     void throwFlashbang();
+    /// Place an armed anti-personnel mine at `near` (snapped to the ground).
+    /// Returns false when the placed-mine pool is full.
+    bool placeApMine(const glm::vec3& near);
+    /// Grenade types the player currently owns, in slot-4 then slot-5 order.
+    /// (HE / Flashbang / AP Mine, at most economy::kMaxGrenadeTypes entries.)
+    void ownedGrenadeTypes(WeaponType out[3], int& count) const;
+    /// Tick placed mines: arm delay, proximity trigger, and blast on contact.
+    void updatePlacedMines(float deltaTime);
+    /// Draw the placed mines lying on the ground.
+    void renderPlacedMines();
+    /// Drop the held weapon onto the ground as a visible prop (G).
+    void dropWeapon();
+    /// Pick up the nearest dropped weapon on the ground (E).
+    void pickupWeapon();
+    /// Follow how many different grenade types the player owns (max 2).
+    int grenadeTypeCount() const {
+        return (hasHEGrenade_ ? 1 : 0) + (hasFlashbang_ ? 1 : 0) +
+               (hasAPMine_ ? 1 : 0);
+    }
+    /// True when buying the given grenade would exceed the 2-type limit.
+    bool grenadePurchaseBlocked(WeaponType weapon) const;
+    /// Age dropped weapons (fade / despawn) and draw them on the ground.
+    void updateDroppedWeapons(float deltaTime);
+    void renderDroppedWeapons();
     
     /**
      * @brief Create simple explosion at position

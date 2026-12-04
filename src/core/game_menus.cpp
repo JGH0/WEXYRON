@@ -285,6 +285,8 @@ void Game::buildBuyMenuEntries() {
 
     add(economy::ITEM_PRIMARY_SHOTGUN, "PUMP SHOTGUN", 1, 0, hasPrimaryShotgun_);
     add(economy::ITEM_PRIMARY_SNIPER, "SNIPER RIFLE", 1, 1, hasPrimarySniper_);
+    add(economy::ITEM_PRIMARY_RPG, "RPG", 1, 2, hasPrimaryRpg_);
+    add(economy::ITEM_PRIMARY_GATLING, "GATLING GUN", 1, 3, hasPrimaryGatling_);
 
     add(economy::ITEM_SIDEARM_PISTOL, "PISTOL", 2, 0, lastSidearm_ == PISTOL);
     add(economy::ITEM_SIDEARM_PRO_PISTOL, "PRO PISTOL", 2, 1, hasProPistol_);
@@ -296,6 +298,7 @@ void Game::buildBuyMenuEntries() {
 
     add(economy::ITEM_HE_GRENADE, "HE GRENADE", 4, 0, hasHEGrenade_);
     add(economy::ITEM_FLASHBANG, "FLASHBANG", 4, 1, hasFlashbang_);
+    add(economy::ITEM_GRENADE_AP_MINE, "AP MINE", 4, 2, hasAPMine_);
 
     // Layout on the virtual canvas: five category columns, all on screen.
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
@@ -451,8 +454,9 @@ void Game::renderBuyMenu() {
                   0.38f, valueColor);
     }
 
-    renderer.drawTextCentered("ARROWS / MOUSE  SELECT      ENTER  BUY      B / ESC  CLOSE",
-                              b.centerX(), b.bottom - 28.0f, 0.36f);
+    renderer.drawTextCentered(
+        "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  SELL      B / ESC  CLOSE",
+        b.centerX(), b.bottom - 28.0f, 0.36f);
 }
 
 void Game::processBuyMenuInput(float deltaTime) {
@@ -512,6 +516,13 @@ void Game::processBuyMenuInput(float deltaTime) {
         } else {
             playDryFire();
         }
+    }
+
+    // Right-click sells the hovered / selected item (100% refund). Only owned
+    // items can be sold; starter gear and freebies are never sellable.
+    if (mouseRightClicked && hovered >= 0) {
+        sellItem(buyEntries_[static_cast<size_t>(hovered)].item);
+        buildBuyMenuEntries();
     }
 }
 
@@ -1362,6 +1373,8 @@ void Game::applySettings() {
     keyBindings.inspect  = gameSettings_.bindInspect;
     keyBindings.buy      = gameSettings_.bindBuy;
     keyBindings.use      = gameSettings_.bindUse;
+    keyBindings.drop     = gameSettings_.bindDrop;
+    keyBindings.pickup   = gameSettings_.bindPickup;
     keyBindings.unstuck  = gameSettings_.bindUnstuck;
     keyBindings.menu     = gameSettings_.bindMenu;
 

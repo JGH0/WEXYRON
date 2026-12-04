@@ -1,6 +1,7 @@
 #include "weapon.hpp"
 #include "../core/game.hpp"
 #include <iostream>
+#include <cstdlib>
 
 namespace {
 
@@ -245,3 +246,92 @@ void LungeMine::shoot(Game* game) {
 }
 
 void LungeMine::altAttack(Game* game) { shoot(game); }
+
+// Rocket-powered RPG launcher (primary weapon type 3).
+Rpg::Rpg()
+    : Weapon(RPG, 0.5f, 6, false) {
+}
+
+void Rpg::shoot(Game* game) {
+    if (!canShoot()) { game->playDryFire(); return; }
+
+    // Create rocket projectile (type 5) at camera position, forward, with a
+    // fast and long-lived flight and little drop (see updateProjectiles).
+    if (game->createProjectile(game->getCamera().Position,
+                              game->getCamera().Front * 90.0f,
+                              8.0f,
+                              0,   // Owner is local player
+                              5)) {  // Type 5 = RPG
+        game->playSoundEffect("rpg_launch", game->getCamera().Position);
+        if (!infiniteAmmo) {
+            ammo--;
+        }
+        cooldownTimer = cooldown;
+        std::cout << "RPG launched! Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
+    }
+}
+
+// Rapid-fire minigun / gatling gun (primary weapon type 4).
+GatlingGun::GatlingGun()
+    : Weapon(GATLING_GUN, kRoundInterval, 200, true) {}  // belt of rounds
+
+void GatlingGun::updateSpin(float deltaTime, bool triggerHeld) {
+    // Wind the barrels up while the trigger is held, back down otherwise.
+    const float rate = triggerHeld ? (1.0f / kSpinUpTime) : (-1.0f / kSpinDownTime);
+    spin_ = glm::clamp(spin_ + rate * deltaTime, 0.0f, 1.0f);
+    // Firing only happens at full spin; a partial spin just spins the barrels.
+}
+
+void GatlingGun::shoot(Game* game) {
+    // The gatling fires individual rounds, one per trigger poll, only once the
+    // barrels are fully spun up. The base cooldown (kRoundInterval) throttles
+    // the rate; spin-up is the requirement before the first round leaves.
+    if (spin_ < 1.0f) return;   // still spinning up: no round yet
+    if (!Weapon::canShoot()) return;
+
+    // A single fast round, with a little spread because the barrels rattle.
+    auto frand = [](float lo, float hi) {
+        return lo + (hi - lo) * (static_cast<float>(std::rand()) / RAND_MAX);
+    };
+    const glm::vec3 spread(
+        frand(-0.018f, 0.018f),
+        frand(-0.012f, 0.012f),
+        frand(-0.018f, 0.018f));
+    if (game->createProjectile(game->getCamera().Position,
+                               (game->getCamera().Front + spread) * 220.0f,
+                               1.0f,
+                               0,
+                               6)) {    // Type 6 = gatling round
+        game->playGunshot("gatling_fire", 0.7f);
+        if (!infiniteAmmo) {
+            ammo--;
+        }
+        cooldownTimer = cooldown;
+    }
+}
+
+// Anti-personnel mine: placed grenade-type throwable.
+AntiPersonnelMine::AntiPersonnelMine()
+    : Weapon(AP_MINE, 1.0f, 1, true) {}
+
+bool AntiPersonnelMine::canShoot() const { return cooldownTimer <= 0.0f; }
+void AntiPersonnelMine::shoot(Game* game) {
+    if (!canShoot()) return;
+
+    // Plant the mine on the ground at the player's feet. It stays put and
+    // detonates when a body walks over it (see updatePlacedMines), instead of
+    // being a ballistic projectile that falls through the floor.
+    if (game->placeApMine(game->getCamera().Position)) {
+        game->playSoundEffect("ap_mine_place", game->getCamera().Position);
+        cooldownTimer = cooldown;
+        std::cout << "Placed AP mine! Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
+    }
+}
+
+void AntiPersonnelMine::altAttack(Game* game) {
+    // AP mines don't have a secondary attack like melee weapons
+    // In a real implementation, this might be used to plant/defuse
+    // but for now we'll just do nothing
+    // game->placeApMine(game->getCamera().Position);
+    // game->playSoundEffect("ap_mine_plant", game->getCamera().Position);
+}

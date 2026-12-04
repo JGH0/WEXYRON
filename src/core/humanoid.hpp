@@ -72,6 +72,8 @@ inline float projectileBaseDamage(int projectileType) {
         case 0: return 25.0f;   // pistol
         case 3: return 10.0f;   // shotgun pellet
         case 4: return 100.0f;  // sniper
+        case 5: return 120.0f;  // RPG rocket (direct hit; blast also damages)
+        case 7: return 90.0f;   // AP mine (proximity blast)
         default: return 20.0f;
     }
 }

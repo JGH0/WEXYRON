@@ -527,6 +527,21 @@ void NetworkClient::sendBuyAction(uint8_t item) {
     sendPacket(&packet, sizeof(packet));
 }
 
+void NetworkClient::sendSellAction(uint8_t item) {
+    if (!connected) return;
+
+    BuyActionPacket packet{};
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_BUY_ACTION;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    // High bit flags a sell request (item ids are 0..15, so bit 7 is free).
+    packet.item = static_cast<uint8_t>(item | 0x80u);
+    sendPacket(&packet, sizeof(packet));
+}
+
 void NetworkClient::sendMeleeUse(uint8_t weapon) {
     if (!connected) return;
 

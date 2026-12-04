@@ -284,8 +284,8 @@ Game::Game(int width, int height)
       shotgunCooldown(0.0f),
       pistolAmmo(1000),
       shotgunAmmo(25),
-      grenadeCount(5),
-      flashbangCount(3),
+      grenadeCount(economy::kMaxGrenadePieces),
+      flashbangCount(economy::kMaxGrenadePieces),
       grenadeCooldown(0.0f),
       flashbangCooldown(0.0f),
       flashEffectTime(0.0f),
@@ -393,6 +393,9 @@ Game::Game(int width, int height)
     battleAxe = new BattleAxe();
     mace      = new Mace();
     lungeMine = new LungeMine();
+    rpg       = new Rpg();
+    gatlingGun = new GatlingGun();
+    apMine    = new AntiPersonnelMine();
     currentWeaponInstance = pistol;
 
     // Physics
@@ -676,14 +679,23 @@ void Game::initModels() {
     }
 
     // First-person weapon viewmodels, indexed like WeaponType.
-    static const char* const kFiles[5] = {
+    static const char* const kFiles[13] = {
         "assets/models/weapon_pistol.glb",
         "assets/models/weapon_shotgun.glb",
         "assets/models/weapon_sniper.glb",
         "assets/models/weapon_grenade.glb",
         "assets/models/weapon_flashbang.glb",
+        nullptr,    // KNIFE (procedural fallback)
+        nullptr,    // BATTLE_AXE (procedural fallback)
+        nullptr,    // MACE (procedural fallback)
+        nullptr,    // LUNGE_MINE (procedural fallback)
+        nullptr,    // PRO_PISTOL (shares pistol model)
+        "assets/models/weapon_rpg.glb",
+        "assets/models/weapon_gatling.glb",
+        "assets/models/weapon_ap_mine.glb",
     };
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 13; ++i) {
+        if (!kFiles[i]) continue;
         weaponModels_[i] = std::make_unique<GltfModel>();
         if (!weaponModels_[i]->load(kFiles[i])) {
             std::cerr << "[models] " << kFiles[i] << ": " << weaponModels_[i]->error()
@@ -1172,6 +1184,10 @@ void Game::resetGame() {
     for (int i = 0; i < MAX_BULLET_HOLES; i++)
         bulletHoles[i].lifetime = 0.0f;
 
+    // Placed mines and dropped weapons do not survive a map/match reset.
+    for (int i = 0; i < MAX_PLACED_MINES; ++i) placedMines[i].active = false;
+    for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
+
     // Enemies
     activeEnemies = 0;
     for (int i = 0; i < MAX_ENEMIES; i++) {
@@ -1239,8 +1255,11 @@ bool Game::weaponOwned(WeaponType weapon) const {
     switch (weapon) {
         case PUMP_SHOTGUN: return hasPrimaryShotgun_;
         case SNIPER:       return hasPrimarySniper_;
+        case RPG:          return hasPrimaryRpg_;
+        case GATLING_GUN:  return hasPrimaryGatling_;
         case GRENADE:      return hasHEGrenade_;
         case FLASHBANG:    return hasFlashbang_;
+        case AP_MINE:      return hasAPMine_;
         case BATTLE_AXE:   return meleeWeapon_ == BATTLE_AXE;
         case MACE:         return meleeWeapon_ == MACE;
         case LUNGE_MINE:   return meleeWeapon_ == LUNGE_MINE;
@@ -1261,6 +1280,9 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (sniper)    sniper->setInfiniteAmmo(infiniteAmmoMode);
     if (grenade)   grenade->setInfiniteAmmo(infiniteAmmoMode);
     if (flashbang) flashbang->setInfiniteAmmo(infiniteAmmoMode);
+    if (rpg)       rpg->setInfiniteAmmo(infiniteAmmoMode);
+    if (gatlingGun) gatlingGun->setInfiniteAmmo(infiniteAmmoMode);
+    if (apMine)    apMine->setInfiniteAmmo(infiniteAmmoMode);
     if (knife)     knife->setInfiniteAmmo(true);   // melee has no ammo
     if (battleAxe) battleAxe->setInfiniteAmmo(true);
     if (mace)      mace->setInfiniteAmmo(true);
@@ -1291,6 +1313,7 @@ void Game::resetRoundLoadout() {
         if (firstEconomyRound_) {
             hasHEGrenade_ = true;
             hasFlashbang_ = true;
+            hasAPMine_ = false;
             firstEconomyRound_ = false;
         }
     } else {
@@ -1298,20 +1321,30 @@ void Game::resetRoundLoadout() {
         // primary the player picked (only one is carried at a time).
         hasHEGrenade_ = true;
         hasFlashbang_ = true;
+        hasAPMine_ = false;
         armor_ = 0;
         defuseKit_ = false;
     }
 
     if (grenade && !hasHEGrenade_) grenade->setAmmo(0);
     if (flashbang && !hasFlashbang_) flashbang->setAmmo(0);
+    if (apMine && !hasAPMine_) apMine->setAmmo(0);
     grenadeCount = grenade ? grenade->getAmmo() : 0;
     flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+    apMineCount = apMine ? apMine->getAmmo() : 0;
 
     // Spawn with the primary that was last held, if it is still owned.
     if (isEconomyMode() && weaponOwned(lastPrimary_)) {
         currentWeapon = lastPrimary_;
-        currentWeaponInstance = lastPrimary_ == SNIPER ? static_cast<Weapon*>(sniper)
-                                                       : static_cast<Weapon*>(shotgun);
+        if (lastPrimary_ == SNIPER) {
+            currentWeaponInstance = static_cast<Weapon*>(sniper);
+        } else if (lastPrimary_ == RPG) {
+            currentWeaponInstance = static_cast<Weapon*>(rpg);
+        } else if (lastPrimary_ == GATLING_GUN) {
+            currentWeaponInstance = static_cast<Weapon*>(gatlingGun);
+        } else {
+            currentWeaponInstance = static_cast<Weapon*>(shotgun);
+        }
     } else if (hasProPistol_ && lastSidearm_ == PRO_PISTOL) {
         // No primary: respawn with the sidearm last carried.
         currentWeapon = PRO_PISTOL;
@@ -1340,8 +1373,11 @@ void Game::resetEconomyForMatch() {
     buyWindowClosed_ = false;
     hasPrimaryShotgun_ = !economic;
     hasPrimarySniper_ = false;   // only one primary at a time
+    hasPrimaryRpg_ = false;
+    hasPrimaryGatling_ = false;
     hasHEGrenade_ = !economic;
     hasFlashbang_ = !economic;
+    hasAPMine_ = false;
     // The starter pistol is always owned; the pro pistol is a purchase.
     hasProPistol_ = false;
     lastSidearm_ = PISTOL;
@@ -1414,17 +1450,51 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             switchWeapon(SNIPER);
             break;
         }
+        case economy::ITEM_PRIMARY_RPG: {
+            if (economic && hasPrimaryRpg_) return false;
+            // Only one primary slot: buying the RPG replaces the others.
+            hasPrimaryRpg_ = true;
+            hasPrimaryShotgun_ = false;
+            hasPrimarySniper_ = false;
+            lastPrimary_ = RPG;
+            if (rpg) rpg->refill();
+            switchWeapon(RPG);
+            break;
+        }
+        case economy::ITEM_PRIMARY_GATLING: {
+            if (economic && hasPrimaryGatling_) return false;
+            // Only one primary slot: buying the gatling replaces the others.
+            hasPrimaryGatling_ = true;
+            hasPrimaryShotgun_ = false;
+            hasPrimarySniper_ = false;
+            lastPrimary_ = GATLING_GUN;
+            if (gatlingGun) gatlingGun->refill();
+            switchWeapon(GATLING_GUN);
+            break;
+        }
         case economy::ITEM_HE_GRENADE:
             if (economic && hasHEGrenade_) return false;
+            // Max grenade types total.
+            if (economic && (int(hasFlashbang_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
             hasHEGrenade_ = true;
-            if (grenade) grenade->setAmmo(free ? grenade->getInitialAmmo() : 1);
+            if (grenade) grenade->setAmmo(free ? grenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             grenadeCount = grenade ? grenade->getAmmo() : 0;
             break;
         case economy::ITEM_FLASHBANG:
             if (economic && hasFlashbang_) return false;
+            // Max grenade types total.
+            if (economic && (int(hasHEGrenade_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
             hasFlashbang_ = true;
-            if (flashbang) flashbang->setAmmo(free ? flashbang->getInitialAmmo() : 1);
+            if (flashbang) flashbang->setAmmo(free ? flashbang->getInitialAmmo() : economy::kMaxGrenadePieces);
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+            break;
+        case economy::ITEM_GRENADE_AP_MINE:
+            if (economic && hasAPMine_) return false;
+            // Max grenade types total.
+            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_)) >= economy::kMaxGrenadeTypes) return false;
+            hasAPMine_ = true;
+            if (apMine) apMine->setAmmo(free ? apMine->getInitialAmmo() : economy::kMaxGrenadePieces);
+            apMineCount = apMine ? apMine->getAmmo() : 0;
             break;
         case economy::ITEM_SIDEARM_PISTOL:
             // The starter pistol is always owned: this row just re-equips it.
@@ -1477,6 +1547,115 @@ void Game::buyItem(economy::Item item) {
     }
     applyBuyItem(item, !isEconomyMode());
     buildBuyMenuEntries();
+}
+
+bool Game::applySellItem(economy::Item item, bool free) {
+    if (item == economy::ITEM_NONE) return false;
+
+    const bool economic = isEconomyMode() && !free;
+    int refund = 0;
+    switch (item) {
+        case economy::ITEM_KEVLAR:
+            if (armor_ <= 0) return false;
+            refund = economy::price(item);
+            armor_ = 0;
+            break;
+        case economy::ITEM_DEFUSE_KIT:
+            if (!defuseKit_) return false;
+            refund = economy::price(item);
+            defuseKit_ = false;
+            break;
+        case economy::ITEM_PRIMARY_SHOTGUN:
+            if (!hasPrimaryShotgun_) return false;
+            refund = economy::price(item);
+            hasPrimaryShotgun_ = false;
+            break;
+        case economy::ITEM_PRIMARY_SNIPER:
+            if (!hasPrimarySniper_) return false;
+            refund = economy::price(item);
+            hasPrimarySniper_ = false;
+            break;
+        case economy::ITEM_PRIMARY_RPG:
+            if (!hasPrimaryRpg_) return false;
+            refund = economy::price(item);
+            hasPrimaryRpg_ = false;
+            break;
+        case economy::ITEM_PRIMARY_GATLING:
+            if (!hasPrimaryGatling_) return false;
+            refund = economy::price(item);
+            hasPrimaryGatling_ = false;
+            break;
+        case economy::ITEM_SIDEARM_PRO_PISTOL:
+            if (!hasProPistol_) return false;
+            refund = economy::price(item);
+            hasProPistol_ = false;
+            if (lastSidearm_ == PRO_PISTOL) lastSidearm_ = PISTOL;
+            break;
+        case economy::ITEM_MELEE_AXE:
+            if (meleeWeapon_ != BATTLE_AXE) return false;
+            refund = economy::price(item);
+            meleeWeapon_ = KNIFE;
+            break;
+        case economy::ITEM_MELEE_MACE:
+            if (meleeWeapon_ != MACE) return false;
+            refund = economy::price(item);
+            meleeWeapon_ = KNIFE;
+            break;
+        case economy::ITEM_MELEE_LUNGE:
+            if (meleeWeapon_ != LUNGE_MINE) return false;
+            refund = economy::price(item);
+            meleeWeapon_ = KNIFE;
+            if (lungeMine) lungeMine->setAmmo(1);
+            break;
+        case economy::ITEM_HE_GRENADE:
+            if (!hasHEGrenade_) return false;
+            refund = economy::price(item);
+            hasHEGrenade_ = false;
+            if (grenade) grenade->setAmmo(0);
+            grenadeCount = 0;
+            break;
+        case economy::ITEM_FLASHBANG:
+            if (!hasFlashbang_) return false;
+            refund = economy::price(item);
+            hasFlashbang_ = false;
+            if (flashbang) flashbang->setAmmo(0);
+            flashbangCount = 0;
+            break;
+        case economy::ITEM_GRENADE_AP_MINE:
+            if (!hasAPMine_) return false;
+            refund = economy::price(item);
+            hasAPMine_ = false;
+            if (apMine) apMine->setAmmo(0);
+            apMineCount = 0;
+            break;
+        default:
+            // Starter pistol / knife / HE+Flashbang freebies are not sellable.
+            return false;
+    }
+
+    if (economic) {
+        money_ = std::min<int>(economy::kMaxMoney, money_ + refund);
+    }
+    // Never keep holding a primary / melee the player no longer owns.
+    if (currentWeaponInstance && !weaponOwned(currentWeapon)) {
+        currentWeapon = PISTOL;
+        currentWeaponInstance = pistol;
+    }
+    return true;
+}
+
+bool Game::sellItem(economy::Item item) {
+    if (item == economy::ITEM_NONE) return false;
+    if (networkClient && networkClient->isConnected()) {
+        networkClient->sendSellAction(static_cast<uint8_t>(item));
+        playUiSound("ui_select");
+        return true;
+    }
+    const bool sold = applySellItem(item, !isEconomyMode());
+    buildBuyMenuEntries();
+    if (sold) playUiSound("pickup");
+    else playDryFire();
+    return sold;
 }
 
 // ---------------------------------------------------------------------------

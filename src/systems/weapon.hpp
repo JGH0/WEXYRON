@@ -21,8 +21,49 @@ public:
         BATTLE_AXE,      ///< melee slot: bought heavy axe
         MACE,            ///< melee slot: bought heavy mace
         LUNGE_MINE,      ///< melee slot: one-use forward blast
-        PRO_PISTOL       ///< sidearm: semi-automatic pistol (one shot per click)
+        PRO_PISTOL,      ///< sidearm: semi-automatic pistol (one shot per click)
+        RPG,             ///< primary: rocket launcher, explodes on impact
+        GATLING_GUN,     ///< primary: rapid-fire minigun
+        AP_MINE          ///< grenade slot: anti-personnel mine (placed)
     };
+
+    /// Weapon categories. The player carries at most one PRIMARY, one SIDEARM,
+    /// one MELEE and up to two distinct GRENADE types (slots 4 and 5). This is
+    /// the single source of truth for slot behaviour (switching, selling,
+    /// dropping, buying and the HUD all go through slotOf()).
+    enum Slot {
+        SLOT_PRIMARY = 0,
+        SLOT_SIDEARM = 1,
+        SLOT_MELEE   = 2,
+        SLOT_GRENADE = 3,
+        SLOT_COUNT   = 4
+    };
+
+    /// Which slot a weapon type lives in.
+    static Slot slotOf(WeaponType weapon) {
+        switch (weapon) {
+            case PISTOL:
+            case PRO_PISTOL:   return SLOT_SIDEARM;
+            case KNIFE:
+            case BATTLE_AXE:
+            case MACE:
+            case LUNGE_MINE:   return SLOT_MELEE;
+            case GRENADE:
+            case FLASHBANG:
+            case AP_MINE:      return SLOT_GRENADE;
+            case PUMP_SHOTGUN:
+            case SNIPER:
+            case RPG:
+            case GATLING_GUN:
+            default:           return SLOT_PRIMARY;
+        }
+    }
+    /// True for the grenade-type throwables (HE / Flashbang / AP Mine).
+    static bool isGrenadeType(WeaponType weapon) {
+        return weapon == GRENADE || weapon == FLASHBANG || weapon == AP_MINE;
+    }
+    /// True for the one-use forward-blast lunge mine (a melee weapon).
+    static bool isLungeMine(WeaponType weapon) { return weapon == LUNGE_MINE; }
 
 protected:
     WeaponType type;
@@ -168,6 +209,65 @@ public:
 class LungeMine : public Weapon {
 public:
     LungeMine();
+    bool canShoot() const override;
+    void shoot(Game* game) override;
+    void altAttack(Game* game) override;
+};
+
+/**
+ * @brief Rocket-powered RPG launcher (primary weapon).
+ *
+ * Fires a rocket projectile (type 5) that explodes on impact
+ * (map collision, world boundary, or enemy hit).
+ */
+class Rpg : public Weapon {
+public:
+    Rpg();
+    void shoot(Game* game) override;
+};
+
+/**
+ * @brief Rapid-fire minigun / gatling gun (primary weapon).
+ *
+ * Holding fire spins the barrel cluster up (a short spool delay), then fires
+ * individual rounds rapidly for as long as the trigger is held. Releasing the
+ * trigger lets the barrels wind down. Ammo, not pellets, gates each round.
+ */
+class GatlingGun : public Weapon {
+public:
+    /// Seconds the barrels take to reach full spin before the first round.
+    static constexpr float kSpinUpTime = 0.5f;
+    /// Seconds the barrels take to wind down after releasing the trigger.
+    static constexpr float kSpinDownTime = 0.6f;
+    /// Seconds between individual rounds once fully spun up.
+    static constexpr float kRoundInterval = 0.06f;
+
+    GatlingGun();
+    void shoot(Game* game) override;
+    /// Advance the spin state; `triggerHeld` keeps the barrels spinning.
+    void updateSpin(float deltaTime, bool triggerHeld);
+    /// Snap the barrels back to rest (weapon switched away / release).
+    void resetSpin() { spin_ = 0.0f; roundTimer_ = 0.0f; }
+    /// 0..1 barrel spin amount (drives the spinning viewmodel + fire rate).
+    float getSpin() const { return spin_; }
+    /// True once the barrels are spun up enough to actually fire.
+    bool isSpunUp() const { return spin_ >= 1.0f; }
+
+private:
+    float spin_ = 0.0f;         ///< 0..1 current spin
+    float roundTimer_ = 0.0f;   ///< time since the last round
+};
+
+/**
+ * @brief Anti-personnel mine: a grenade-type weapon placed on the map.
+ *
+ * Selecting it switches the grenade slot to the AP mine; pressing the
+ * grenade key cycles the grenade-type selection between HE, Flashbang
+ * and AP Mine.
+ */
+class AntiPersonnelMine : public Weapon {
+public:
+    AntiPersonnelMine();
     bool canShoot() const override;
     void shoot(Game* game) override;
     void altAttack(Game* game) override;

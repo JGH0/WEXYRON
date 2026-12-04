@@ -12,6 +12,9 @@ procedural boxes. This script bakes the same box layout into real glTF assets:
     assets/models/weapon_sniper.glb
     assets/models/weapon_grenade.glb
     assets/models/weapon_flashbang.glb
+    assets/models/weapon_rpg.glb
+    assets/models/weapon_gatling.glb
+    assets/models/weapon_ap_mine.glb
 
 It is intentionally dependency-free: a tiny glTF writer (buffers, bufferViews,
 accessors, meshes, materials, skins, animations) on top of the Python standard
@@ -745,6 +748,72 @@ def flashbang_boxes(boxes):
     ]
 
 
+def rpg_boxes(boxes):
+    olive = (0.24, 0.30, 0.16)
+    metal = (0.22, 0.23, 0.25)
+    dark = (0.10, 0.10, 0.11)
+    warhead = (0.55, 0.18, 0.12)
+    boxes += [
+        # Main launch tube, pointing down local -Z like the other guns.
+        ((0.0, 0.030, -0.34), (0.080, 0.080, 0.82), olive, (0, 0, 0), None),
+        # Fat rear exhaust bell.
+        ((0.0, 0.030, 0.120), (0.110, 0.110, 0.14), dark, (0, 0, 0), None),
+        # Front warhead cone (approximated with two stacked boxes).
+        ((0.0, 0.030, -0.780), (0.095, 0.095, 0.16), warhead, (0, 0, 0), None),
+        ((0.0, 0.030, -0.880), (0.060, 0.060, 0.08), warhead, (0, 0, 0), None),
+        # Muzzle ring just behind the warhead.
+        ((0.0, 0.030, -0.690), (0.090, 0.090, 0.030), metal, (0, 0, 0), None),
+        # Optic/sight rail on top.
+        ((0.0, 0.095, -0.20), (0.030, 0.030, 0.24), dark, (0, 0, 0), None),
+        # Shoulder grip and trigger grip underneath.
+        ((0.0, -0.100, 0.040), (0.070, 0.160, 0.090), dark, (-12, 0, 0), None),
+        ((0.0, -0.060, -0.300), (0.055, 0.100, 0.070), dark, (-8, 0, 0), None),
+    ]
+
+
+def gatling_boxes(boxes):
+    metal = (0.30, 0.32, 0.36)
+    dark = (0.11, 0.11, 0.12)
+    steel = (0.42, 0.44, 0.47)
+    boxes += [
+        # Rear motor housing (a fat block).
+        ((0.0, 0.020, 0.100), (0.150, 0.150, 0.26), metal, (0, 0, 0), None),
+        # Barrel cluster: six thin barrels arranged around the axis.
+        ((0.000, 0.070, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.000, -0.030, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.050, 0.020, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((-0.050, 0.020, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.028, 0.062, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((-0.028, 0.062, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        # Front and rear support rings that hold the barrels together.
+        ((0.0, 0.020, -0.760), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
+        ((0.0, 0.020, -0.120), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
+        # Grip under the motor block.
+        ((0.0, -0.100, 0.040), (0.070, 0.160, 0.090), dark, (-12, 0, 0), None),
+    ]
+
+
+def ap_mine_boxes(boxes):
+    olive = (0.22, 0.27, 0.14)
+    dark = (0.10, 0.10, 0.11)
+    metal = (0.42, 0.44, 0.47)
+    red = (0.75, 0.16, 0.12)
+    boxes += [
+        # Flat square mine body.
+        ((0.0, -0.020, -0.060), (0.180, 0.060, 0.180), olive, (0, 0, 0), None),
+        # Pressure plate on top.
+        ((0.0, 0.020, -0.060), (0.120, 0.020, 0.120), dark, (0, 0, 0), None),
+        # Central detonator plug.
+        ((0.0, 0.045, -0.060), (0.045, 0.030, 0.045), metal, (0, 0, 0), None),
+        # Tiny red status lamp.
+        ((0.030, 0.055, -0.060), (0.012, 0.012, 0.012), red, (0, 0, 0), None),
+        # Folding trip-wire posts at the corners.
+        ((0.080, 0.020, 0.020), (0.014, 0.070, 0.014), metal, (0, 0, 0), None),
+        ((-0.080, 0.020, 0.020), (0.014, 0.070, 0.014), metal, (0, 0, 0), None),
+    ]
+
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -760,6 +829,9 @@ def main():
         ("weapon_sniper.glb", build_weapon("weapon_sniper", sniper_boxes)),
         ("weapon_grenade.glb", build_weapon("weapon_grenade", grenade_boxes)),
         ("weapon_flashbang.glb", build_weapon("weapon_flashbang", flashbang_boxes)),
+        ("weapon_rpg.glb", build_weapon("weapon_rpg", rpg_boxes)),
+        ("weapon_gatling.glb", build_weapon("weapon_gatling", gatling_boxes)),
+        ("weapon_ap_mine.glb", build_weapon("weapon_ap_mine", ap_mine_boxes)),
     ]
 
     for filename, writer in jobs:

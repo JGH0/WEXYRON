@@ -145,8 +145,10 @@ struct GameSettings {
     int bindWeapon3 = 51;           ///< GLFW_KEY_3 (sniper)
     int bindWeapon4 = 52;           ///< GLFW_KEY_4 (grenade)
     int bindWeapon5 = 53;           ///< GLFW_KEY_5 (flashbang)
-    int bindGrenade = 71;           ///< GLFW_KEY_G
+    int bindGrenade = -1;           ///< unbound: grenades live on slots 4/5
     int bindUse = 69;               ///< GLFW_KEY_E (plant / defuse)
+    int bindDrop = 71;              ///< GLFW_KEY_G (drop the held weapon as a physics prop)
+    int bindPickup = 69;            ///< GLFW_KEY_E (pick up a dropped weapon)
     int bindUnstuck = 85;           ///< GLFW_KEY_U
     int bindMenu = 256;             ///< GLFW_KEY_ESCAPE
 };

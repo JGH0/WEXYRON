@@ -63,6 +63,11 @@ void Game::processInput(float deltaTime) {
     mouseClicked = mouseDown && !prevMouseDown;
     prevMouseDown = mouseDown;
 
+    // Right mouse: used by the buy menu to sell the highlighted item.
+    const bool rightDown = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+    mouseRightClicked = rightDown && !prevMouseRightDown;
+    prevMouseRightDown = rightDown;
+
     // Convert framebuffer mouse coords to virtual UI coords for GUI hit-testing
     double mx, my;
     glfwGetCursorPos(window, &mx, &my);
@@ -626,7 +631,9 @@ void Game::processGameInput(float deltaTime) {
     const bool shootDown = bindingDown(gameSettings_.bindShoot);
     const bool buyPhaseBlocksShooting = isEconomyMode() && canOpenBuyMenu();
     // The pro pistol is semi-automatic: a held trigger fires nothing, every
-    // shot needs its own click. Other weapons keep firing while held.
+    // shot needs its own click. The gatling fires a rapid stream of rounds
+    // while held, so it must be polled every frame. Other weapons keep firing
+    // while held too.
     const bool semiAuto = currentWeapon == PRO_PISTOL;
     const bool shootTriggered = shootDown && (!semiAuto || !inp.gameplayShootPressed);
     inp.gameplayShootPressed = shootDown;
@@ -661,15 +668,34 @@ void Game::processGameInput(float deltaTime) {
         }
     }
 
-    // Grenade key: toggle between the two throwables (selecting the throwable
-    // you're not holding, or the grenade if you're holding a gun).
-    if (bindingDown(keyBindings.grenade)) {
-        if (!inp.gameplayGPressed) {
-            inp.gameplayGPressed = true;
-            switchWeapon(currentWeapon == GRENADE ? FLASHBANG : GRENADE);
+    // Grenades are selected directly on slots 4 and 5 (keys 4/5). The old G
+    // "cycle grenades" action is gone: G now drops the held weapon (see the
+    // drop binding below) and E picks a dropped weapon back up.
+    //
+    // Drop: release the current weapon onto the ground as a physics prop.
+    if (bindingDown(keyBindings.drop)) {
+        if (!inp.gameplayDropPressed) {
+            inp.gameplayDropPressed = true;
+            if (!roundIntermission && !bombInteraction && !roundFrozen &&
+                !buyPhaseBlocksShooting) {
+                dropWeapon();
+            }
         }
     } else {
-        inp.gameplayGPressed = false;
+        inp.gameplayDropPressed = false;
+    }
+
+    // Pickup: grab the nearest dropped weapon lying on the ground.
+    if (bindingDown(keyBindings.pickup)) {
+        if (!inp.gameplayPickupPressed) {
+            inp.gameplayPickupPressed = true;
+            if (!roundIntermission && !bombInteraction && !roundFrozen &&
+                !buyPhaseBlocksShooting) {
+                pickupWeapon();
+            }
+        }
+    } else {
+        inp.gameplayPickupPressed = false;
     }
 
     // Inspect: play the weapon's inspection animation. Only the press edge

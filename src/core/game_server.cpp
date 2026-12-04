@@ -284,11 +284,16 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         if (packet.economic != 0) {
             const bool hadHE = hasHEGrenade_;
             const bool hadFlash = hasFlashbang_;
+            const bool hadAPMine = hasAPMine_;
             money_ = std::min<int>(economy::kMaxMoney, packet.money);
             hasPrimaryShotgun_ = packet.primary == 1;
             hasPrimarySniper_ = packet.primary == 2;
+            hasPrimaryRpg_ = packet.primary == 3;
+            hasPrimaryGatling_ = packet.primary == 4;
             if (hasPrimarySniper_) lastPrimary_ = SNIPER;
             else if (hasPrimaryShotgun_) lastPrimary_ = PUMP_SHOTGUN;
+            else if (hasPrimaryRpg_) lastPrimary_ = RPG;
+            else if (hasPrimaryGatling_) lastPrimary_ = GATLING_GUN;
             const bool hadProPistol = hasProPistol_;
             hasProPistol_ = packet.sidearm == 1;
             // A freshly accepted pro-pistol purchase equips it, like the
@@ -296,6 +301,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             if (!hadProPistol && hasProPistol_) switchWeapon(PRO_PISTOL);
             hasHEGrenade_ = (packet.grenades & 1u) != 0;
             hasFlashbang_ = (packet.grenades & 2u) != 0;
+            hasAPMine_ = (packet.grenades & 4u) != 0;
             // Only one melee weapon is carried; the packet says which one.
             switch (packet.melee) {
                 case economy::MELEE_AXE:   meleeWeapon_ = BATTLE_AXE; break;
@@ -303,18 +309,26 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                 case economy::MELEE_LUNGE: meleeWeapon_ = LUNGE_MINE; break;
                 default:                   meleeWeapon_ = KNIFE; break;
             }
-            // Newly bought grenades get one round; an already-owned grenade
-            // keeps its current count (round-1 freebies start full).
+            // Newly bought grenades are refilled to the max pieces for that
+            // type; an already-owned grenade keeps its current count.
             if (grenade) {
-                if (hasHEGrenade_ && (!hadHE || grenade->getAmmo() <= 0)) grenade->setAmmo(1);
+                if (hasHEGrenade_ && (!hadHE || grenade->getAmmo() <= 0))
+                    grenade->setAmmo(economy::kMaxGrenadePieces);
                 if (!hasHEGrenade_) grenade->setAmmo(0);
             }
             if (flashbang) {
-                if (hasFlashbang_ && (!hadFlash || flashbang->getAmmo() <= 0)) flashbang->setAmmo(1);
+                if (hasFlashbang_ && (!hadFlash || flashbang->getAmmo() <= 0))
+                    flashbang->setAmmo(economy::kMaxGrenadePieces);
                 if (!hasFlashbang_) flashbang->setAmmo(0);
+            }
+            if (apMine) {
+                if (hasAPMine_ && (!hadAPMine || apMine->getAmmo() <= 0))
+                    apMine->setAmmo(economy::kMaxGrenadePieces);
+                if (!hasAPMine_) apMine->setAmmo(0);
             }
             grenadeCount = grenade ? grenade->getAmmo() : 0;
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+            apMineCount = apMine ? apMine->getAmmo() : 0;
         } else {
             money_ = 0;
         }

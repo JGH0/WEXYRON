@@ -374,13 +374,14 @@ void Game::renderGameHUD() {
     }
 
     // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-    static const char* const kWeaponNames[10] = {"PISTOL", "SHOTGUN", "SNIPER",
+    static const char* const kWeaponNames[13] = {"PISTOL", "SHOTGUN", "SNIPER",
                                                  "GRENADE", "FLASHBANG", "KNIFE",
                                                  "BATTLE AXE", "MACE", "LUNGE MINE",
-                                                 "PRO PISTOL"};
+                                                 "PRO PISTOL", "RPG",
+                                                 "GATLING GUN", "AP MINE"};
     static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
                                                 "GRENADE", "FLASH"};
-    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0, 9);
+    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0, 12);
 
     // Three rows of two slots (the fifth slot sits alone in the last row).
     const float weaponW = 250.0f, weaponH = 152.0f;
@@ -411,22 +412,24 @@ void Game::renderGameHUD() {
     textRight(ammoStr, weaponX + weaponW - 12.0f, weaponY + 23.0f, 0.90f, kGold);
 
     // 2 x 3 weapon slots (the keys 1-5 select this list; the primary key
-    // cycles between the owned shotgun / sniper).
+    // cycles between the owned primaries).
     const int selectedSlot =
-        (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER) ? 0 :
+        (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
+         currentWeapon == RPG || currentWeapon == GATLING_GUN) ? 0 :
         (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
         isMeleeWeapon(currentWeapon) ? 2 :
-        (currentWeapon == GRENADE) ? 3 : 4;
+        (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
+         currentWeapon == AP_MINE) ? 3 : 4;
     for (int i = 0; i < 5; ++i) {
         const float slotW = 112.0f, slotH = 18.0f;
         const float slotX = weaponX + 10.0f + static_cast<float>(i % 2) * 116.0f;
         const float slotY = weaponY + 68.0f + static_cast<float>(i / 2) * 20.0f;
         const bool selected = (i == selectedSlot);
         const bool owned =
-            (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_) :
+            (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ || hasPrimaryGatling_) :
             (i == 1) ? true :
             (i == 2) ? true :
-            (i == 3) ? hasHEGrenade_ : hasFlashbang_;
+            (i == 3) ? (hasHEGrenade_ || hasFlashbang_ || hasAPMine_) : hasFlashbang_;
         panel(slotX + slotW * 0.5f, slotY + slotH * 0.5f, slotW, slotH,
               selected ? glm::vec3(0.30f, 0.24f, 0.07f)
                        : (owned ? kPanelLine : glm::vec3(0.06f, 0.07f, 0.09f)));
@@ -762,7 +765,7 @@ void Game::renderWeaponViewmodel() {
     const int weaponIndex = static_cast<int>(currentWeapon);
     // The pro pistol shares the starter pistol's viewmodel asset.
     const int modelIndex = (currentWeapon == PRO_PISTOL) ? 0 : weaponIndex;
-    const bool useModel = modelIndex >= 0 && modelIndex < 5 &&
+    const bool useModel = modelIndex >= 0 && modelIndex < 13 &&
                           weaponModels_[modelIndex] &&
                           weaponModels_[modelIndex]->isLoaded();
 
@@ -794,6 +797,24 @@ void Game::renderWeaponViewmodel() {
                         glm::vec3(1.0f, 0.72f, 0.16f));
                 }
                 break;
+            case GATLING_GUN: {
+                // Overlay a visibly spinning six-barrel cluster in front of the
+                // model so the barrels clearly wind up and rotate while firing.
+                const glm::vec3 barrel(0.11f, 0.11f, 0.12f);
+                const glm::vec3 hub(0.0f, 0.02f, -0.66f);
+                for (int b = 0; b < 6; ++b) {
+                    const float a = gatlingSpinAngle_ + static_cast<float>(b) *
+                                                              (3.14159265f / 3.0f);
+                    const glm::vec3 offset(std::cos(a) * 0.05f,
+                                           std::sin(a) * 0.05f, 0.0f);
+                    add(hub + offset, glm::vec3(0.024f, 0.024f, 0.30f), barrel);
+                }
+                if (weaponRecoil_ > 0.30f) {
+                    add(glm::vec3(0.0f, 0.02f, -0.86f), glm::vec3(0.10f, 0.10f, 0.10f),
+                        glm::vec3(1.0f, 0.72f, 0.16f));
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -964,6 +985,78 @@ void Game::renderWeaponViewmodel() {
                 glm::vec3(0.10f, 0.10f, 0.08f), nose);
             break;
         }
+        case RPG: {
+            const glm::vec3 metal(0.45f, 0.20f, 0.15f);
+            const glm::vec3 tube(0.10f, 0.08f, 0.06f);
+            // Simple tube with a fin at the rear.
+            add(glm::vec3(0.0f, 0.010f, -0.05f),
+                glm::vec3(0.045f, 0.045f, 0.60f), tube);
+            add(glm::vec3(0.0f, 0.020f, -0.70f),
+                glm::vec3(0.060f, 0.020f, 0.03f), metal, glm::vec3(90.0f, 0.0f, 0.0f));
+            break;
+        }
+        case GATLING_GUN: {
+            const glm::vec3 metal(0.30f, 0.32f, 0.36f);
+            const glm::vec3 dark(0.16f, 0.17f, 0.19f);
+            const glm::vec3 steel(0.55f, 0.57f, 0.60f);
+            // Fixed rear receiver / motor housing (does NOT spin).
+            add(glm::vec3(0.0f, 0.010f, -0.02f),
+                glm::vec3(0.090f, 0.075f, 0.30f), metal);
+            // Fixed clamp/support under the barrel compartment.
+            add(glm::vec3(0.0f, -0.045f, -0.42f),
+                glm::vec3(0.060f, 0.030f, 0.22f), dark);
+
+            // The whole FRONT barrel compartment spins together. Everything
+            // below is positioned in a frame rotated by gatlingSpinAngle_
+            // around the bore axis (Z), so the entire cluster turns as one
+            // piece rather than a few extra sticks.
+            const float s = std::sin(gatlingSpinAngle_);
+            const float c = std::cos(gatlingSpinAngle_);
+            auto spinOffset = [&](float x, float y, float z) {
+                // Rotate (x,y) around Z by the barrel spin, keep z.
+                return glm::vec3(c * x - s * y, s * x + c * y, z);
+            };
+            const glm::vec3 hub(0.0f, 0.010f, -0.50f);
+
+            // Central bore shaft of the spinning compartment.
+            add(hub, glm::vec3(0.028f, 0.028f, 0.34f), dark,
+                glm::vec3(0.0f, 0.0f, gatlingSpinAngle_));
+            // Six barrels arranged around the shaft (all part of the spin).
+            for (int b = 0; b < 6; ++b) {
+                const float a = gatlingSpinAngle_ +
+                                static_cast<float>(b) * (3.14159265f / 3.0f);
+                const float r = 0.040f;
+                const glm::vec3 offset(std::cos(a) * r, std::sin(a) * r, 0.0f);
+                add(hub + offset, glm::vec3(0.018f, 0.018f, 0.36f), steel);
+            }
+            // Front and rear retaining rings of the compartment (spin with it).
+            add(hub + glm::vec3(0.0f, 0.0f, -0.17f),
+                glm::vec3(0.075f, 0.075f, 0.025f), metal,
+                glm::vec3(0.0f, 0.0f, gatlingSpinAngle_));
+            add(hub + glm::vec3(0.0f, 0.0f, 0.16f),
+                glm::vec3(0.070f, 0.070f, 0.025f), metal,
+                glm::vec3(0.0f, 0.0f, gatlingSpinAngle_));
+            // A single offset lug on the front ring so the rotation is easy to
+            // read even when the barrels are near-identical.
+            add(hub + spinOffset(0.055f, 0.0f, -0.20f),
+                glm::vec3(0.022f, 0.022f, 0.05f), dark);
+
+            if (weaponRecoil_ > 0.30f) {
+                add(hub + glm::vec3(0.0f, 0.0f, -0.22f),
+                    glm::vec3(0.10f, 0.10f, 0.10f), glm::vec3(1.0f, 0.72f, 0.16f));
+            }
+            break;
+        }
+        case AP_MINE: {
+            const glm::vec3 body(0.10f, 0.10f, 0.10f);
+            const glm::vec3 pin(0.80f, 0.60f, 0.20f);
+            // A small cylindrical mine with a pin sticking up.
+            add(glm::vec3(0.0f, 0.010f, -0.03f),
+                glm::vec3(0.080f, 0.040f, 0.08f), body);
+            add(glm::vec3(0.0f, -0.030f, 0.020f),
+                glm::vec3(0.010f, 0.030f, 0.01f), pin);
+            break;
+        }
     }
     }
 }
@@ -972,7 +1065,7 @@ void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose
                              uint8_t weaponId, float yaw, float pitch) {
     // The pro pistol reuses the starter pistol's model on other actors.
     if (weaponId == 9) weaponId = 0;
-    if (weaponId >= 5 || !weaponModels_[weaponId] ||
+    if (weaponId >= 13 || !weaponModels_[weaponId] ||
         !weaponModels_[weaponId]->isLoaded()) {
         return;
     }

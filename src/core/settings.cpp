@@ -403,6 +403,10 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
            "Select the flashbang", &GameSettings::bindWeapon5);
     addKey("bind_grenade", "GRENADE", "COMBAT",
            "Toggle between grenade and flashbang", &GameSettings::bindGrenade);
+    addKey("bind_drop", "DROP WEAPON", "COMBAT",
+           "Drop the held weapon as a physics prop on the ground", &GameSettings::bindDrop);
+    addKey("bind_pickup", "PICK UP WEAPON", "COMBAT",
+           "Pick up a dropped weapon lying on the ground", &GameSettings::bindPickup);
     addKey("bind_use", "PLANT / DEFUSE", "COMBAT",
            "Use the bomb at a site / on the planted bomb", &GameSettings::bindUse);
     addKey("bind_unstuck", "UNSTUCK", "INTERFACE",
