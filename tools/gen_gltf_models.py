@@ -21,12 +21,18 @@ accessors, meshes, materials, skins, animations) on top of the Python standard
 library. Re-run it after editing the box lists:
 
     python3 tools/gen_gltf_models.py
+
+Existing files that were not written by this generator (for example a
+Blender-exported model) are preserved. Pass ``--force`` to overwrite them:
+
+    python3 tools/gen_gltf_models.py --force
 """
 
 import json
 import math
 import os
 import struct
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "assets", "models")
@@ -771,26 +777,65 @@ def rpg_boxes(boxes):
     ]
 
 
-def gatling_boxes(boxes):
+def build_gatling():
+    """Gatling with a real spinning-barrel clip.
+
+    The barrel cluster lives on its own node (``gatling_barrels``) whose pivot
+    sits on the bore axis.  A ``Spin`` rotation channel turns that node around
+    Z, so the runtime can play a genuine glTF animation instead of faking the
+    rotation with overlaid boxes.
+    """
+    writer = GltfWriter()
+    material = writer.add_material("weapon_gatling")
     metal = (0.30, 0.32, 0.36)
     dark = (0.11, 0.11, 0.12)
     steel = (0.42, 0.44, 0.47)
-    boxes += [
+
+    # Pivot on the barrel bore axis so rotating the node spins in place.
+    pivot_y = 0.020
+
+    root = writer.add_node("weapon_gatling_root")
+    body_node = writer.add_node("gatling_body", root)
+    barrel_node = writer.add_node("gatling_barrels", root,
+                                  translation=(0.0, pivot_y, 0.0))
+
+    # Fixed receiver, grip and support.
+    body_boxes = [
         # Rear motor housing (a fat block).
         ((0.0, 0.020, 0.100), (0.150, 0.150, 0.26), metal, (0, 0, 0), None),
-        # Barrel cluster: six thin barrels arranged around the axis.
-        ((0.000, 0.070, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        ((0.000, -0.030, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        ((0.050, 0.020, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        ((-0.050, 0.020, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        ((0.028, 0.062, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        ((-0.028, 0.062, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
-        # Front and rear support rings that hold the barrels together.
-        ((0.0, 0.020, -0.760), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
-        ((0.0, 0.020, -0.120), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
         # Grip under the motor block.
         ((0.0, -0.100, 0.040), (0.070, 0.160, 0.090), dark, (-12, 0, 0), None),
     ]
+    body_mesh = writer.add_mesh(body_boxes, material)
+    writer.doc["nodes"][body_node]["mesh"] = body_mesh
+
+    # Authored relative to the pivot at (0, pivot_y, 0): six barrels around the
+    # axis plus the front/rear retaining rings, all turning together.
+    barrel_boxes = [
+        ((0.000, 0.050, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.000, -0.050, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.050, 0.000, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((-0.050, 0.000, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((0.028, 0.042, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        ((-0.028, 0.042, -0.420), (0.022, 0.022, 0.70), steel, (0, 0, 0), None),
+        # Front and rear support rings that hold the barrels together.
+        ((0.0, 0.0, -0.760), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
+        ((0.0, 0.0, -0.120), (0.120, 0.120, 0.040), dark, (0, 0, 0), None),
+    ]
+    barrel_mesh = writer.add_mesh(barrel_boxes, material)
+    writer.doc["nodes"][barrel_node]["mesh"] = barrel_mesh
+    writer.set_scene_roots([root])
+
+    # 0 -> 180 -> 360 degrees keeps the slerp direction unambiguous across the
+    # full turn; wrapping from 360 back to 0 is visually seamless.
+    writer.add_animation("Spin", [
+        (barrel_node, "rotation", [
+            (0.0, quat_axis((0, 0, 1), 0)),
+            (0.5, quat_axis((0, 0, 1), 180)),
+            (1.0, quat_axis((0, 0, 1), 360)),
+        ]),
+    ], 1.0)
+    return writer
 
 
 def ap_mine_boxes(boxes):
@@ -818,8 +863,24 @@ def ap_mine_boxes(boxes):
 # Main
 # ---------------------------------------------------------------------------
 
+def is_external_model(path):
+    """True when `path` exists but was not written by this box generator."""
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(20)
+            if len(header) < 20 or header[:4] != b"glTF":
+                return True
+            json_length = struct.unpack("<I", header[12:16])[0]
+            doc = json.loads(handle.read(json_length))
+        generator = doc.get("asset", {}).get("generator", "")
+        return not generator.startswith("wexyron box-model generator")
+    except Exception:
+        return True
+
+
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
+    force = "--force" in sys.argv
 
     jobs = [
         ("player.glb", build_player()),
@@ -830,13 +891,16 @@ def main():
         ("weapon_grenade.glb", build_weapon("weapon_grenade", grenade_boxes)),
         ("weapon_flashbang.glb", build_weapon("weapon_flashbang", flashbang_boxes)),
         ("weapon_rpg.glb", build_weapon("weapon_rpg", rpg_boxes)),
-        ("weapon_gatling.glb", build_weapon("weapon_gatling", gatling_boxes)),
+        ("weapon_gatling.glb", build_gatling()),
         ("weapon_ap_mine.glb", build_weapon("weapon_ap_mine", ap_mine_boxes)),
     ]
 
     for filename, writer in jobs:
-        doc, binary = writer.finish()
         path = os.path.join(OUT_DIR, filename)
+        if not force and is_external_model(path):
+            print(f"{filename:28s} preserved (external model; use --force to overwrite)")
+            continue
+        doc, binary = writer.finish()
         size = write_glb(path, doc, binary)
         animation_names = [a.get("name", "") for a in doc.get("animations", [])]
         print("%-26s %6d bytes  meshes=%d nodes=%d skins=%d animations=%s"

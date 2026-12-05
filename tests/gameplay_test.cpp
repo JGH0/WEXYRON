@@ -353,6 +353,15 @@ int main() {
         CHECK(game.debugMoneyForTest() == 0);
         CHECK(game.debugCanOpenBuyMenuForTest());
 
+        // Only one primary slot: buying another replaces the previous one.
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_RPG);
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_GATLING);
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_SHOTGUN);
+        CHECK(game.debugWeaponOwnedForTest(1));    // shotgun
+        CHECK(!game.debugWeaponOwnedForTest(2));   // sniper replaced
+        CHECK(!game.debugWeaponOwnedForTest(10));  // RPG replaced
+        CHECK(!game.debugWeaponOwnedForTest(11));  // gatling replaced
+
         // The pro pistol is a sidearm: buying it equips it, and the sidearm
         // key toggles between it and the always-owned starter pistol.
         CHECK(!game.debugWeaponOwnedForTest(9));

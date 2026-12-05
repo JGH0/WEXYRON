@@ -706,6 +706,12 @@ void Game::initModels() {
         weaponModelAnims_[i].init(weaponModels_[i].get());
         weaponModelAnims_[i].setPose(-1, 0.0f, 0.0f);
         weaponModelAnims_[i].update();
+        if (i == static_cast<int>(GATLING_GUN) &&
+            weaponModels_[i]->findAnimation("Spin") < 0) {
+            std::cerr << "[models] " << kFiles[i]
+                      << ": missing 'Spin' animation clip; barrels will stay static"
+                      << std::endl;
+        }
         std::cout << "[models] " << kFiles[i] << std::endl;
     }
 }
@@ -1436,6 +1442,8 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             if (economic && hasPrimaryShotgun_) return false;
             hasPrimaryShotgun_ = true;
             hasPrimarySniper_ = false;   // one primary slot
+            hasPrimaryRpg_ = false;
+            hasPrimaryGatling_ = false;
             lastPrimary_ = PUMP_SHOTGUN;
             if (shotgun) shotgun->refill();
             switchWeapon(PUMP_SHOTGUN);
@@ -1445,6 +1453,8 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             if (economic && hasPrimarySniper_) return false;
             hasPrimarySniper_ = true;
             hasPrimaryShotgun_ = false;  // one primary slot
+            hasPrimaryRpg_ = false;
+            hasPrimaryGatling_ = false;
             lastPrimary_ = SNIPER;
             if (sniper) sniper->refill();
             switchWeapon(SNIPER);
@@ -1456,6 +1466,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimaryRpg_ = true;
             hasPrimaryShotgun_ = false;
             hasPrimarySniper_ = false;
+            hasPrimaryGatling_ = false;
             lastPrimary_ = RPG;
             if (rpg) rpg->refill();
             switchWeapon(RPG);
@@ -1467,6 +1478,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimaryGatling_ = true;
             hasPrimaryShotgun_ = false;
             hasPrimarySniper_ = false;
+            hasPrimaryRpg_ = false;
             lastPrimary_ = GATLING_GUN;
             if (gatlingGun) gatlingGun->refill();
             switchWeapon(GATLING_GUN);

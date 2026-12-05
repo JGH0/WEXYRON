@@ -771,7 +771,27 @@ void Game::renderWeaponViewmodel() {
 
     if (useModel) {
         GltfInstance& instance = weaponModelAnims_[modelIndex];
-        instance.setPose(-1, 0.0f, 0.0f);
+        // Most weapon assets are static. The gatling asset carries a "Spin"
+        // node clip for its barrel cluster; drive it from the same accumulated
+        // angle as the procedural fallback so wind-up/down is unchanged.
+        bool spinPosed = false;
+        if (currentWeapon == GATLING_GUN) {
+            const int spinClip =
+                weaponModels_[modelIndex]->findAnimation("Spin");
+            if (spinClip >= 0) {
+                const float duration =
+                    weaponModels_[modelIndex]->animationDuration(spinClip);
+                if (duration > 1.0e-5f) {
+                    const float turns =
+                        gatlingSpinAngle_ / (2.0f * 3.14159265f);
+                    instance.setPose(spinClip,
+                                     (turns - std::floor(turns)) * duration,
+                                     1.0f);
+                    spinPosed = true;
+                }
+            }
+        }
+        if (!spinPosed) instance.setPose(-1, 0.0f, 0.0f);
         instance.update();
         renderer.submitViewModelModel(weaponModels_[modelIndex].get(), &instance, model);
 
@@ -798,17 +818,9 @@ void Game::renderWeaponViewmodel() {
                 }
                 break;
             case GATLING_GUN: {
-                // Overlay a visibly spinning six-barrel cluster in front of the
-                // model so the barrels clearly wind up and rotate while firing.
-                const glm::vec3 barrel(0.11f, 0.11f, 0.12f);
-                const glm::vec3 hub(0.0f, 0.02f, -0.66f);
-                for (int b = 0; b < 6; ++b) {
-                    const float a = gatlingSpinAngle_ + static_cast<float>(b) *
-                                                              (3.14159265f / 3.0f);
-                    const glm::vec3 offset(std::cos(a) * 0.05f,
-                                           std::sin(a) * 0.05f, 0.0f);
-                    add(hub + offset, glm::vec3(0.024f, 0.024f, 0.30f), barrel);
-                }
+                // The barrels come from the model's "Spin" clip. If the clip
+                // is missing, the model stays static (a warning is printed at
+                // load time) instead of drawing an overlaid fallback.
                 if (weaponRecoil_ > 0.30f) {
                     add(glm::vec3(0.0f, 0.02f, -0.86f), glm::vec3(0.10f, 0.10f, 0.10f),
                         glm::vec3(1.0f, 0.72f, 0.16f));

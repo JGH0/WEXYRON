@@ -350,7 +350,8 @@ public:
     float debugEyeHeightForTest() const { return eyeHeightCurrent_; }
     /// Queue wheel notches exactly like scrollCallback (tests).
     void debugScrollWeaponForTest(int direction) { pendingWeaponScroll_ = direction; }
-    /// Held weapon index (0 pistol, 1 shotgun, 2 sniper, 3 grenade, 4 flash, 5 knife).    int debugWeaponForTest() const { return static_cast<int>(currentWeapon); }
+    /// Held weapon index (0 pistol, 1 shotgun, 2 sniper, 3 grenade, 4 flash, 5 knife).
+    int debugWeaponForTest() const { return static_cast<int>(currentWeapon); }
     /// Infinite-ammo flag actually used by the held weapon.
     bool debugWeaponInfiniteForTest() const {
         return currentWeaponInstance && currentWeaponInstance->isInfiniteAmmo();
@@ -1631,7 +1632,7 @@ private:
     int lossStreak_ = 0;            ///< consecutive losses (loss bonus)
     /// Owned loadout. In non-economic modes every weapon is always owned.
     bool hasPrimaryShotgun_ = true;
-    bool hasPrimarySniper_ = true;
+    bool hasPrimarySniper_ = false;
     bool hasPrimaryRpg_ = false;
     bool hasPrimaryGatling_ = false;
     bool hasHEGrenade_ = true;

@@ -19,6 +19,19 @@ uses the stb_image already in the project.
 | `assets/models/weapon_sniper.glb` | first-person viewmodel | – |
 | `assets/models/weapon_grenade.glb` | first-person viewmodel | – |
 | `assets/models/weapon_flashbang.glb` | first-person viewmodel | – |
+| `assets/models/weapon_rpg.glb` | first-person viewmodel | – |
+| `assets/models/weapon_gatling.glb` | first-person viewmodel | `Spin` (barrel cluster) |
+| `assets/models/weapon_ap_mine.glb` | first-person viewmodel / placed mine | – |
+
+The gatling's `Spin` clip is a node animation on its `gatling_barrels` child
+node. The game maps the weapon's accumulated spin angle onto the clip's time,
+so the barrels wind up and down with the trigger instead of using overlaid
+procedural boxes. Weapon assets contain the gun only; the first-person hands
+are still procedural boxes in `game_hud.cpp`.
+
+`tools/gen_gltf_models.py` regenerates the box models, but it preserves any
+`.glb` that was exported by another tool (for example Blender). Pass
+`--force` only when you intend to overwrite a custom model.
 
 The player model is authored in the same Box/Blockbench layout the procedural
 `humanoid.hpp` used: feet at the origin, **+Y up**, facing **+Z**, roughly
