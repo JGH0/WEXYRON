@@ -1405,7 +1405,7 @@ void Game::throwFlashbang() {
     std::cout << "Threw flashbang! Flashbangs left: " << (infiniteAmmoMode ? "∞" : std::to_string(flashbangCount)) << std::endl;
 }
 
-bool Game::placeApMine(const glm::vec3& near) {
+bool Game::placeApMine(const glm::vec3& nearPos) {
     // Find a free slot in the placed-mine pool.
     for (int i = 0; i < MAX_PLACED_MINES; ++i) {
         if (placedMines[i].active) continue;
@@ -1413,7 +1413,7 @@ bool Game::placeApMine(const glm::vec3& near) {
         // Drop the mine slightly in front of / below the eye and let it rest on
         // the nearest floor: step the candidate height down until the ground
         // surface under the point is found, so the mine lies on the ground.
-        glm::vec3 feet = near;
+        glm::vec3 feet = nearPos;
         feet.y = std::min(feet.y, playerPos.y);
         float groundY = feet.y;
         if (currentMap) {

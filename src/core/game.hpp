@@ -1946,7 +1946,7 @@ private:
     void throwFlashbang();
     /// Place an armed anti-personnel mine at `near` (snapped to the ground).
     /// Returns false when the placed-mine pool is full.
-    bool placeApMine(const glm::vec3& near);
+    bool placeApMine(const glm::vec3& nearPos);
     /// Grenade types the player currently owns, in slot-4 then slot-5 order.
     /// (HE / Flashbang / AP Mine, at most economy::kMaxGrenadeTypes entries.)
     void ownedGrenadeTypes(WeaponType out[3], int& count) const;
