@@ -43,6 +43,9 @@ void Game::update(float deltaTime) {
         if (spawnProtectionTimer_ < 0.0f) spawnProtectionTimer_ = 0.0f;
     }
 
+    // Recover weapon control / suppression between frames.
+    updateWeaponControl(deltaTime);
+
     // Round age + buy window. The economic mode freezes movement for the
     // configured time; after that the menu stays available for the grace
     // period unless the player moves (see processGameInput).
@@ -139,9 +142,6 @@ void Game::update(float deltaTime) {
 
         // Update enemies
         updateEnemies(deltaTime);
-
-        // Check enemy-player collision
-        checkEnemyPlayerCollision(deltaTime);
 
         // Update bullet holes (decay lifetime)
         for (int i = 0; i < bulletHoleCount; i++) {
@@ -242,7 +242,6 @@ void Game::update(float deltaTime) {
     // Remote-body bookkeeping: networked players or offline bots, whichever
     // currently owns the remote-player slots.
     if (isConnectedToServer() || localBots_) {
-        checkPlayerPlayerCollision();
         updateRemotePlayerDeath(deltaTime);
         updateRemoteAnimations(deltaTime);
     }
@@ -287,9 +286,21 @@ void Game::render() {
     if (fbH <= 0) fbH = 600;
     renderer.setViewport(0, 0, fbW, fbH);
 
+    // Switch the static map to its grayscale texture layers while the thermal
+    // scope is active. Rebuilding only happens on the transition.
+    const bool thermalActive =
+        gameState == PLAYING && sniperScoped_ && currentWeapon == SNIPER &&
+        currentWeaponInstance &&
+        currentWeaponInstance->hasUpgrade(weapon_defs::UPG_THERMAL_SCOPE);
+    if (thermalActive != thermalWorldActive_) {
+        thermalWorldActive_ = thermalActive;
+        renderer.setThermalWorld(thermalActive);
+        if (currentMap) renderer.buildWorld(currentMap);
+    }
+
     renderer.beginFrame();
 
-    if (gameState == PLAYING) {
+    if (gameState == PLAYING || gameState == BUY_MENU) {
         // The far plane follows the loaded map: the large maps are wider than
         // the old fixed 100 units, and the opposite corner must stay visible
         // instead of being clipped away.
@@ -368,65 +379,77 @@ void Game::render() {
         // Dropped weapons lying on the ground.
         renderDroppedWeapons();
 
-        // Render remote players (multiplayer) or single-player bots.
+        // Render remote players (multiplayer) or single-player bots. While the
+        // buy menu is open this keeps teammates visible behind the overlay, so
+        // players can coordinate their purchases.
         if (multiplayerMode || localBots_) {
             renderRemotePlayers();
         }
 
-        // First-person weapon (its own pass, after the world). The viewmodel is
-        // hidden while looking through the scope.
-        if (!spectatorMode && !isDead && !sniperScoped_) renderWeaponViewmodel();
-
-        // Render crosshair, or the scope overlay while aiming the sniper.
-        if (!spectatorMode) {
-            if (sniperScoped_) {
-                renderScopeOverlay();
-            } else {
-                renderCrosshair();
-            }
-        }
-
-        // Render damage effect
-        renderDamageEffect();
-
-        // Render flashbang effect
-        renderFlashbangEffect();
-
-        // Always-on gameplay HUD (health, weapon/ammo, round, K/D)
-        renderGameHUD();
-
-        // Render bomb defusal HUD (team, bomb timer, progress)
-        renderBombDefusalHUD();
-
-        // A playtest is a temporary visit to the editor map: say how to leave.
-        if (editorPlaytesting_) {
+        if (gameState == BUY_MENU) {
+            // Buy screen: the 3D world was already queued above, so the menu
+            // is drawn as a translucent overlay on top of the live scene.
             UIHelpers::setProjection(renderer, window);
-            const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
-            renderer.drawTextFit("PLAYTEST  -  F5 / ESC  RETURN TO EDITOR",
-                                 b.left + 12.0f, b.bottom - 28.0f,
-                                 b.width() - 24.0f, 0.34f);
-        }
+            renderBuyMenu();
+            if (showFps) {
+                char fpsBuf[32];
+                snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);
+                renderer.drawText(fpsBuf, 4.0f, 8.0f, 0.46f);
+            }
+        } else {
+            const bool thermalScope =
+                sniperScoped_ && currentWeapon == SNIPER &&
+                currentWeaponInstance &&
+                currentWeaponInstance->hasUpgrade(weapon_defs::UPG_THERMAL_SCOPE);
 
-        // FPS counter (only when enabled)
-        if (showFps) {
-            char fpsBuf[32];
-            snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);
-            renderer.drawText(fpsBuf, 4.0f, 8.0f, 0.46f);
+            // First-person weapon (its own pass, after the world). The viewmodel
+            // is hidden while looking through the scope. In thermal mode that
+            // pass is reused for the white X-ray enemy silhouettes.
+            if (!spectatorMode && !isDead && !sniperScoped_) renderWeaponViewmodel();
+            if (thermalScope) renderThermalEnemies(view, projection);
+
+            // Render crosshair, or the scope overlay while aiming the sniper.
+            if (!spectatorMode) {
+                if (sniperScoped_) {
+                    renderScopeOverlay();
+                } else {
+                    renderCrosshair();
+                }
+            }
+
+            // Render damage effect
+            renderDamageEffect();
+
+            // Render flashbang effect
+            renderFlashbangEffect();
+
+            // Always-on gameplay HUD (health, weapon/ammo, round, K/D)
+            renderGameHUD();
+
+            // Render bomb defusal HUD (team, bomb timer, progress)
+            renderBombDefusalHUD();
+
+            // A playtest is a temporary visit to the editor map: say how to leave.
+            if (editorPlaytesting_) {
+                UIHelpers::setProjection(renderer, window);
+                const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+                renderer.drawTextFit("PLAYTEST  -  F5 / ESC  RETURN TO EDITOR",
+                                     b.left + 12.0f, b.bottom - 28.0f,
+                                     b.width() - 24.0f, 0.34f);
+            }
+
+            // FPS counter (only when enabled)
+            if (showFps) {
+                char fpsBuf[32];
+                snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);
+                renderer.drawText(fpsBuf, 4.0f, 8.0f, 0.46f);
+            }
+
         }
 
     } else if (gameState == DEAD) {
         UIHelpers::setProjection(renderer, window);
         renderDeathScreen();
-        if (showFps) {
-            char fpsBuf[32];
-            snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);
-            renderer.drawText(fpsBuf, 4.0f, 8.0f, 0.46f);
-        }
-
-    } else if (gameState == BUY_MENU) {
-        // Counter-Strike-style buy screen: a custom grid, not the menu stack.
-        UIHelpers::setProjection(renderer, window);
-        renderBuyMenu();
         if (showFps) {
             char fpsBuf[32];
             snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);

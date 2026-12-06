@@ -179,6 +179,11 @@ public:
      */
     void buildWorld(Map* map);
 
+    /// Render world geometry (map blocks and per-frame 3D effects) in
+    /// luminance-only grayscale. The caller rebuilds the static map batch after
+    /// changing this. UI, text and viewmodels are unaffected.
+    void setThermalWorld(bool enabled);
+
     // ── Text ─────────────────────────────────────────────────────────────────
 
     /// Queue a line of 3x5 bitmap text using the built-in font atlas layer.
@@ -215,6 +220,14 @@ public:
     void drawTextCenteredColored(const std::string& text, float centreX, float y,
                                  float scale, const glm::vec3& color,
                                  float maxWidth = 0.0f);
+
+    /// Draw the following UI elements as one ordered blended group. Normally
+    /// opaque elements are composited before translucent ones; a menu that
+    /// mixes both (translucent panels with text on top) needs strict submission
+    /// order instead. End the group with endUiBlendGroup().
+    void beginUiBlendGroup();
+    void endUiBlendGroup();
+
     /// Width in UI units that `text` occupies at `scale`.
     float getTextWidth(const std::string& text, float scale) const;
 
@@ -229,6 +242,13 @@ public:
 
     /// @return the lifetime texture-array layer (garbage/checker).
     int checkerLayer() const { return checkerLayer_; }
+
+    /// @return the grayscale copy of a colour texture layer, or -1.
+    int thermalLayer(int colorLayer) const {
+        return colorLayer >= 0 && thermalLayerOffset_ >= 0
+                   ? colorLayer + thermalLayerOffset_
+                   : -1;
+    }
 
 
     /// Clean up GL resources. Must run on the GL thread.
@@ -312,6 +332,8 @@ private:
     double lastEndFrameTime_ = 0.0;  ///< seconds (steady clock)
 
     bool inUi_ = false;
+    /// True while a menu wants submission order even for opaque elements.
+    bool uiBlendGroup_ = false;
     glm::mat4 view_{1.0f};               ///< active (UI while drawing UI)
     glm::mat4 projection_{1.0f};
     glm::mat4 worldView_{1.0f};          ///< last 3D camera view
@@ -321,6 +343,10 @@ private:
 
     std::vector<int> mapTextureLayers_;
     int checkerLayer_ = -1;
+    /// First layer of the grayscale copy half of the texture array.
+    int thermalLayerOffset_ = -1;
+    /// World geometry is rendered luminance-only while a thermal scope is up.
+    bool thermalWorld_ = false;
 
     /// UI elements in submission order (see UiItem).
     std::vector<UiItem> uiItems_;

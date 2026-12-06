@@ -2,6 +2,9 @@
 #define WEAPON_HPP
 
 #include <glm/glm.hpp>
+#include <algorithm>
+#include "../game/ammo.hpp"
+#include "../game/weapon_defs.hpp"
 
 // Forward declaration
 class Game;
@@ -73,6 +76,18 @@ protected:
     int initialAmmo;
     bool infiniteAmmo;
     float cooldownTimer;
+    /// Round loaded in this weapon. Melee weapons ignore it; grenades keep the
+    /// field only so every weapon has the same interface.
+    ammo::Type ammoType = ammo::FMJ;
+    /// Bought upgrades for this weapon (weapon_defs::Upgrade bitmask).
+    uint8_t upgrades = weapon_defs::UPG_NONE;
+    /// Rounds in the magazine (0 for melee/throwables: `ammo` is the count).
+    int magazine = 0;
+    /// Spare rounds carried outside the magazine.
+    int reserveAmmo = 0;
+    /// Magazine swap in progress: the trigger is blocked until it finishes.
+    bool reloading = false;
+    float reloadTimer = 0.0f;
 
 public:
     Weapon(WeaponType type, float cooldown, int ammo, bool infiniteAmmo = false);
@@ -83,18 +98,70 @@ public:
     /// Secondary attack (right mouse while a melee weapon is held).
     virtual void altAttack(Game* game) {}
     virtual void updateCooldown(float deltaTime);
-    virtual void reload() {}
+    /// Start a magazine swap when the magazine is not full and rounds remain.
+    virtual void reload();
     
     WeaponType getType() const { return type; }
     float getCooldown() const { return cooldown; }
     int getAmmo() const { return ammo; }
     int getInitialAmmo() const { return initialAmmo; }
+    int getReserveAmmo() const { return reserveAmmo; }
+    bool isReloading() const { return reloading; }
+    bool isFirearm() const {
+        return type == PISTOL || type == PRO_PISTOL || type == PUMP_SHOTGUN ||
+               type == SNIPER || type == RPG || type == GATLING_GUN;
+    }
+    float reloadSeconds() const {
+        return weapon_defs::reloadSeconds(static_cast<int>(type));
+    }
     bool isInfiniteAmmo() const { return infiniteAmmo; }
     void setInfiniteAmmo(bool val) { infiniteAmmo = val; }
-    /// Restore the ammo a fresh round starts with.
-    void refill() { ammo = initialAmmo; }
+    ammo::Type getAmmoType() const { return ammoType; }
+    void setAmmoType(ammo::Type type) { ammoType = ammo::valid(type) ? type : ammo::FMJ; }
+
+    /// Magazine capacity after upgrades (extended mag = +50%). For melee and
+    /// throwables this is the carried count.
+    int capacity() const {
+        int cap = magazine > 0 ? magazine : initialAmmo;
+        if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) cap += cap / 2;
+        return cap;
+    }
+    /// Rounds carried outside the magazine (0 for non-firearms).
+    int reserveCapacity() const {
+        return magazine > 0 ? magazine * 3 : 0;
+    }
+    bool hasUpgrade(uint8_t upgrade) const { return (upgrades & upgrade) != 0; }
+    void setUpgrades(uint8_t mask) {
+        upgrades = mask;
+        if (ammo > capacity()) ammo = capacity();
+        if (reserveAmmo > reserveCapacity()) reserveAmmo = reserveCapacity();
+    }
+    uint8_t getUpgrades() const { return upgrades; }
+    /// Recoil control shortens the follow-up delay.
+    float cooldownScale() const {
+        return hasUpgrade(weapon_defs::UPG_RECOIL) ? 0.8f : 1.0f;
+    }
+    float effectiveCooldown() const { return cooldown * cooldownScale(); }
+    /// Laser sight tightens pellet / gatling spread.
+    float spreadScale() const {
+        return hasUpgrade(weapon_defs::UPG_LASER) ? 0.55f : 1.0f;
+    }
+    /// Scope / stock reduces the visual camera kick per shot.
+    float recoilScale() const {
+        return hasUpgrade(weapon_defs::UPG_SCOPE) ? 0.55f : 1.0f;
+    }
+
+    /// Restore the ammo a fresh round starts with (respecting upgrades).
+    void refill() {
+        ammo = capacity();
+        reserveAmmo = reserveCapacity();
+        reloading = false;
+        reloadTimer = 0.0f;
+    }
     /// Replace the current count (buying / resetting an owned grenade).
-    void setAmmo(int count) { ammo = count; }
+    void setAmmo(int count) {
+        ammo = std::max(0, std::min(count, capacity()));
+    }
     /// Force at least `seconds` of cycling before the next shot (bolt rack).
     void startCycle(float seconds) {
         if (seconds > cooldownTimer) cooldownTimer = seconds;

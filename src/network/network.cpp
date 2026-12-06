@@ -394,7 +394,8 @@ void NetworkClient::sendPing() {
 }
 
 void NetworkClient::sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel,
-                                        float lifetime, uint8_t type) {
+                                        float lifetime, uint8_t type,
+                                        uint8_t ammoType) {
     if (!connected) return;
 
     ProjectileSpawnPacket packet;
@@ -413,12 +414,14 @@ void NetworkClient::sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& v
     packet.velZ = vel.z;
     packet.lifetime = lifetime;
     packet.projectileType = type;
+    packet.ammoType = ammoType;
     packet.ownerId = clientId;
 
     sendPacket(&packet, sizeof(packet));
 }
 
-void NetworkClient::sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t weaponId) {
+void NetworkClient::sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t weaponId,
+                                     uint8_t ammoType) {
     if (!connected || victimId == 0) return;
 
     PlayerDamagePacket packet;
@@ -430,6 +433,7 @@ void NetworkClient::sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t
     packet.header.clientId = victimId;      // who was hit
     packet.damage = damage;
     packet.weaponId = weaponId;
+    packet.ammoType = ammoType;
 
     sendPacket(&packet, sizeof(packet));
 }
@@ -513,7 +517,7 @@ void NetworkClient::sendBombInteract(uint8_t action) {
     sendPacket(&packet, sizeof(packet));
 }
 
-void NetworkClient::sendBuyAction(uint8_t item) {
+void NetworkClient::sendBuyAction(uint8_t item, uint8_t weapon) {
     if (!connected) return;
 
     BuyActionPacket packet{};
@@ -524,6 +528,7 @@ void NetworkClient::sendBuyAction(uint8_t item) {
         std::chrono::steady_clock::now().time_since_epoch()).count();
     packet.header.clientId = clientId;
     packet.item = item;
+    packet.weapon = weapon;
     sendPacket(&packet, sizeof(packet));
 }
 
@@ -537,8 +542,25 @@ void NetworkClient::sendSellAction(uint8_t item) {
     packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     packet.header.clientId = clientId;
-    // High bit flags a sell request (item ids are 0..15, so bit 7 is free).
+    // High bit flags a sell request (item ids fit in six bits, so bit 7 is free).
     packet.item = static_cast<uint8_t>(item | 0x80u);
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendUpgradeAction(uint8_t weapon, uint8_t upgrade) {
+    if (!connected) return;
+
+    BuyActionPacket packet{};
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_BUY_ACTION;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    // Bit 6 flags an upgrade; the rest of the byte is the weapon id.
+    packet.item = static_cast<uint8_t>((weapon & 0x3fu) | 0x40u);
+    packet.upgrade = upgrade;
+    packet.weapon = weapon;
     sendPacket(&packet, sizeof(packet));
 }
 

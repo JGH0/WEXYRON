@@ -4,11 +4,12 @@
 - **Left Mouse Button** - Shoot / slash / throw the current weapon
 - **Right Mouse Button** - Scope in with the sniper rifle (hold); heavy attack with melee
 - **Mouse Wheel** - Previous / next weapon (zooming with the wheel is gone)
-- **1 Key** - Primary slot (the carried shotgun or sniper — only one at a time)
+- **1 Key** - Primary slot (shotgun, sniper, RPG or gatling — only one at a time)
 - **2 Key** - Sidearm (pistol / pro pistol; press again to toggle)
 - **3 Key** - Melee (equips the carried melee weapon: knife, axe, mace or lunge mine)
 - **4 Key** - HE Grenade
 - **5 Key** - Flashbang
+- **R Key** - Reload the held firearm (it also reloads automatically when the magazine is empty)
 - **B Key** - Buy menu (buy phase in Bomb Defusal; free items in other modes)
 - **G Key** - Toggle between Grenade and Flashbang
 - **I Key** - Inspect the held weapon (animation; cancelled by firing)
@@ -29,37 +30,62 @@ can be changed in **Settings → Controls**.
   and the window also expires after the 20 seconds.
 - Shooting stays disabled while the buy window is open; move to leave the buy
   phase and enable your weapons.
-- Your loadout carries over between rounds, even when you die: primary,
-  grenades, armor and defuse kit are kept. Ammo is refilled each round.
+- **Survive and keep your gear.** If you are alive when the round ends, the
+  primary, sidearm, grenades, armor, defuse kit, ammo type and attachments all
+  come back next round with full magazines.
+- **Die and lose the loadout.** A player who dies during the round starts the
+  next one with only the pistol and knife. Money and the loss bonus are kept,
+  so the loss penalty is the gear, not the bank. Purchased ammo and upgrades are
+  lost with the gear.
 - The very first round of a match hands out one HE grenade and one flashbang.
-- Kills pay **$100**. Winning a round pays **$1500**; losing pays an escalating
-  loss bonus (**$700**, then **+$250** per consecutive loss, up to **$1700**).
+- A round win keeps the money you have; kills pay **$100**. Winning a round pays
+  **$1500**; losing pays an escalating loss bonus (**$700**, then **+$250** per
+  consecutive loss, up to **$1700**).
 - Prices: kevlar **$650**, defuse kit **$400**, pump shotgun **$1500**, sniper
   **$4750**, pro pistol **$800**, HE grenade **$300**, flashbang **$200**, battle
-  axe **$600**, mace **$800**, lunge mine **$1000**. The starter pistol and knife
-  are free.
+  axe **$600**, mace **$800**, lunge mine **$1000**, RPG **$5000**, gatling gun
+  **$8000**, AP mine **$4000**. The starter pistol and knife are free.
+- Ammunition is purchased **per weapon** in its right-click upgrade panel, in a
+  separate AMMUNITION block. Rifles use FMJ (free), AP **$300**, JHP **$350** and
+  the sniper-only APHE **$900** (Bomb Defusal only). The RPG uses warheads:
+  HE (free, default), HEAT **$600** and Tandem **$900**.
 - The buy screen uses a Counter-Strike-style grid: GEAR, PRIMARY, SIDEARM, MELEE
-  and GRENADES columns are all visible at once. Only one primary (shotgun or
-  sniper) and one melee weapon are carried at a time — buying another replaces
+  and GRENADES columns are visible over the live 3D scene, so teammates stay
+  visible during the buy phase. Weapon tiles show a 3D model preview. Only one
+  primary and one melee weapon are carried at a time — buying another replaces
   the current one, and key 1 / key 3 equip what you carry. Both sidearms are
   kept: key 2 toggles between the starter pistol and the bought pro pistol. The
   knife row re-equips the default knife for free.
 - Ammo is refilled at the start of every round, and the infinite-ammo setting
   is disabled in the economic mode.
+- **Right-click** a weapon row to open its upgrade panel (extended magazine,
+  recoil control, laser sight, scope/stock or the sniper's thermal scope), with
+  the weapon's ammunition list below it. **Delete** sells the hovered item for
+  a full refund. Upgrades and ammo are bought from the same money pool and are
+  kept while the weapon is kept.
+- **Wall bangs:** bullets can penetrate cover. Penetration depends on the wall
+  material (wood/sand/dirt are easy, brick/stone are hard, metal is nearly
+  impenetrable), the impact angle (thickness along the ray and a grazing
+  penalty) and the ammunition (AP/APHE punch through, JHP is poor; sniper
+  rounds carry the most power, shotgun pellets the least). Each wall costs
+  penetration power and reduces the damage of the round that comes out.
 - Deathmatch, Team Deathmatch and every other mode show the same menu with every
   item free.
 
 ## Weapon Types
-1. **Pistol** - Fast firing, accurate, 150 u/s bullets
+1. **Pistol** - Fast firing, accurate, 150 u/s bullets, 15-round magazine
 2. **Pro Pistol** - Bought sidearm (**$800**) with the same bullets, damage and
    150 u/s speed as the pistol. Semi-automatic: holding the trigger fires
    nothing, each click fires one shot, and rapid clicking fires as fast as you
    can click.
-3. **Pump Shotgun** - 5 pellets per shot, 110 u/s, wide spread
-4. **Sniper Rifle** - Bolt action, 400 u/s, 100 body damage, 10-round magazine;
+3. **Pump Shotgun** - 5 pellets per shot, 110 u/s, wide spread, 8-shell tube
+4. **Sniper Rifle** - Bolt action, 400 u/s, 100 body damage, 5-round magazine;
    hold right mouse to look through the scope (mouse sensitivity is reduced
    while scoped). Switching to it racks the bolt first, and every shot must be
-   cycled before the next round can fire.
+   cycled before the next round can fire. The **Thermal Scope** upgrade renders
+   the map in true luminance-only grayscale. Bodies keep their normal shape and
+   animation but glow white; the glow fades with the wall thickness in front of
+   them and is completely blocked after about 0.5 m of cover.
 5. **Knife** - Plain melee starter weapon. Left mouse slashes (55 damage,
    short reach); right mouse performs a slower stab (90 damage, slightly longer
    reach). Bots and remote bodies use the same hit box.
@@ -71,6 +97,13 @@ can be changed in **Settings → Controls**.
    falls back to the knife.
 9. **Grenade** - Thrown explosive (5 second lifetime)
 10. **Flashbang** - Tactical flash (4 second lifetime)
+11. **RPG** - Rocket launcher; one rocket per magazine, three spare rockets.
+    Loads HE (default), HEAT (armour-focused) or Tandem (best penetration)
+    warheads. Restricted to Deathmatch / Team Deathmatch.
+12. **Gatling Gun** - Spins up before firing and then streams rounds from a
+    100-round belt. Restricted to Deathmatch / Team Deathmatch.
+13. **AP Mine** - Anti-personnel mine thrown in the grenade slot; arms after a
+    short delay and detonates when an enemy steps close.
 
 ## How to Test
 1. Run `./run.sh`
@@ -82,8 +115,11 @@ can be changed in **Settings → Controls**.
    or to stab while holding the knife
 6. Press G to toggle between Grenade/Flashbang
 7. Press B to open the buy menu (during the freeze and the 20 s post-freeze
-   grace in Bomb Defusal; free items in the other modes)
-8. Hold LEFT SHIFT to sprint, LEFT CTRL to sneak, and press C to lie down
+   grace in Bomb Defusal; free items in the other modes). Right-click a weapon
+   for its upgrade panel and per-weapon ammunition list; DELETE sells the
+   hovered item.
+8. Press R to reload; an empty magazine reloads automatically.
+9. Hold LEFT SHIFT to sprint, LEFT CTRL to sneak, and press C to lie down
 
 ## Notes
 - Bullet hits are detected with swept (continuous) collision, so the high

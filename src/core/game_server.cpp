@@ -238,7 +238,8 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                 glm::vec3(packet.velX, packet.velY, packet.velZ),
                 packet.lifetime,
                 packet.ownerId,
-                packet.projectileType // Use the projectile type from the packet
+                packet.projectileType, // Use the projectile type from the packet
+                static_cast<ammo::Type>(packet.ammoType)
             );
             // Show the owner firing: their next body frame raises both arms.
             // A shotgun reports one packet per pellet; only the first one in a
@@ -334,6 +335,15 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         }
         armor_ = std::min<int>(100, packet.armor);
         defuseKit_ = packet.defuseKit != 0;
+        // The server owns the per-weapon ammo selection and the bought
+        // attachments. An older server sends zeroed data, which is the
+        // baseline (FMJ / no attachments) anyway.
+        for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
+            weaponAmmo_[i] = static_cast<ammo::Type>(packet.ammo[i]);
+            weaponUpgrades_[i] = packet.upgrades[i];
+        }
+        applyWeaponAmmo();
+        applyWeaponUpgrades();
         if (!weaponOwned(currentWeapon)) {
             currentWeapon = PISTOL;
             currentWeaponInstance = pistol;

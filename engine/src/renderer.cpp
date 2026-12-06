@@ -12,6 +12,7 @@
 #include <iostream>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
@@ -168,20 +169,47 @@ void Renderer::refreshTextures(Map* map) {
     TextureArrayDesc desc;
     desc.width = texW;
     desc.height = texH;
-    desc.layers.assign(sources.size(), nullptr);
+    const size_t colorLayers = sources.size();
+    thermalLayerOffset_ = static_cast<int>(colorLayers);
+    desc.layers.assign(colorLayers * 2, nullptr);
+
+    // Every colour texture gets a luminance-only twin in the second half of the
+    // array. The thermal view switches the map to those layers, so it keeps
+    // the texture detail instead of drawing flat gray blocks.
+    std::vector<std::vector<unsigned char>> gray(colorLayers);
     int expected = 0, uploaded = 0;
-    for (size_t layer = 0; layer < sources.size(); ++layer) {
+    for (size_t layer = 0; layer < colorLayers; ++layer) {
         const Texture* src = sources[layer];
-        if (!src) continue;
-        ++expected;
-        if (src->pixels && src->width == texW && src->height == texH) {
-            desc.layers[layer] = src->pixels;
-            ++uploaded;
+        const unsigned char* base = nullptr;
+        if (src) {
+            ++expected;
+            if (src->pixels && src->width == texW && src->height == texH) {
+                desc.layers[layer] = src->pixels;
+                base = src->pixels;
+                ++uploaded;
+            }
+        } else if (static_cast<int>(layer) == checkerLayer_) {
+            desc.layers[layer] = checker.data();
+            base = checker.data();
         }
-    }
-    // The "missing texture" checker always lives on its own layer.
-    if (checkerLayer_ >= 0 && checkerLayer_ < static_cast<int>(desc.layers.size())) {
-        desc.layers[static_cast<size_t>(checkerLayer_)] = checker.data();
+        if (base) {
+            gray[layer].resize(static_cast<size_t>(texW) * texH * 4);
+            for (size_t p = 0; p < gray[layer].size(); p += 4) {
+                const float lum = 0.299f * base[p + 0] +
+                                  0.587f * base[p + 1] +
+                                  0.114f * base[p + 2];
+                // Slight gamma lift: thermal images read as light gray, with
+                // shadows still visible instead of crushing to black.
+                const float lifted =
+                    std::pow(std::clamp(lum / 255.0f, 0.0f, 1.0f), 0.75f) * 255.0f;
+                const unsigned char g = static_cast<unsigned char>(lifted + 0.5f);
+                gray[layer][p + 0] = g;
+                gray[layer][p + 1] = g;
+                gray[layer][p + 2] = g;
+                gray[layer][p + 3] = base[p + 3];
+            }
+            desc.layers[colorLayers + layer] = gray[layer].data();
+        }
     }
     if (uploaded != expected) {
         std::cerr << "Renderer: uploaded " << uploaded << " of "
@@ -218,9 +246,26 @@ void Renderer::buildWorld(Map* map) {
             const glm::vec3 ey = ay * block.scale.y;
             const glm::vec3 ez = az * block.scale.z;
 
-            const int layer = textureLayer(block.textureId);
+            int layer = textureLayer(block.textureId);
             glm::vec4 color, tint, atlas;
-            if (layer >= 0) {
+            if (thermalWorld_) {
+                // Grayscale twin layer, or the grayscale checker for a block
+                // whose texture slot is empty. The luminance tint keeps the
+                // block's own colour contribution in the gray image.
+                if (layer >= 0) {
+                    layer = thermalLayer(layer);
+                    color = glm::vec4(1.0f);
+                    tint  = glm::vec4(1.0f);
+                } else {
+                    layer = thermalLayer(checkerLayer_);
+                    const float lum = 0.299f * block.color.r +
+                                      0.587f * block.color.g +
+                                      0.114f * block.color.b;
+                    color = glm::vec4(1.0f);
+                    tint  = glm::vec4(lum, lum, lum, 1.0f);
+                }
+                atlas = glm::vec4((float)layer, 1.0f, 0.0f, 0.0f);
+            } else if (layer >= 0) {
                 // Textured: sample the material layer, tinted by its colour is
                 // not needed (the image already carries the look).
                 color = glm::vec4(1.0f);
@@ -327,9 +372,28 @@ void Renderer::setViewport(int x, int y, int width, int height) {
 // ---------------------------------------------------------------------------
 
 void Renderer::pushInstance(BatchId id, const InstanceGPU& inst) {
-    batches_[id].instances.push_back(inst);
+    InstanceGPU out = inst;
+    // Thermal view: convert every world colour to luminance. Textures that
+    // carry the map look are already the grayscale twin layers (buildWorld),
+    // so only the per-instance colour/tint needs converting. UI and the
+    // viewmodel stay untouched.
+    if (thermalWorld_ && (id == WORLD_OPAQUE || id == WORLD_ALPHA)) {
+        auto gray = [](const glm::vec3& c) {
+            const float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            return std::pow(std::clamp(lum, 0.0f, 1.0f), 0.75f);
+        };
+        const float colorLum = gray(glm::vec3(out.color));
+        const float tintLum = gray(glm::vec3(out.tint));
+        out.color = glm::vec4(colorLum, colorLum, colorLum, out.color.a);
+        out.tint = glm::vec4(tintLum, tintLum, tintLum, out.tint.a);
+    }
+    batches_[id].instances.push_back(out);
     // The map batch is persistent: any change must reach the GPU copy.
     if (id == WORLD_OPAQUE) ++staticRevision_;
+}
+
+void Renderer::setThermalWorld(bool enabled) {
+    thermalWorld_ = enabled;
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +545,9 @@ void Renderer::submitViewBoxOriented(const glm::vec3& center,
 void Renderer::submitModel(GltfModel* model, GltfInstance* instance,
                            const glm::mat4& transform, const glm::vec3& tint) {
     if (!model || !instance) return;
+    // Thermal view draws bodies as white heat signatures (UI markers) instead
+    // of their coloured glTF materials.
+    if (thermalWorld_) return;
     worldModels_.push_back(ModelDraw{model, instance, transform, tint});
 }
 
@@ -488,6 +555,14 @@ void Renderer::submitViewModelModel(GltfModel* model, GltfInstance* instance,
                                     const glm::mat4& transform, const glm::vec3& tint) {
     if (!model || !instance) return;
     viewmodelModels_.push_back(ModelDraw{model, instance, transform, tint});
+}
+
+void Renderer::beginUiBlendGroup() {
+    uiBlendGroup_ = true;
+}
+
+void Renderer::endUiBlendGroup() {
+    uiBlendGroup_ = false;
 }
 
 void Renderer::submitQuad(const glm::vec2& center, const glm::vec2& size,
@@ -735,8 +810,10 @@ void Renderer::pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& 
     UiItem item;
     item.inst = inst;
     // Only genuinely translucent elements go to the blended pass. A margin keeps
-    // float rounding from classifying an opaque panel as translucent.
-    item.blended = color.a < 0.998f;
+    // float rounding from classifying an opaque panel as translucent. Inside a
+    // blend group every element is blended, so submission order is preserved
+    // (translucent panels cannot be reordered on top of their own labels).
+    item.blended = uiBlendGroup_ || color.a < 0.998f;
     item.covered = false;
     uiItems_.push_back(item);
 }

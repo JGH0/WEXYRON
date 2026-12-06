@@ -706,6 +706,22 @@ void Game::initModels() {
         weaponModelAnims_[i].init(weaponModels_[i].get());
         weaponModelAnims_[i].setPose(-1, 0.0f, 0.0f);
         weaponModelAnims_[i].update();
+
+        // Model-space bounds for the buy-menu thumbnails.
+        glm::vec3 mn(1.0e30f), mx(-1.0e30f);
+        bool anyVertex = false;
+        for (const GltfMesh& mesh : weaponModels_[i]->meshes()) {
+            for (const GltfPrimitive& prim : mesh.primitives) {
+                for (const GltfVertex& vertex : prim.vertices) {
+                    mn = glm::min(mn, vertex.position);
+                    mx = glm::max(mx, vertex.position);
+                    anyVertex = true;
+                }
+            }
+        }
+        weaponModelBounds_[i] = anyVertex;
+        weaponModelMin_[i] = mn;
+        weaponModelMax_[i] = mx;
         if (i == static_cast<int>(GATLING_GUN) &&
             weaponModels_[i]->findAnimation("Spin") < 0) {
             std::cerr << "[models] " << kFiles[i]
@@ -885,6 +901,8 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
 
     // Rebuild GPU-side state for the new map: the texture array (one bind for
     // every block texture) and the instanced world geometry.
+    renderer.setThermalWorld(false);
+    thermalWorldActive_ = false;
     renderer.refreshTextures(currentMap);
     renderer.buildWorld(currentMap);
 
@@ -1215,6 +1233,9 @@ void Game::resetGame() {
     weaponRecoil_    = 0.0f;
     weaponSwitch_    = 1.0f;
     weaponBobAmount_ = 0.0f;
+    weaponControl_   = 1.0f;
+    weaponControlDelay_ = 0.0f;
+    sprintBloom_     = 0.0f;
     weaponSwayX_     = 0.0f;
     weaponSwayY_     = 0.0f;
     meleeLight_      = 0.0f;
@@ -1296,6 +1317,107 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (lungeMine) lungeMine->setInfiniteAmmo(false);
 }
 
+ammo::Type Game::weaponAmmo(WeaponType weapon) const {
+    const int id = static_cast<int>(weapon);
+    if (id < 0 || id >= weapon_defs::kWeaponCount) return ammo::FMJ;
+    return weaponAmmo_[id];
+}
+
+void Game::setWeaponAmmo(WeaponType weapon, ammo::Type type) {
+    const int id = static_cast<int>(weapon);
+    if (id < 0 || id >= weapon_defs::kWeaponCount) return;
+    if (!weapon_defs::ammoAllowedForWeapon(id, type)) return;
+    weaponAmmo_[id] = ammo::valid(type) ? type : ammo::FMJ;
+
+    Weapon* target = nullptr;
+    switch (weapon) {
+        case PISTOL:      target = pistol; break;
+        case PRO_PISTOL:  target = proPistol; break;
+        case PUMP_SHOTGUN:target = shotgun; break;
+        case SNIPER:      target = sniper; break;
+        case RPG:         target = rpg; break;
+        case GATLING_GUN: target = gatlingGun; break;
+        default: break;
+    }
+    if (target) target->setAmmoType(weaponAmmo_[id]);
+}
+
+void Game::applyWeaponAmmo() {
+    auto apply = [this](Weapon* w) {
+        if (!w) return;
+        w->setAmmoType(weaponAmmo_[static_cast<int>(w->getType())]);
+    };
+    apply(pistol);
+    apply(proPistol);
+    apply(shotgun);
+    apply(sniper);
+    apply(rpg);
+    apply(gatlingGun);
+}
+
+void Game::resetWeaponAmmo() {
+    for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
+        weaponAmmo_[i] = static_cast<ammo::Type>(weapon_defs::defaultAmmoForWeapon(i));
+    }
+    applyWeaponAmmo();
+}
+
+float Game::loadoutWeight() const {
+    int primary = -1;
+    if (hasPrimarySniper_)       primary = SNIPER;
+    else if (hasPrimaryShotgun_) primary = PUMP_SHOTGUN;
+    else if (hasPrimaryRpg_)     primary = RPG;
+    else if (hasPrimaryGatling_) primary = GATLING_GUN;
+    const int sidearm = hasProPistol_ ? PRO_PISTOL : PISTOL;
+    return weapon_defs::loadoutWeight(primary, sidearm,
+                                      static_cast<int>(meleeWeapon_),
+                                      hasHEGrenade_, hasFlashbang_, hasAPMine_,
+                                      armor_);
+}
+
+float Game::loadoutMovementScale() const {
+    return weapon_defs::movementScale(loadoutWeight());
+}
+
+float Game::loadoutJumpScale() const {
+    return weapon_defs::jumpScale(loadoutWeight());
+}
+
+uint8_t Game::weaponUpgradeMask(WeaponType weapon) const {
+    const int id = static_cast<int>(weapon);
+    if (id < 0 || id >= weapon_defs::kWeaponCount) return weapon_defs::UPG_NONE;
+    return weaponUpgrades_[id];
+}
+
+void Game::setWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool owned) {
+    const int id = static_cast<int>(weapon);
+    if (id < 0 || id >= weapon_defs::kWeaponCount) return;
+    if (owned) {
+        weaponUpgrades_[id] |= upgrade;
+    } else {
+        weaponUpgrades_[id] = static_cast<uint8_t>(weaponUpgrades_[id] & ~upgrade);
+    }
+    applyWeaponUpgrades();
+}
+
+void Game::applyWeaponUpgrades() {
+    auto apply = [this](Weapon* w) {
+        if (!w) return;
+        w->setUpgrades(weaponUpgrades_[static_cast<int>(w->getType())]);
+    };
+    apply(pistol);
+    apply(proPistol);
+    apply(shotgun);
+    apply(sniper);
+    apply(rpg);
+    apply(gatlingGun);
+}
+
+void Game::clearWeaponUpgrades() {
+    for (uint8_t& mask : weaponUpgrades_) mask = weapon_defs::UPG_NONE;
+    applyWeaponUpgrades();
+}
+
 void Game::refillAllAmmo() {
     if (pistol)    pistol->refill();
     if (proPistol) proPistol->refill();
@@ -1312,16 +1434,35 @@ void Game::refillAllAmmo() {
 }
 
 void Game::resetRoundLoadout() {
+    const bool lostLoadout = isEconomyMode() && diedThisRound_;
     if (isEconomyMode()) {
-        // The loadout carries over between rounds: if you die you keep the
-        // weapons, grenades, armor and kit you had. Only the very first round
-        // of a fresh match hands out the free grenades.
-        if (firstEconomyRound_) {
+        if (lostLoadout) {
+            // CS-style round loss: a player who died last round starts with
+            // only the pistol + knife. Money and the loss bonus persist; the
+            // bought ammo / attachments are lost with the gear.
+            hasPrimaryShotgun_ = false;
+            hasPrimarySniper_ = false;
+            hasPrimaryRpg_ = false;
+            hasPrimaryGatling_ = false;
+            hasProPistol_ = false;
+            hasHEGrenade_ = false;
+            hasFlashbang_ = false;
+            hasAPMine_ = false;
+            armor_ = 0;
+            defuseKit_ = false;
+            meleeWeapon_ = KNIFE;
+            lastPrimary_ = PUMP_SHOTGUN;
+            lastSidearm_ = PISTOL;
+            resetWeaponAmmo();
+            clearWeaponUpgrades();
+        } else if (firstEconomyRound_) {
+            // Only the very first round of a fresh match hands out the free
+            // grenades. A survivor keeps whatever gear they bought.
             hasHEGrenade_ = true;
             hasFlashbang_ = true;
             hasAPMine_ = false;
-            firstEconomyRound_ = false;
         }
+        firstEconomyRound_ = false;
     } else {
         // Non-economic modes: the buy menu is a free loadout screen. Keep the
         // primary the player picked (only one is carried at a time).
@@ -1362,6 +1503,9 @@ void Game::resetRoundLoadout() {
         currentWeapon = PISTOL;
         currentWeaponInstance = pistol;
     }
+
+    // The death penalty applies once, to the next round spawn.
+    diedThisRound_ = false;
 }
 
 void Game::resetEconomyForMatch() {
@@ -1391,12 +1535,18 @@ void Game::resetEconomyForMatch() {
     meleeWeapon_ = KNIFE;
     if (lungeMine) lungeMine->setAmmo(1);
     lastPrimary_ = PUMP_SHOTGUN;
+    // Ammo types and weapon upgrades are per-match purchases: a fresh match
+    // starts on FMJ (HE for the RPG) with no attachments.
+    resetWeaponAmmo();
+    clearWeaponUpgrades();
+    diedThisRound_ = false;
     refreshWeaponInfiniteAmmo();
 }
 
-void Game::absorbArmor(float& damage) {
+void Game::absorbArmor(float& damage, ammo::Type ammoType) {
     if (damage <= 0.0f || armor_ <= 0) return;
-    const float absorbed = std::min(damage * 0.5f, static_cast<float>(armor_));
+    const float absorbed = std::min(damage * ammo::armorAbsorb(ammoType),
+                                    static_cast<float>(armor_));
     damage -= absorbed;
     armor_ = std::max(0, armor_ - static_cast<int>(std::ceil(absorbed)));
 }
@@ -1420,6 +1570,12 @@ void Game::awardRoundMoney(int winner) {
 
 bool Game::applyBuyItem(economy::Item item, bool free) {
     if (item == economy::ITEM_NONE) return false;
+    // Mode restrictions are shared with the buy menu and the server: a row
+    // that is locked in the menu must not be applied through another path.
+    if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
+                                        static_cast<int>(currentGameMode))) {
+        return false;
+    }
     if (!free) {
         // Online economic purchases are only applied from the server's
         // authoritative EconomyStatePacket (see buyItem).
@@ -1539,6 +1695,24 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             if (lungeMine) lungeMine->setAmmo(1);   // one fresh charge
             switchWeapon(LUNGE_MINE);
             break;
+        case economy::ITEM_AMMO_FMJ:
+        case economy::ITEM_AMMO_AP:
+        case economy::ITEM_AMMO_JHP:
+        case economy::ITEM_AMMO_APHE:
+        case economy::ITEM_AMMO_HE:
+        case economy::ITEM_AMMO_HEAT:
+        case economy::ITEM_AMMO_TANDEM: {
+            const int id = weapon_defs::itemAmmoType(item);
+            if (id < 0) return false;
+            const ammo::Type type = static_cast<ammo::Type>(id);
+            if (!weapon_defs::ammoAllowedForWeapon(
+                    static_cast<int>(currentWeapon), id)) {
+                return false;
+            }
+            if (economic && weaponAmmo(currentWeapon) == type) return false;
+            setWeaponAmmo(currentWeapon, type);
+            break;
+        }
         default:
             return false;
     }
@@ -1546,6 +1720,74 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
     if (!free) money_ = std::max(0, money_ - economy::price(item));
     playUiSound("pickup");
     return true;
+}
+
+bool Game::applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free) {
+    const int id = static_cast<int>(weapon);
+    if (id < 0 || id >= weapon_defs::kWeaponCount) return false;
+    if (upgrade == weapon_defs::UPG_NONE) return false;
+    if ((weapon_defs::upgradeMaskForWeapon(id) & upgrade) == 0) return false;
+    if (!weaponOwned(weapon)) return false;
+    if ((weaponUpgradeMask(weapon) & upgrade) != 0) return false;
+
+    if (!free) {
+        if (!isEconomyMode() || !canOpenBuyMenu()) return false;
+        const int cost = weapon_defs::upgradePrice(upgrade);
+        if (money_ < cost) return false;
+        money_ -= cost;
+    }
+    setWeaponUpgrade(weapon, upgrade, true);
+    playUiSound("pickup");
+    return true;
+}
+
+bool Game::applyAmmoPurchase(WeaponType weapon, economy::Item item, bool free) {
+    const int type = weapon_defs::itemAmmoType(static_cast<int>(item));
+    if (type < 0) return false;
+    const int weaponId = static_cast<int>(weapon);
+    if (!weaponOwned(weapon)) return false;
+    if (!weapon_defs::ammoAllowedForWeapon(weaponId, type)) return false;
+    if (!weapon_defs::ammoAllowedInMode(type,
+                                        static_cast<int>(currentGameMode))) {
+        return false;
+    }
+    if (!free && isEconomyMode() && weaponAmmo(weapon) == type) return false;
+
+    if (!free) {
+        if (!isEconomyMode() || !canOpenBuyMenu()) return false;
+        const int cost = economy::price(item);
+        if (money_ < cost) return false;
+        money_ -= cost;
+    }
+    setWeaponAmmo(weapon, static_cast<ammo::Type>(type));
+    playUiSound("pickup");
+    return true;
+}
+
+void Game::buyAmmo(WeaponType weapon, economy::Item item) {
+    if (networkClient && networkClient->isConnected()) {
+        networkClient->sendBuyAction(static_cast<uint8_t>(item),
+                                     static_cast<uint8_t>(weapon));
+        playUiSound("ui_select");
+        return;
+    }
+    applyAmmoPurchase(weapon, item, !isEconomyMode());
+    buildUpgradeEntries();
+}
+
+void Game::buyUpgrade(uint8_t upgrade) {
+    if (!upgradePanelOpen_ || upgrade == weapon_defs::UPG_NONE) return;
+
+    // Online the server owns money and the upgrade table, exactly like a
+    // normal purchase. It answers with the authoritative EconomyState.
+    if (networkClient && networkClient->isConnected()) {
+        networkClient->sendUpgradeAction(static_cast<uint8_t>(upgradeWeapon_), upgrade);
+        playUiSound("ui_select");
+        return;
+    }
+
+    applyWeaponUpgrade(upgradeWeapon_, upgrade, !isEconomyMode());
+    buildUpgradeEntries();
 }
 
 void Game::buyItem(economy::Item item) {

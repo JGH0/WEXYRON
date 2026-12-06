@@ -16,16 +16,47 @@ constexpr float kShotgunPelletSpeed  = 110.0f;
 
 Weapon::Weapon(WeaponType type, float cooldown, int ammo, bool infiniteAmmo)
     : type(type), cooldown(cooldown), ammo(ammo), initialAmmo(ammo),
-      infiniteAmmo(infiniteAmmo), cooldownTimer(0.0f) {
+      infiniteAmmo(infiniteAmmo), cooldownTimer(0.0f),
+      magazine(weapon_defs::magazineSize(static_cast<int>(type))),
+      reserveAmmo(weapon_defs::reserveSize(static_cast<int>(type))) {
+    // Firearms start with a full magazine; throwables keep their piece count.
+    if (magazine > 0) ammo = magazine;
 }
 
 bool Weapon::canShoot() const {
-    return cooldownTimer <= 0.0f && (infiniteAmmo || ammo > 0);
+    return !reloading && cooldownTimer <= 0.0f && (infiniteAmmo || ammo > 0);
+}
+
+void Weapon::reload() {
+    if (!isFirearm() || infiniteAmmo || reloading) return;
+    if (ammo >= capacity() || reserveAmmo <= 0) return;
+    reloading = true;
+    reloadTimer = reloadSeconds();
 }
 
 void Weapon::updateCooldown(float deltaTime) {
     if (cooldownTimer > 0.0f) {
         cooldownTimer -= deltaTime;
+    }
+
+    if (reloading) {
+        reloadTimer -= deltaTime;
+        if (reloadTimer <= 0.0f) {
+            const int need = capacity() - ammo;
+            const int take = std::min(need, reserveAmmo);
+            ammo += take;
+            reserveAmmo -= take;
+            reloading = false;
+            reloadTimer = 0.0f;
+        }
+        return;
+    }
+
+    // Empty magazine with rounds in reserve: cycle automatically. The trigger
+    // is blocked for the reload time instead of silently dry-firing forever.
+    if (isFirearm() && !infiniteAmmo && ammo <= 0 && reserveAmmo > 0) {
+        reloading = true;
+        reloadTimer = reloadSeconds();
     }
 }
 
@@ -37,7 +68,9 @@ Pistol::Pistol(bool infiniteAmmo)
 void Pistol::shoot(Game* game) {
     if (!canShoot()) { game->playDryFire(); return; }
     
-    if (game->createProjectile(game->getCamera().Position, game->getCamera().Front * kPistolBulletSpeed, 2.0f, 0, 0)) {
+    if (game->createProjectile(game->getCamera().Position,
+                               game->getCamera().Front * kPistolBulletSpeed,
+                               2.0f, 0, 0, ammoType)) {
         // Fired from the player's own position: 3D audio pans/attenuates it
         // like any other sound. Slight random pitch keeps shots from sounding
         // identical.
@@ -45,7 +78,7 @@ void Pistol::shoot(Game* game) {
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Pistol shot! Active: " << game->getActiveProjectiles() << " Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }
@@ -61,14 +94,14 @@ void ProPistol::shoot(Game* game) {
     // Same round as the starter pistol: type 0 (25 damage), 150 u/s.
     if (game->createProjectile(game->getCamera().Position,
                                game->getCamera().Front * kPistolBulletSpeed,
-                               2.0f, 0, 0)) {
+                               2.0f, 0, 0, ammoType)) {
         game->playGunshot("pistol_fire", 1.0f);
         if (!infiniteAmmo) {
             ammo--;
         }
         // No cooldown: the trigger is click-edge driven in Game::handleInput,
         // so rapid clicking fires as fast as the player can click.
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Pro pistol shot! Active: " << game->getActiveProjectiles()
                   << " Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
@@ -87,12 +120,14 @@ void PumpShotgun::shoot(Game* game) {
     for (int i = 0; i < 5; i++) {
         // Add spread to shotgun pellets
         glm::vec3 spread = glm::vec3(
-            (rand() % 100 - 50) * 0.002f,
-            (rand() % 100 - 50) * 0.002f,
+            (rand() % 100 - 50) * 0.002f * spreadScale(),
+            (rand() % 100 - 50) * 0.002f * spreadScale(),
             0.0f
         );
 
-        if (game->createProjectile(game->getCamera().Position, (game->getCamera().Front + spread) * kShotgunPelletSpeed, 1.0f, 0, 3)) {
+        if (game->createProjectile(game->getCamera().Position,
+                                   (game->getCamera().Front + spread) * kShotgunPelletSpeed,
+                                   1.0f, 0, 3, ammoType)) {
             pelletsShot++;
         }
     }
@@ -102,7 +137,7 @@ void PumpShotgun::shoot(Game* game) {
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Shotgun blast! Pellets: " << pelletsShot << " Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     } else {
         std::cout << "Shotgun failed to fire - max projectiles reached" << std::endl;
@@ -120,15 +155,15 @@ void Sniper::shoot(Game* game) {
     // Projectile type 4 = sniper round: high velocity, high damage, no spread.
     if (game->createProjectile(game->getCamera().Position,
                                game->getCamera().Front * kSniperBulletSpeed,
-                               3.0f, 0, 4)) {
+                               3.0f, 0, 4, ammoType)) {
         game->playGunshot("sniper_fire_custom", 1.1f);
         // Bolt-action: the rattle follows the shot, and the long cooldown
         // prevents another round until the bolt has been cycled.
-        game->scheduleSniperBolt(0.42f);
+        game->scheduleSniperBolt(0.42f * cooldownScale());
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Sniper shot! Active: " << game->getActiveProjectiles()
                   << " Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
@@ -147,7 +182,7 @@ void Grenade::shoot(Game* game) {
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Threw grenade! Grenades left: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }
@@ -165,7 +200,7 @@ void Flashbang::shoot(Game* game) {
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Threw flashbang! Flashbangs left: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }
@@ -241,7 +276,7 @@ bool LungeMine::canShoot() const { return cooldownTimer <= 0.0f && ammo > 0; }
 void LungeMine::shoot(Game* game) {
     if (!canShoot()) return;
     ammo = 0;
-    cooldownTimer = cooldown;
+    cooldownTimer = effectiveCooldown();
     game->lungeMineAttack();
 }
 
@@ -261,12 +296,13 @@ void Rpg::shoot(Game* game) {
                               game->getCamera().Front * 90.0f,
                               8.0f,
                               0,   // Owner is local player
-                              5)) {  // Type 5 = RPG
+                              5,   // Type 5 = RPG
+                              ammoType)) {
         game->playSoundEffect("rpg_launch", game->getCamera().Position);
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "RPG launched! Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }
@@ -293,20 +329,22 @@ void GatlingGun::shoot(Game* game) {
     auto frand = [](float lo, float hi) {
         return lo + (hi - lo) * (static_cast<float>(std::rand()) / RAND_MAX);
     };
+    const float spreadScale = this->spreadScale();
     const glm::vec3 spread(
-        frand(-0.018f, 0.018f),
-        frand(-0.012f, 0.012f),
-        frand(-0.018f, 0.018f));
+        frand(-0.018f, 0.018f) * spreadScale,
+        frand(-0.012f, 0.012f) * spreadScale,
+        frand(-0.018f, 0.018f) * spreadScale);
     if (game->createProjectile(game->getCamera().Position,
                                (game->getCamera().Front + spread) * 220.0f,
                                1.0f,
                                0,
-                               6)) {    // Type 6 = gatling round
+                               6,       // Type 6 = gatling round
+                               ammoType)) {
         game->playGunshot("gatling_fire", 0.7f);
         if (!infiniteAmmo) {
             ammo--;
         }
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
     }
 }
 
@@ -323,7 +361,7 @@ void AntiPersonnelMine::shoot(Game* game) {
     // being a ballistic projectile that falls through the floor.
     if (game->placeApMine(game->getCamera().Position)) {
         game->playSoundEffect("ap_mine_place", game->getCamera().Position);
-        cooldownTimer = cooldown;
+        cooldownTimer = effectiveCooldown();
         std::cout << "Placed AP mine! Ammo: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }

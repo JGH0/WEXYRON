@@ -31,7 +31,14 @@ enum Item : uint8_t {
     ITEM_SIDEARM_PRO_PISTOL = 12, ///< pro pistol in the sidearm slot (semi-auto)
     ITEM_PRIMARY_RPG = 13,      ///< rocket launcher in the primary slot
     ITEM_PRIMARY_GATLING = 14,  ///< rapid-fire minigun in the primary slot
-    ITEM_GRENADE_AP_MINE = 15   ///< anti-personnel mine in the grenade slot
+    ITEM_GRENADE_AP_MINE = 15,  ///< anti-personnel mine in the grenade slot
+    ITEM_AMMO_FMJ = 16,         ///< revert to the balanced baseline round (free)
+    ITEM_AMMO_AP = 17,          ///< armour-piercing rounds
+    ITEM_AMMO_JHP = 18,         ///< hollow-point rounds
+    ITEM_AMMO_APHE = 19,        ///< premium APHE rounds (Bomb Defusal only)
+    ITEM_AMMO_HE = 20,          ///< RPG default high-explosive warhead (free)
+    ITEM_AMMO_HEAT = 21,        ///< RPG armour-focused warhead
+    ITEM_AMMO_TANDEM = 22       ///< RPG tandem warhead (best penetration)
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -84,6 +91,13 @@ inline int price(Item item) {
         case ITEM_MELEE_KNIFE:     return 0;      // always free to re-equip
         case ITEM_SIDEARM_PISTOL:  return 0;      // always owned
         case ITEM_SIDEARM_PRO_PISTOL: return 800;
+        case ITEM_AMMO_FMJ:        return 0;      // baseline is always available
+        case ITEM_AMMO_AP:         return 300;
+        case ITEM_AMMO_JHP:        return 350;
+        case ITEM_AMMO_APHE:       return 900;
+        case ITEM_AMMO_HE:         return 0;      // default RPG warhead
+        case ITEM_AMMO_HEAT:       return 600;
+        case ITEM_AMMO_TANDEM:     return 900;
         default:                   return 0;
     }
 }

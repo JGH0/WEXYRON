@@ -97,6 +97,8 @@ glm::vec3 mapBlockToLocalDir(const MapBlock& block, const glm::vec3& worldDir);
 struct MapBlockRayHit {
     bool hit = false;
     float distance = 0.0f;
+    /// Distance at which the ray leaves the block (distance + path through it).
+    float exitDistance = 0.0f;
     glm::vec3 point{0.0f};
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
 };

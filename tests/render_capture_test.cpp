@@ -151,6 +151,48 @@ int capture(const fs::path& out) {
                       [&] { game.debugOpenMenu(menu); });
     }
 
+    // Buy menu over the live 3D scene, and the right-click upgrade panel on
+    // top of it (translucent panels must not cover their own labels).
+    if (game.debugStartMapWithModeForTest("large.map", 0)) {
+        game.debugStepForTest(20, 1.0f / 60.0f);
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_SNIPER);
+        renderAndSave(game, out, "buy_menu", failures, [&] {
+            game.debugOpenBuyMenuForTest();
+        });
+        renderAndSave(game, out, "buy_upgrade", failures, [&] {
+            game.debugOpenBuyMenuForTest();
+            game.debugOpenUpgradePanelForTest(economy::ITEM_PRIMARY_SNIPER);
+        });
+        game.debugCloseBuyMenuForTest();
+
+        // Sniper thermal scope overlay.
+        game.debugBuyUpgradeForTest(2, weapon_defs::UPG_THERMAL_SCOPE);
+        game.debugStartLocalBotsForTest("large.map");
+        game.debugStepForTest(30, 1.0f / 60.0f);
+        glm::vec3 botFeet;
+        if (game.debugFirstRemotePlayerForTest(botFeet)) {
+            const glm::vec3 target = botFeet + glm::vec3(0.0f, 1.1f, 0.0f);
+            const glm::vec3 eye = target + glm::vec3(0.0f, 0.4f, -6.0f);
+            const glm::vec3 dir = glm::normalize(target - eye);
+            game.debugSetViewForTest(
+                eye,
+                glm::degrees(std::atan2(dir.z, dir.x)),
+                glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f))));
+        }
+        renderAndSave(game, out, "sniper_thermal", failures, [&] {
+            game.debugSetScopedForTest(true);
+        });
+        game.debugSetScopedForTest(false);
+
+        // RPG panel: warheads share the AMMUNITION block but use their own list.
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_RPG);
+        renderAndSave(game, out, "buy_upgrade_rpg", failures, [&] {
+            game.debugOpenBuyMenuForTest();
+            game.debugOpenUpgradePanelForTest(economy::ITEM_PRIMARY_RPG);
+        });
+        game.debugCloseBuyMenuForTest();
+    }
+
     // Resizing: the renderer must follow the framebuffer size on the next
     // frame (there is no resize callback; render() reads the size itself).
     glfwSetWindowSize(game.windowHandle(), 1024, 640);

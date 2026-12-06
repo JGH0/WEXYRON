@@ -52,8 +52,9 @@ void Game::renderEnemies() {
 void Game::renderCrosshair() {
     UIHelpers::setProjection(renderer, window);
     
-    // Draw crosshair in center of screen
-    float crosshairSize = 25.0f;
+    // Draw crosshair in center of screen. Suppression / sprint bloom widens
+    // it, so the accuracy loss is visible while aiming.
+    float crosshairSize = 25.0f + (1.0f - effectiveWeaponControl()) * 70.0f;
     float centerX = 400.0f; // Half of window width
     float centerY = 300.0f; // Half of window height
     float thickness = 3.0f; // Thicker for better visibility
@@ -81,6 +82,10 @@ void Game::renderScopeOverlay() {
     // Round lens in the 800x600 design canvas. The world outside the circle is
     // masked by vertical strips, which approximates a circle with quads.
     const float radius = 245.0f;
+
+    const bool thermal = currentWeapon == SNIPER && currentWeaponInstance &&
+                         currentWeaponInstance->hasUpgrade(
+                             weapon_defs::UPG_THERMAL_SCOPE);
 
     auto quad = [&](float centerX, float centerY, float w, float h,
                     const glm::vec3& color) {
@@ -141,6 +146,13 @@ void Game::renderScopeOverlay() {
 
     // Centre dot.
     quad(cx, cy, 3.5f, 3.5f, dot);
+
+    if (thermal) {
+        renderer.drawTextColored("THERMAL",
+                                 cx - renderer.getTextWidth("THERMAL", 0.34f) * 0.5f,
+                                 cy - radius + 52.0f, 0.34f,
+                                 glm::vec3(1.0f, 1.0f, 1.0f));
+    }
 }
 
 void Game::renderDamageEffect() {
@@ -400,6 +412,10 @@ void Game::renderGameHUD() {
         ammoStr = "--";
     } else if (infiniteAmmoMode) {
         ammoStr = "INF";
+    } else if (currentWeaponInstance && currentWeaponInstance->isFirearm()) {
+        // Magazine / spare rounds, so the reload state is readable at a glance.
+        ammoStr = std::to_string(currentWeaponInstance->getAmmo()) + " / " +
+                  std::to_string(currentWeaponInstance->getReserveAmmo());
     } else if (weaponIndex == static_cast<int>(PISTOL) ||
                weaponIndex == static_cast<int>(PRO_PISTOL) ||
                weaponIndex == static_cast<int>(PUMP_SHOTGUN) ||
@@ -410,6 +426,17 @@ void Game::renderGameHUD() {
     }
     renderer.drawTextColored("AMMO", weaponX + 12.0f, weaponY + 33.0f, 0.32f, kLabel);
     textRight(ammoStr, weaponX + weaponW - 12.0f, weaponY + 23.0f, 0.90f, kGold);
+    // The loaded round type, only for firearms (melee / throwables ignore it).
+    if (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL ||
+        currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
+        currentWeapon == RPG || currentWeapon == GATLING_GUN) {
+        const ammo::Type loaded = currentWeaponInstance
+                                      ? currentWeaponInstance->getAmmoType()
+                                      : ammo::FMJ;
+        renderer.drawTextColored(ammo::name(loaded), weaponX + 12.0f,
+                                 weaponY + 47.0f, 0.30f,
+                                 glm::vec3(0.55f, 0.58f, 0.64f));
+    }
 
     // 2 x 3 weapon slots (the keys 1-5 select this list; the primary key
     // cycles between the owned primaries).
@@ -1074,7 +1101,8 @@ void Game::renderWeaponViewmodel() {
 }
 
 void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose,
-                             uint8_t weaponId, float yaw, float pitch) {
+                             uint8_t weaponId, float yaw, float pitch,
+                             const glm::vec3& tint, bool viewmodelPass) {
     // The pro pistol reuses the starter pistol's model on other actors.
     if (weaponId == 9) weaponId = 0;
     if (weaponId >= 13 || !weaponModels_[weaponId] ||
@@ -1112,8 +1140,13 @@ void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose
     const float weaponScale = 0.85f;
     weapon = glm::scale(weapon, glm::vec3(weaponScale));
 
-    renderer.submitModel(weaponModels_[weaponId].get(),
-                         &weaponModelAnims_[weaponId], weapon);
+    if (viewmodelPass) {
+        renderer.submitViewModelModel(weaponModels_[weaponId].get(),
+                                      &weaponModelAnims_[weaponId], weapon, tint);
+    } else {
+        renderer.submitModel(weaponModels_[weaponId].get(),
+                             &weaponModelAnims_[weaponId], weapon, tint);
+    }
 }
 
 void Game::renderBombDefusalHUD() {

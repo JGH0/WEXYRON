@@ -605,6 +605,18 @@ void Game::processGameInput(float deltaTime) {
             break;
     }
 
+    // Carried gear slows the player down. The baseline pistol + knife is
+    // neutral, so only a heavy primary, vest, grenades or a melee upgrade
+    // costs speed.
+    moveSpeed *= loadoutMovementScale();
+
+    // Sprinting blooms the aim; it settles again shortly after slowing down.
+    if (sprintHeld && moving) {
+        sprintBloom_ = std::min(1.0f, sprintBloom_ + deltaTime * 2.5f);
+    } else {
+        sprintBloom_ = std::max(0.0f, sprintBloom_ - deltaTime * 1.5f);
+    }
+
     // Apply movement to velocity. A bomb interaction locks the body in place,
     // and the round-start freeze holds it at the spawn.
     if (moving && !bombInteraction && !roundFrozen) {
@@ -640,6 +652,19 @@ void Game::processGameInput(float deltaTime) {
     if (shootTriggered && !roundIntermission && !bombInteraction && !roundFrozen &&
         !buyPhaseBlocksShooting) {
         shoot();
+    }
+
+    // Manual reload (R). Auto-reload also starts when the magazine runs dry,
+    // so this only lets a player top up before the next fight.
+    const bool reloadDown = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+    if (reloadDown && !inp.gameplayReloadPressed) {
+        inp.gameplayReloadPressed = true;
+        if (currentWeaponInstance && !roundIntermission && !bombInteraction &&
+            !roundFrozen && !buyPhaseBlocksShooting) {
+            currentWeaponInstance->reload();
+        }
+    } else if (!reloadDown) {
+        inp.gameplayReloadPressed = false;
     }
 
     // Knife stab: the scope binding (right mouse by default) is a slower,

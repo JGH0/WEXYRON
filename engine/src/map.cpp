@@ -577,6 +577,7 @@ MapBlockRayHit intersectMapBlockRay(const MapBlock& block,
 
     result.hit = true;
     result.distance = tEnter;
+    result.exitDistance = tExit;
     result.point = origin + direction * tEnter;
     return result;
 }

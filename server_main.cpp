@@ -21,6 +21,8 @@
 #include "../src/network/server_bomb.hpp"
 #include "../src/network/server_bots.hpp"
 #include "../src/game/economy.hpp"
+#include "../src/game/ammo.hpp"
+#include "../src/game/weapon_defs.hpp"
 
 NetworkServer* g_server = nullptr;
 
@@ -428,7 +430,7 @@ int main(int argc, char* argv[]) {
         player->gameMode = input.gameMode;
         player->matchFormat = input.matchFormat;
         player->stance = input.stance <= 2 ? input.stance : 0;
-        player->weaponId = input.weaponId % 10;
+        player->weaponId = input.weaponId < 13 ? input.weaponId : 0;
 
         // A client that joins a running bomb round did not see the round-start
         // reset; send the authoritative starting economy once so it drops the
@@ -639,7 +641,8 @@ int main(int argc, char* argv[]) {
     // grenade / flashbang blasts stay lethal but are not stacked.
     auto applyDamage = [&server, &teamKills, &broadcastMatchState, &sendEconomy](
                                  uint32_t shooterId, uint32_t victimId,
-                                 float damage, uint8_t weaponId) {
+                                 float damage, uint8_t weaponId,
+                                 ammo::Type ammoType = ammo::FMJ) {
         ServerPlayer* victim = server.getPlayer(victimId);
         if (!victim || victim->isDead) return;
         // Spawn protection: ignore every hit during the first second of a life.
@@ -659,10 +662,13 @@ int main(int argc, char* argv[]) {
         }
         if (damage <= 0.0f) return;
 
-        // Kevlar absorbs half of each hit and is worn down by the absorbed
+        // Kevlar absorbs part of each hit and is worn down by the absorbed
         // amount. It works in every mode (the free buy menu can grant it).
+        // The ammo type decides how much of the hit body armour stops: AP
+        // punches through, JHP is stopped by most of it.
         if (victim->armor > 0) {
-            const float absorbed = std::min(damage * 0.5f, static_cast<float>(victim->armor));
+            const float absorbed = std::min(damage * ammo::armorAbsorb(ammoType),
+                                            static_cast<float>(victim->armor));
             damage -= absorbed;
             victim->armor = static_cast<uint8_t>(
                 std::max(0, victim->armor - static_cast<int>(std::ceil(absorbed))));
@@ -673,9 +679,12 @@ int main(int argc, char* argv[]) {
         victim->velocity = glm::vec3(0.0f);
         if (victim->health < 0.0f) victim->health = 0.0f;
         if (victim->health <= 0.0f) victim->isDead = true;
-        if (victim->isDead && victim->gameMode != 2) {
-            // Free modes are per-life; the economic mode keeps its loadout
-            // across rounds (including a death).
+        if (victim->isDead && victim->gameMode == 2) {
+            // CS-style round loss: dying loses the bought loadout (money and
+            // the loss bonus persist). A survivor keeps the gear.
+            victim->diedThisRound = true;
+        } else if (victim->isDead) {
+            // Free modes are per-life: a respawn starts with fresh armor.
             victim->armor = 0;
             victim->defuseKit = false;
         }
@@ -728,7 +737,8 @@ int main(int argc, char* argv[]) {
     };
 
     server.onPlayerDamage = [applyDamage](uint32_t shooterId, const PlayerDamagePacket& hit) {
-        applyDamage(shooterId, hit.header.clientId, static_cast<float>(hit.damage), hit.weaponId);
+        applyDamage(shooterId, hit.header.clientId, static_cast<float>(hit.damage),
+                    hit.weaponId, static_cast<ammo::Type>(hit.ammoType));
     };
 
     // ── Server-authoritative bomb ────────────────────────────────────────────
@@ -775,6 +785,10 @@ int main(int argc, char* argv[]) {
                                               (player->hasAPMine ? 4 : 0));
         state.melee = player->melee;
         state.sidearm = player->sidearm;
+        for (int i = 0; i < 13; ++i) {
+            state.ammo[i] = player->ammo[i];
+            state.upgrades[i] = player->upgrades[i];
+        }
         state.economic = player->gameMode == 2 ? 1 : 0;
         state.buyAllowed = buyPhaseOpen(*player) ? 1 : 0;
         server.sendToPlayer(player->id, &state, sizeof(state));
@@ -802,11 +816,39 @@ int main(int argc, char* argv[]) {
                 player->hasHEGrenade = freshMatch;
                 player->hasFlashbang = freshMatch;
                 player->hasAPMine = false;
+                player->hePieces = freshMatch ? economy::kMaxGrenadePieces : 0;
+                player->flashbangPieces = freshMatch ? economy::kMaxGrenadePieces : 0;
+                player->apMinePieces = 0;
                 // The melee slot starts as the default knife.
                 player->melee = economy::MELEE_KNIFE;
+                for (int i = 0; i < 13; ++i) {
+                    player->ammo[i] = static_cast<uint8_t>(
+                        weapon_defs::defaultAmmoForWeapon(i));
+                }
+                for (uint8_t& mask : player->upgrades) mask = 0;
+            } else if (player->diedThisRound) {
+                // Died last round: next round starts with only the pistol and
+                // knife. Money and the loss bonus persist.
+                player->primary = 0;
+                player->sidearm = 0;
+                player->armor = 0;
+                player->defuseKit = false;
+                player->hasHEGrenade = false;
+                player->hasFlashbang = false;
+                player->hasAPMine = false;
+                player->hePieces = 0;
+                player->flashbangPieces = 0;
+                player->apMinePieces = 0;
+                player->melee = economy::MELEE_KNIFE;
+                for (int i = 0; i < 13; ++i) {
+                    player->ammo[i] = static_cast<uint8_t>(
+                        weapon_defs::defaultAmmoForWeapon(i));
+                }
+                for (uint8_t& mask : player->upgrades) mask = 0;
             }
-            // Otherwise the current loadout (primary, grenades, armor, kit)
-            // carries over, even when the player did not survive the round.
+            // A survivor keeps the current loadout (primary, grenades, armor,
+            // kit); only the next round consumes the death flag.
+            player->diedThisRound = false;
             player->buyWindowClosed = false;
             if (sendEconomy) sendEconomy(player);
         }
@@ -848,8 +890,67 @@ int main(int argc, char* argv[]) {
         }
 
         const bool isSell = (request.item & 0x80u) != 0;
+        const bool isUpgrade = !isSell && (request.item & 0x40u) != 0;
         const economy::Item item =
-            static_cast<economy::Item>(request.item & 0x7fu);
+            static_cast<economy::Item>(request.item & 0x3fu);
+
+        auto ownsWeapon = [&](int weapon) {
+            switch (weapon) {
+                case 0:  return true;                      // starter pistol
+                case 1:  return player->primary == 1;      // shotgun
+                case 2:  return player->primary == 2;      // sniper
+                case 9:  return player->sidearm == 1;      // pro pistol
+                case 10: return player->primary == 3;      // RPG
+                case 11: return player->primary == 4;      // gatling
+                default: return false;
+            }
+        };
+
+        if (isUpgrade) {
+            const int weapon = request.item & 0x3fu;
+            const uint8_t upgrade = request.upgrade;
+            if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return;
+            if ((weapon_defs::upgradeMaskForWeapon(weapon) & upgrade) == 0) return;
+            if (!weapon_defs::allowedInMode(weapon, player->gameMode)) return;
+            if (!ownsWeapon(weapon)) return;
+            if ((player->upgrades[weapon] & upgrade) != 0) return;
+            const int cost = economic ? weapon_defs::upgradePrice(upgrade) : 0;
+            if (economic && player->money < cost) return;
+            player->upgrades[weapon] |= upgrade;
+            if (economic) {
+                player->money = static_cast<uint16_t>(player->money - cost);
+            }
+            if (sendEconomy) sendEconomy(player);
+            std::cout << "[Economy] Player " << player->id
+                      << " bought upgrade " << static_cast<int>(upgrade)
+                      << " for weapon " << weapon << std::endl;
+            return;
+        }
+
+        // Ammunition is bought per weapon from its upgrade panel. The weapon
+        // list is checked against weapon_defs (rifle rounds vs. RPG warheads).
+        const int ammoType = weapon_defs::itemAmmoType(static_cast<int>(item));
+        if (!isSell && ammoType >= 0) {
+            const int weapon = request.weapon < weapon_defs::kWeaponCount
+                                   ? request.weapon
+                                   : player->weaponId;
+            if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return;
+            if (!weapon_defs::ammoAllowedForWeapon(weapon, ammoType)) return;
+            if (!ownsWeapon(weapon)) return;
+            if (!weapon_defs::ammoAllowedInMode(ammoType, player->gameMode)) return;
+            if (economic && player->ammo[weapon] == ammoType) return;
+            const int cost = economic ? economy::price(item) : 0;
+            if (economic && (cost < 0 || player->money < cost)) return;
+            player->ammo[weapon] = static_cast<uint8_t>(ammoType);
+            if (economic) {
+                player->money = static_cast<uint16_t>(player->money - cost);
+            }
+            if (sendEconomy) sendEconomy(player);
+            std::cout << "[Economy] Player " << player->id
+                      << " loaded ammo " << ammoType
+                      << " for weapon " << weapon << std::endl;
+            return;
+        }
 
         if (isSell) {
             // Sell: refund the full price and drop the item from the loadout.
@@ -904,6 +1005,12 @@ int main(int argc, char* argv[]) {
             if (sendEconomy) sendEconomy(player);
             std::cout << "[Economy] Player " << player->id << " sold item "
                       << static_cast<int>(item) << std::endl;
+            return;
+        }
+        // Mode restrictions (for example APHE is bomb-defusal only) are
+        // shared with the client buy menu through the weapon table.
+        if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
+                                            player->gameMode)) {
             return;
         }
         const int cost = economic ? economy::price(item) : 0;

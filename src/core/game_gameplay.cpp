@@ -489,18 +489,21 @@ bool Game::getRemotePlayerFeet(uint32_t id, glm::vec3& feet) const {
 }
 
 // ---------------------------------------------------------------------------
-// Damage without a projectile (blast, contact). Same rules everywhere: no
+// Damage without a projectile (blasts, falling). Same rules everywhere: no
 // damage while already dead, death is resolved once, and the server is told
-// so it can respawn the victim.
+// so it can respawn the victim. Simply touching another body never hurts.
 // ---------------------------------------------------------------------------
 
-void Game::applyPlayerDamage(float damage) {
+void Game::applyPlayerDamage(float damage, ammo::Type ammoType) {
     if (isDead || damage <= 0.0f || spawnProtectionTimer_ > 0.0f) return;
 
     // Online the server owns armor too (health arrives in PlayerState), so
     // only the offline damage path applies the local vest.
-    if (!isConnectedToServer()) absorbArmor(damage);
+    if (!isConnectedToServer()) absorbArmor(damage, ammoType);
     if (damage <= 0.0f) return;
+    // Taking a hit (or a nearby blast) shakes the aim; weapon control recovers
+    // after a short delay.
+    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f));
     playerHealth -= damage;
     damageEffectTime = std::max(damageEffectTime, 1.0f);
     playSoundEffect("player_damage", playerPos + glm::vec3(0.0f, currentEyeHeight(), 0.0f), 0.9f);
@@ -515,7 +518,7 @@ void Game::applyPlayerDamage(float damage) {
 }
 
 void Game::reportLocalDamage(float damage, uint8_t weaponId) {
-    // Damage resolved on this client (own grenade, falling, contact) is sent
+    // Damage resolved on this client (own grenade, falling) is sent
     // against ourselves. The server keeps the authoritative health/death; the
     // victim's client would otherwise die locally while the server and the
     // other clients still saw a living player.
@@ -530,6 +533,10 @@ void Game::reportLocalDamage(float damage, uint8_t weaponId) {
 void Game::dieLocally() {
     if (isDead) return;
     isDead = true;
+    // CS-style round loss: the next round starts with pistol + knife. Money
+    // and the loss bonus are untouched. The flag is consumed by the next
+    // resetGame()/round start.
+    if (isEconomyMode()) diedThisRound_ = true;
     // A death that happens while a menu page is open (the match keeps running
     // on the server) must not close that menu or show the death screen. Keep
     // the player in the match; the respawn happens on return to the round.
@@ -776,6 +783,47 @@ bool Game::isSupportedAt(const glm::vec3& feet) const {
            support <= feet.y + 0.02f && feet.y - support <= kGroundSnap + 0.02f;
 }
 
+bool Game::isTouchingFloor() const {
+    if (isDead || !currentMap || playerVelocity.y > 0.0f) return false;
+    if (bodyBlockedAt(playerPos)) return false;
+    glm::vec3 mn, mx;
+    bodyBounds(playerPos, mn, mx);
+    float support = playerPos.y;
+    glm::vec3 normal(0.0f, 1.0f, 0.0f);
+    if (!groundSurfaceUnderBox(mn, mx, 0.02f, 0.02f, support, normal)) {
+        return false;
+    }
+    return isWalkableSlope(normal) &&
+           support <= playerPos.y + 0.02f &&
+           playerPos.y - support <= 0.05f;
+}
+
+void Game::registerSuppression(float amount) {
+    if (amount <= 0.0f) return;
+    weaponControl_ = glm::clamp(weaponControl_ - amount, 0.15f, 1.0f);
+    weaponControlDelay_ = 1.1f;
+}
+
+float Game::effectiveWeaponControl() const {
+    const float sprint = 1.0f - 0.35f * glm::clamp(sprintBloom_, 0.0f, 1.0f);
+    return glm::clamp(weaponControl_ * sprint, 0.10f, 1.0f);
+}
+
+void Game::updateWeaponControl(float deltaTime) {
+    if (isDead) {
+        weaponControl_ = 1.0f;
+        weaponControlDelay_ = 0.0f;
+        return;
+    }
+    if (weaponControlDelay_ > 0.0f) {
+        weaponControlDelay_ -= deltaTime;
+        return;
+    }
+    if (weaponControl_ < 1.0f) {
+        weaponControl_ = std::min(1.0f, weaponControl_ + deltaTime * 0.6f);
+    }
+}
+
 bool Game::isOnGround() const {
     return !isDead && currentMap != nullptr && playerVelocity.y <= 0.0f &&
            !bodyBlockedAt(playerPos) && isSupportedAt(playerPos);
@@ -783,18 +831,21 @@ bool Game::isOnGround() const {
 
 void Game::handleJump() {
     // A jump only starts from the ground: standing on a surface, and not still
-    // rising from the previous jump. isJumping guards the air; the ground check
-    // is what lets a held jump key jump again on every landing.
-    if (!isOnGround()) return;
+    // rising from the previous jump. isJumping guards the air; the strict
+    // floor check is what lets a held jump key jump again on every landing
+    // without granting a second jump while the body is still falling.
+    if (!isTouchingFloor()) return;
     if (isJumping) return;
 
-    playerVelocity.y = kJumpSpeed;
+    playerVelocity.y = kJumpSpeed * loadoutJumpScale();
     isJumping = true;
     playSoundEffect("jump", playerPos, 0.8f);
     std::cout << "Jump triggered! Player y: " << playerPos.y << std::endl;
 }
 
-bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity, float lifetime, uint32_t owner, int type) {
+bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity,
+                            float lifetime, uint32_t owner, int type,
+                            ammo::Type ammoType) {
     // Find an inactive projectile slot
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         if (!projectiles[i].active) {
@@ -805,6 +856,34 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             projectiles[i].detonated = false;
             projectiles[i].owner = owner;
             projectiles[i].type = type;
+            projectiles[i].ammoType = ammo::valid(ammoType) ? ammoType : ammo::FMJ;
+            projectiles[i].wallPower = weapon_defs::wallPowerForShot(
+                type, static_cast<int>(projectiles[i].ammoType));
+            projectiles[i].damageScale = 1.0f;
+            projectiles[i].wallsPenetrated = 0;
+
+            // Weapon control / suppression: a suppressed or sprinting shooter
+            // does not put the round exactly on the crosshair. Relayed shots
+            // (owner != 0) are never re-rolled on this client.
+            if (owner == 0 &&
+                (type == 0 || type == 3 || type == 4 || type == 5 || type == 6)) {
+                const float control = effectiveWeaponControl();
+                if (control < 0.999f) {
+                    // A scope/stock steadies the rifle under suppression too.
+                    const float steadiness =
+                        currentWeaponInstance ? currentWeaponInstance->recoilScale() : 1.0f;
+                    const float cone = (1.0f - control) * 0.045f * steadiness;
+                    const float rx = (static_cast<float>(std::rand()) / RAND_MAX * 2.0f - 1.0f) * cone;
+                    const float ry = (static_cast<float>(std::rand()) / RAND_MAX * 2.0f - 1.0f) * cone;
+                    const float speed = glm::length(velocity);
+                    if (speed > 0.0001f) {
+                        glm::vec3 dir = glm::normalize(velocity) +
+                                        camera.Right * rx + camera.Up * ry;
+                        projectiles[i].velocity = glm::normalize(dir) * speed;
+                    }
+                }
+            }
+
             activeProjectiles++;
             // Reset swept-collision tracking state so stale prev positions
             // from a previous projectile in this slot don't cause false collisions.
@@ -816,8 +895,10 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             // shot from the input flags) keeps the type, pellet count and ammo
             // use identical on every client.
             if (owner == 0 && networkClient && networkClient->isConnected()) {
-                networkClient->sendProjectileSpawn(position, velocity, lifetime,
-                                                  static_cast<uint8_t>(type));
+                networkClient->sendProjectileSpawn(
+                    position, projectiles[i].velocity, lifetime,
+                    static_cast<uint8_t>(type),
+                    static_cast<uint8_t>(projectiles[i].ammoType));
             }
             return true;
         }
@@ -841,6 +922,7 @@ void Game::shoot() {
         else if (currentWeapon == LUNGE_MINE)   kick = 0.45f;
         else if (currentWeapon == GRENADE ||
                  currentWeapon == FLASHBANG)    kick = 0.25f;
+        if (currentWeaponInstance) kick *= currentWeaponInstance->recoilScale();
         weaponRecoil_ = std::min(1.0f, weaponRecoil_ + kick);
     }
 }
@@ -1831,6 +1913,14 @@ void Game::updateProjectiles(float deltaTime) {
 }
 
 void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
+    // RPG warheads carry their own explosive profile; grenades keep the
+    // baseline blast. Armour interaction also follows the round type.
+    const ammo::Type blastAmmo = source ? source->ammoType : ammo::FMJ;
+    const bool isWarhead = source && source->type == 5;
+    const float blastDamage =
+        isWarhead ? explosionDamage_ * ammo::spec(blastAmmo).unarmoredScale
+                  : explosionDamage_;
+
     std::cout << "BOOM! Grenade exploded at: (" << position.x << ", " << position.y << ", " << position.z << ")" << std::endl;
 
     // 3D boom at the blast position (attenuated/panned from the camera).
@@ -1865,7 +1955,7 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
             glm::vec3 enemyFeet(enemies[j].x, enemies[j].y, enemies[j].z);
             float distance = distanceToBody(position, enemyFeet);
             if (distance < explosionRadius) {
-                enemies[j].health -= explosionDamage_;
+                enemies[j].health -= blastDamage;
                 enemies[j].anim.damage = 1.0f;
                 playUiSound("hitmarker");
                 std::cout << "Enemy hit by explosion! Health: " << enemies[j].health << std::endl;
@@ -1892,7 +1982,7 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     const float playerDistance = distanceToStanceBody(
         position, playerPos, camera.Yaw, static_cast<uint8_t>(stance_));
     if (playerDistance < explosionRadius) {
-        applyPlayerDamage(explosionDamage_);
+        applyPlayerDamage(blastDamage, blastAmmo);
         damageEffectTime = std::max(damageEffectTime, 1.5f); // Longer screen effect
     }
 
@@ -1901,7 +1991,7 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     // not apply blast damage themselves (the server is the single authority);
     // offline bots are damaged by the local host.
     if ((networkClient && networkClient->isConnected()) || localBots_) {
-        checkExplosionRemoteCollision(position, explosionRadius, explosionDamage_);
+        checkExplosionRemoteCollision(position, explosionRadius, blastDamage, blastAmmo);
     }
 }
 
@@ -2052,6 +2142,59 @@ void Game::renderExplosions() {
     }
 }
 
+float Game::wallThicknessBetween(const glm::vec3& from,
+                                 const glm::vec3& to) const {
+    if (!currentMap) return 0.0f;
+    const glm::vec3 segment = to - from;
+    const float length = glm::length(segment);
+    if (length < 0.001f) return 0.0f;
+    const glm::vec3 dir = segment / length;
+
+    float total = 0.0f;
+    for (const MapBlock& block : currentMap->getBlocks()) {
+        if (!block.solid) continue;
+        const MapBlockRayHit hit = intersectMapBlockRay(block, from, dir, length);
+        if (!hit.hit || hit.distance < 0.05f) continue;
+        total += std::max(0.0f, std::min(hit.exitDistance, length) - hit.distance);
+    }
+    return total;
+}
+
+bool Game::projectileWallBetween(Projectile& projectile, const glm::vec3& from,
+                                 const glm::vec3& to) {
+    if (!currentMap) return false;
+    const glm::vec3 segment = to - from;
+    const float length = glm::length(segment);
+    if (length < 0.001f) return false;
+    const glm::vec3 dir = segment / length;
+
+    float totalCost = 0.0f;
+    int walls = 0;
+    for (const MapBlock& block : currentMap->getBlocks()) {
+        if (!block.solid) continue;
+        const MapBlockRayHit hit = intersectMapBlockRay(block, from, dir, length);
+        if (!hit.hit || hit.distance < 0.05f) continue;
+        const float exit = std::min(hit.exitDistance, length);
+        const float thickness = std::max(0.01f, exit - hit.distance);
+        const float cosAngle = std::abs(glm::dot(dir, hit.normal));
+        float cost = weapon_defs::wallResistance(block.textureId) * thickness;
+        if (cosAngle < 0.35f) cost *= 1.0f + (0.35f - cosAngle) * 1.5f;
+        totalCost += cost;
+        ++walls;
+    }
+
+    if (walls == 0) return false;
+    if (projectile.wallPower >= totalCost) {
+        projectile.wallPower -= totalCost;
+        projectile.damageScale *= weapon_defs::wallDamageRetention(totalCost);
+        projectile.wallsPenetrated += walls;
+        std::cout << "Wall-bang hit through " << walls << " block(s), power left "
+                  << projectile.wallPower << std::endl;
+        return false;
+    }
+    return true;
+}
+
 bool Game::checkProjectileCollision(Projectile& projectile) {
     // Use the map's real extent (plus a small margin) instead of a fixed box;
     // on the larger maps a fixed boundary cut bullets short in open air.
@@ -2115,6 +2258,8 @@ bool Game::checkProjectileCollision(Projectile& projectile) {
 
             float nearestT = std::numeric_limits<float>::infinity();
             glm::vec3 impactPoint = currPos;
+            MapBlockRayHit nearestHit;
+            const MapBlock* hitBlock = nullptr;
 
             for (const MapBlock& block : blocks) {
                 if (!block.solid) continue;
@@ -2124,10 +2269,47 @@ bool Game::checkProjectileCollision(Projectile& projectile) {
                 if (hit.hit && hit.distance < nearestT) {
                     nearestT = hit.distance;
                     impactPoint = hit.point;
+                    nearestHit = hit;
+                    hitBlock = &block;
                 }
             }
 
-            if (nearestT <= rayLength) {
+            if (nearestT <= rayLength && hitBlock) {
+                // Wall-bang: bullets can punch through cover if their remaining
+                // power covers the material, thickness and angle. The ray path
+                // through the box already grows at oblique angles; a grazing
+                // hit adds an extra penalty.
+                const bool isBullet = projectile.type == 0 ||
+                                      projectile.type == 3 ||
+                                      projectile.type == 4 ||
+                                      projectile.type == 6;
+                const float thickness = std::max(
+                    0.01f, nearestHit.exitDistance - nearestHit.distance);
+                const float cosAngle = std::abs(glm::dot(rayDir, nearestHit.normal));
+                float cost = weapon_defs::wallResistance(hitBlock->textureId) *
+                             thickness;
+                if (cosAngle < 0.35f) {
+                    cost *= 1.0f + (0.35f - cosAngle) * 1.5f;
+                }
+
+                if (isBullet && cosAngle > 0.10f &&
+                    projectile.wallPower >= cost) {
+                    projectile.wallPower -= cost;
+                    projectile.damageScale *= weapon_defs::wallDamageRetention(cost);
+                    ++projectile.wallsPenetrated;
+                    projectile.position = impactPoint + rayDir * (thickness + 0.02f);
+                    createBulletHole(impactPoint, nearestHit.normal);
+                    playSoundEffect("bullet_impact", impactPoint, 0.5f);
+                    if (projIndex >= 0) {
+                        projectilePrevPos[projIndex] = projectile.position;
+                        projectilePrevPosInitialized[projIndex] = true;
+                    }
+                    std::cout << "Wall-bang through " << weapon_defs::wallMaterialName(hitBlock->textureId)
+                              << " (cost " << cost << ", power left "
+                              << projectile.wallPower << ")" << std::endl;
+                    return false;   // keep the bullet flying
+                }
+
                 projectile.position = impactPoint;
                 return true;
             }
@@ -2276,9 +2458,17 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
         return true;
     }
 
+    // Cover between the muzzle and the body: only a bullet with enough
+    // remaining penetration power can reach the target.
+    if (projectileWallBetween(projectile, from, best.point)) {
+        return false;
+    }
+
     const humanoid::HitZone zone =
         humanoid::hitZone(best.point, enemyFeet, target.yaw);
     const float damage = humanoid::projectileBaseDamage(projectile.type) *
+                         ammo::spec(projectile.ammoType).unarmoredScale *
+                         projectile.damageScale *
                          humanoid::damageMultiplier(zone);
     target.health -= damage;
     target.anim.damage = 1.0f;
@@ -2296,41 +2486,6 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
     projectile.active = false;
     activeProjectiles--;
     return true; // Hit detected
-}
-
-void Game::checkEnemyPlayerCollision(float deltaTime) {
-    if (spawnProtectionTimer_ > 0.0f) return;
-    if (playerDamageCooldown > 0.0f) {
-        playerDamageCooldown -= deltaTime;
-        return;
-    }
-    
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-        if (enemies[i].active && enemies[i].alive) {
-            // Check distance between enemy and player
-            glm::vec3 enemyPos(enemies[i].x, enemies[i].y, enemies[i].z);
-            float distance = glm::length(enemyPos - playerPos);
-            if (distance < 1.5f) { // Damage radius of 1.5 units
-                // The target swipes at us: reuse the shooting pose as a punch.
-                enemies[i].anim.shoot = 1.0f;
-                // Damage player
-                playerHealth -= 10.0f; // 10 damage per hit
-                playerDamageCooldown = 1.0f; // 1 second cooldown
-                damageEffectTime = 0.5f; // 0.5 second screen effect
-                std::cout << "Player hit! Health: " << playerHealth << "/" << playerMaxHealth << std::endl;
-                playSoundEffect("player_damage", playerPos + glm::vec3(0.0f, 1.6f, 0.0f), 0.7f);
-                
-                if (playerHealth <= 0.0f && !isDead) {
-                    playerHealth = 0.0f;
-                    // One shared death path: it plays the sound, enters
-                    // spectator mode in bomb defusal, reports the death to the
-                    // server and updates the HUD death counter.
-                    dieLocally();
-                }
-                break; // Only one enemy can damage per frame
-            }
-        }
-    }
 }
 
 void Game::updateEnemies(float deltaTime) {
@@ -2413,11 +2568,12 @@ bool Game::checkProjectilePlayerBody(Projectile& projectile) {
     return true;
 }
 
-void Game::damagePlayer(float damage) {
+void Game::damagePlayer(float damage, ammo::Type ammoType) {
     if (isDead || spawnProtectionTimer_ > 0.0f) return; // Dead or spawn-protected
     
-    if (!isConnectedToServer()) absorbArmor(damage);
+    if (!isConnectedToServer()) absorbArmor(damage, ammoType);
     if (damage <= 0.0f) return;
+    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f));
     playerHealth -= damage;
     if (playerHealth < 0.0f) playerHealth = 0.0f;
     
@@ -2430,35 +2586,6 @@ void Game::damagePlayer(float damage) {
     
     if (playerHealth <= 0.0f) {
         dieLocally();
-    }
-}
-
-void Game::checkPlayerPlayerCollision() {
-    if (playerDamageCooldown > 0.0f) {
-        return; // Player has damage immunity
-    }
-    
-    // Contact damage is a rate: 15 damage per second of touching, instead of
-    // 15 instant damage (which meant one hit per second while standing still).
-    for (int i = 0; i < MAX_REMOTE_PLAYERS; i++) {
-        if (!remotePlayers[i].active || remotePlayers[i].isDead) continue;
-        
-        const float distance = distanceToStanceBody(
-            playerPos + glm::vec3(0.0f, currentBodyCenterHeight(), 0.0f),
-            remotePlayers[i].position, remotePlayers[i].yaw,
-            remotePlayers[i].stance);
-        if (distance < 0.5f) {
-            // Measured over time: next frame drains the accumulated budget,
-            // so a 60 fps game does not take 60 hits at the same spot.
-            static float contactBudget = 0.0f;
-            contactBudget += playerCollisionDps * (1.0f / 60.0f);
-            if (contactBudget >= 1.0f) {
-                const float step = std::floor(contactBudget);
-                contactBudget -= step;
-                damagePlayer(step);
-            }
-            break;
-        }
     }
 }
 
@@ -2513,6 +2640,10 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
         return true;
     }
 
+    if (projectileWallBetween(projectile, from, best.point)) {
+        return false;
+    }
+
     // Hit zone: head 2x, torso 1x, arms/legs/feet 0.5x. The multiplier is
     // applied by the shooter, so the server and the victim receive the
     // final damage exactly as resolved here.
@@ -2520,6 +2651,8 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
         humanoid::hitZone(best.point, nearest->position, nearest->yaw,
                           nearest->stance);
     const float damage = humanoid::projectileBaseDamage(projectile.type) *
+                         ammo::spec(projectile.ammoType).unarmoredScale *
+                         projectile.damageScale *
                          humanoid::damageMultiplier(zone);
 
     // A shotgun blast hits one target with several pellets per frame: the
@@ -2527,7 +2660,8 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
     if (networkClient && networkClient->isConnected()) {
         networkClient->sendPlayerDamage(nearest->id,
                                         static_cast<uint16_t>(damage),
-                                        static_cast<uint8_t>(projectile.type));
+                                        static_cast<uint8_t>(projectile.type),
+                                        static_cast<uint8_t>(projectile.ammoType));
     } else {
         // Offline bot: the local host owns the body health and respawn.
         damageLocalBot(nearest->id, damage);
@@ -2555,7 +2689,8 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
     return true;
 }
 
-void Game::checkExplosionRemoteCollision(const glm::vec3& position, float radius, float damage) {
+void Game::checkExplosionRemoteCollision(const glm::vec3& position, float radius,
+                                          float damage, ammo::Type ammoType) {
     if (localBots_) {
         localBots_->explode(position, radius, damage, playerTeam & 1);
         return;
@@ -2577,7 +2712,8 @@ void Game::checkExplosionRemoteCollision(const glm::vec3& position, float radius
         // Explosions do not fall off with distance: any body the blast reaches
         // takes the full explosion damage.
         const float amount = damage;
-        networkClient->sendPlayerDamage(remote.id, static_cast<uint16_t>(amount), 1);
+        networkClient->sendPlayerDamage(remote.id, static_cast<uint16_t>(amount), 1,
+                                        static_cast<uint8_t>(ammoType));
         PvpRemote& book = pvpRemotes_[i];
         book.lastHitTime = static_cast<float>(glfwGetTime());
         book.health = std::max(0.0f, book.health - amount);
@@ -2679,6 +2815,48 @@ void Game::updateRemoteAnimations(float deltaTime) {
         const bool grounded = remote.anim.airHold <= 0.0f;
         remote.anim.advance(deltaTime, remote.velocity.x, remote.velocity.y,
                             remote.velocity.z, grounded);
+    }
+}
+
+void Game::renderThermalEnemies(const glm::mat4& view, const glm::mat4& projection) {
+    if (!playerModel_) return;
+
+    // Reuse the viewmodel pass: it clears depth before drawing, which is
+    // exactly the X-ray behaviour thermal needs. The viewmodel camera is the
+    // world camera, so the white bodies land on their real screen positions.
+    renderer.setViewmodelCamera(view, projection);
+
+    auto drawBody = [&](GltfInstance& instance, const glm::vec3& feet,
+                        float yaw, const humanoid::Anim& anim, uint8_t stance) {
+        if (!instance.valid()) return;
+        const float wall = wallThicknessBetween(
+            camera.Position, feet + glm::vec3(0.0f, bodyCenterHeight, 0.0f));
+        // Thermal radiation is blocked by cover: 0.5 m of wall is the limit.
+        if (wall >= 0.5f) return;
+
+        const float fade = 1.0f - wall / 0.5f;
+        // A clear body is pushed into saturation (bright white); thicker cover
+        // fades through gray until it disappears at the 0.5 m limit.
+        const float tint = 1.0f + 10.0f * fade;
+        posePlayerInstance(instance, anim, stance);
+        const glm::mat4 root = humanoid::rootTransform(feet, yaw);
+        renderer.submitViewModelModel(playerModel_.get(), &instance, root,
+                                      glm::vec3(tint));
+        // The held weapon is deliberately omitted: its emissive materials
+        // would reintroduce a non-grayscale colour in the thermal view.
+    };
+
+    for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+        const RemotePlayer& remote = remotePlayers[i];
+        if (!remote.active) continue;
+        drawBody(remoteModelAnims[i], remote.renderPosition, remote.yaw,
+                 remote.anim, remote.isDead ? 0 : remote.stance);
+    }
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (!enemies[i].active) continue;
+        drawBody(enemyModelAnims[i],
+                 glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
+                 enemies[i].yaw, enemies[i].anim, 0);
     }
 }
 

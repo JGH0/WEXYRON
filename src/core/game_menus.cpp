@@ -241,6 +241,7 @@ void Game::openBuyMenu() {
 
 void Game::closeBuyMenu() {
     if (gameState != BUY_MENU) return;
+    closeUpgradePanel();
     gameState = PLAYING;
     inp.resetNavKeys();
     // The B press that closed the menu is still physically held; do not let
@@ -275,11 +276,16 @@ void Game::buildBuyMenuEntries() {
             entry.value = "$" + std::to_string(cost);
             entry.available = buyOpen && money_ >= cost;
         }
+        if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
+                                            static_cast<int>(currentGameMode))) {
+            entry.value = "LOCKED";
+            entry.available = false;
+        }
         buyEntries_.push_back(std::move(entry));
     };
 
     // Column 0: gear. Column 1: primary. Column 2: sidearm. Column 3: melee
-    // (one at a time). Column 4: grenades.
+    // (one at a time). Column 4: grenades. Column 5: ammunition.
     add(economy::ITEM_KEVLAR, "KEVLAR VEST", 0, 0, armor_ >= 100);
     add(economy::ITEM_DEFUSE_KIT, "DEFUSE KIT", 0, 1, defuseKit_);
 
@@ -301,12 +307,14 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_GRENADE_AP_MINE, "AP MINE", 4, 2, hasAPMine_);
 
     // Layout on the virtual canvas: five category columns, all on screen.
+    // Ammunition lives in the right-click weapon panel, where each weapon
+    // offers its own list (rifle rounds vs. RPG warheads).
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
     const float margin = 26.0f;
     const int columns = 5;
     const float gapX = 12.0f;
     const float colW = (b.width() - 2.0f * margin - (columns - 1) * gapX) / columns;
-    const float gridTop = b.top + 92.0f;
+    const float gridTop = b.top + 104.0f;
     const float gridBottom = b.bottom - 44.0f;
     const float headerH = 22.0f;
     const float gapY = 8.0f;
@@ -368,20 +376,179 @@ void Game::moveBuySelection(int deltaColumn, int deltaRow) {
     }
 }
 
+void Game::renderBuyMenuWeaponPreviews() {
+    if (!window) return;
+
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+    // Canvas y grows downwards; the preview camera uses a normal y-up ortho,
+    // so canvas y is mirrored around the canvas centre. No y-flip in the
+    // projection keeps triangle winding (and back-face culling) correct.
+    const float canvasSum = b.top + b.bottom;
+    const glm::mat4 projection =
+        glm::ortho(b.left, b.right, b.top, b.bottom, -100.0f, 100.0f);
+    renderer.setViewmodelCamera(glm::mat4(1.0f), projection);
+
+    // Simple procedural previews for the melee weapons that have no glTF asset.
+    auto addBox = [&](float cx, float cy, float w, float h,
+                      const glm::vec3& color) {
+        renderer.submitViewBoxOriented(
+            glm::vec3(cx, cy, 0.0f),
+            glm::vec3(w, 0.0f, 0.0f),
+            glm::vec3(0.0f, h, 0.0f),
+            glm::vec3(0.0f, 0.0f, 2.0f), color);
+    };
+
+    for (const BuyEntry& entry : buyEntries_) {
+        const int weaponId = weapon_defs::itemWeaponId(static_cast<int>(entry.item));
+        if (weaponId < 0) continue;
+
+        // Preview window at the top of the tile, above the label.
+        const float previewW = entry.w - 14.0f;
+        const float previewH = 40.0f;
+        const float previewCX = entry.x + entry.w * 0.5f;
+        const float previewCY = entry.y + 5.0f + previewH * 0.5f;
+        const float worldCX = previewCX;
+        const float worldCY = canvasSum - previewCY;
+
+        // Dark backing plate, in the same 3D pass but further from the camera
+        // than the weapon, so the thumbnail sits on a clean card instead of
+        // the live map geometry.
+        renderer.submitViewBoxOriented(
+            glm::vec3(worldCX, worldCY, -10.0f),
+            glm::vec3(previewW, 0.0f, 0.0f),
+            glm::vec3(0.0f, previewH, 0.0f),
+            glm::vec3(0.0f, 0.0f, 1.0f),
+            glm::vec3(0.045f, 0.055f, 0.070f));
+
+        const int modelIndex = (weaponId == static_cast<int>(PRO_PISTOL)) ? 0 : weaponId;
+        const bool hasModel = modelIndex >= 0 && modelIndex < 13 &&
+                              weaponModels_[modelIndex] &&
+                              weaponModels_[modelIndex]->isLoaded() &&
+                              weaponModelBounds_[modelIndex];
+
+        if (hasModel) {
+            const glm::vec3 center =
+                (weaponModelMin_[modelIndex] + weaponModelMax_[modelIndex]) * 0.5f;
+            // Side-on presentation with a slight top view so the silhouette
+            // reads. The muzzle (model -Z) points right.
+            const glm::mat3 rot = glm::mat3(
+                glm::rotate(glm::mat4(1.0f), glm::radians(-78.0f),
+                            glm::vec3(0.0f, 1.0f, 0.0f)));
+
+            glm::vec3 rmin(1.0e30f), rmax(-1.0e30f);
+            for (int c = 0; c < 8; ++c) {
+                const glm::vec3 corner(
+                    (c & 1) ? weaponModelMax_[modelIndex].x : weaponModelMin_[modelIndex].x,
+                    (c & 2) ? weaponModelMax_[modelIndex].y : weaponModelMin_[modelIndex].y,
+                    (c & 4) ? weaponModelMax_[modelIndex].z : weaponModelMin_[modelIndex].z);
+                const glm::vec3 r = rot * corner;
+                rmin = glm::min(rmin, r);
+                rmax = glm::max(rmax, r);
+            }
+            const glm::vec3 rcenter = rot * center;
+            const float extentX = std::max(0.001f, rmax.x - rmin.x);
+            const float extentY = std::max(0.001f, rmax.y - rmin.y);
+            const float scale =
+                std::min(previewW / extentX, previewH / extentY) * 0.92f;
+
+            glm::mat4 model = glm::translate(
+                glm::mat4(1.0f),
+                glm::vec3(worldCX - rcenter.x * scale,
+                          worldCY - rcenter.y * scale, 0.0f));
+            model = glm::scale(model, glm::vec3(scale));
+            model = glm::rotate(model, glm::radians(-78.0f),
+                                glm::vec3(0.0f, 1.0f, 0.0f));
+
+            GltfInstance& instance = weaponModelAnims_[modelIndex];
+            instance.setPose(-1, 0.0f, 0.0f);
+            instance.update();
+            renderer.submitViewModelModel(weaponModels_[modelIndex].get(),
+                                          &instance, model);
+            continue;
+        }
+
+        // Melee fallbacks: readable little silhouettes in the same window.
+        const glm::vec3 metal(0.62f, 0.65f, 0.70f);
+        const glm::vec3 dark(0.20f, 0.22f, 0.25f);
+        const glm::vec3 wood(0.34f, 0.24f, 0.14f);
+        const glm::vec3 hazard(0.80f, 0.42f, 0.10f);
+        switch (weaponId) {
+            case 5:  // knife
+                addBox(worldCX - previewW * 0.12f, worldCY + 2.0f,
+                       previewW * 0.52f, 6.0f, metal);
+                addBox(worldCX + previewW * 0.25f, worldCY + 1.0f,
+                       previewW * 0.24f, 9.0f, dark);
+                addBox(worldCX + previewW * 0.08f, worldCY - 1.0f,
+                       4.0f, 16.0f, dark);
+                break;
+            case 6:  // battle axe
+                addBox(worldCX + 2.0f, worldCY - 2.0f,
+                       previewW * 0.68f, 5.0f, wood);
+                addBox(worldCX - previewW * 0.24f, worldCY + 2.0f,
+                       14.0f, 22.0f, metal);
+                break;
+            case 7:  // mace
+                addBox(worldCX + 2.0f, worldCY - 4.0f,
+                       previewW * 0.68f, 6.0f, wood);
+                addBox(worldCX - previewW * 0.28f, worldCY + 1.0f,
+                       18.0f, 18.0f, metal);
+                break;
+            case 8:  // lunge mine
+                addBox(worldCX + previewW * 0.14f, worldCY - 2.0f,
+                       previewW * 0.45f, 15.0f, dark);
+                addBox(worldCX - previewW * 0.24f, worldCY + 1.0f,
+                       previewW * 0.22f, 24.0f, hazard);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 void Game::renderBuyMenu() {
     if (!window) return;
     buildBuyMenuEntries();
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+
+    // 3D thumbnails are queued in the viewmodel pass, under the menu UI.
+    renderBuyMenuWeaponPreviews();
+
+    // The menu mixes translucent panels with opaque labels. Draw the whole
+    // menu as one ordered blended group so panels never composite on top of
+    // their text (or on top of the upgrade panel).
+    renderer.beginUiBlendGroup();
 
     auto quad = [&](float cx, float cy, float w, float h, const glm::vec3& color) {
         glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(cx, cy, 0.0f));
         m = glm::scale(m, glm::vec3(w, h, 1.0f));
         renderer.drawColoredQuad(m, color);
     };
+    // Translucent fill: keeps the live 3D scene (and teammates) visible while
+    // the buy menu is open.
+    auto quadAlpha = [&](float cx, float cy, float w, float h,
+                         const glm::vec3& color, float alpha) {
+        renderer.submitQuad(glm::vec2(cx, cy), glm::vec2(w, h), color, alpha);
+    };
     auto textRight = [&](const std::string& text, float rightX, float y,
                          float scale, const glm::vec3& color) {
         renderer.drawTextColored(text, rightX - renderer.getTextWidth(text, scale),
                                  y, scale, color);
+    };
+    /// Right-aligned text shrunk to fit the available tile width.
+    auto textRightFit = [&](const std::string& text, float rightX, float y,
+                            float maxWidth, float scale, const glm::vec3& color) {
+        const float needed = renderer.getTextWidth(text, scale);
+        if (needed > maxWidth && needed > 0.0f) scale *= maxWidth / needed;
+        renderer.drawTextColored(text, rightX - renderer.getTextWidth(text, scale),
+                                 y, scale, color);
+    };
+    /// Centred text shrunk to fit the available column width.
+    auto textCenteredFit = [&](const std::string& text, float centreX, float y,
+                               float maxWidth, float scale) {
+        const float needed = renderer.getTextWidth(text, scale);
+        if (needed > maxWidth && needed > 0.0f) scale *= maxWidth / needed;
+        renderer.drawTextColored(text, centreX - renderer.getTextWidth(text, scale) * 0.5f,
+                                 y, scale, glm::vec3(1.0f));
     };
 
     const glm::vec3 kBg(0.045f, 0.055f, 0.070f);
@@ -395,9 +562,10 @@ void Game::renderBuyMenu() {
     const glm::vec3 kGreen(0.35f, 0.90f, 0.42f);
     const glm::vec3 kMuted(0.58f, 0.63f, 0.70f);
 
-    // Full-screen opaque backdrop (the menu is its own screen, not a pause
-    // overlay over the 3D scene).
-    quad(b.centerX(), b.centerY(), b.width(), b.height(), kBg);
+    // Translucent backdrop: the menu is an overlay over the running round, so
+    // teammates stay visible during the buy phase, and the weapon thumbnails
+    // behind it stay readable.
+    quadAlpha(b.centerX(), b.centerY(), b.width(), b.height(), kBg, 0.38f);
 
     const bool economic = isEconomyMode();
     renderer.drawTextColored("BUY MENU", b.left + 26.0f, b.top + 12.0f, 0.80f, kGold);
@@ -417,21 +585,42 @@ void Game::renderBuyMenu() {
     }
     renderer.drawTextColored(info, b.left + 26.0f, b.top + 50.0f, 0.36f, kMuted);
 
+    // Current loadout summary: what the next round will actually spawn with.
+    int primaryId = -1;
+    if (hasPrimaryShotgun_)      primaryId = static_cast<int>(PUMP_SHOTGUN);
+    else if (hasPrimarySniper_)  primaryId = static_cast<int>(SNIPER);
+    else if (hasPrimaryRpg_)     primaryId = static_cast<int>(RPG);
+    else if (hasPrimaryGatling_) primaryId = static_cast<int>(GATLING_GUN);
+    const int sidearmId = (hasProPistol_ && lastSidearm_ == PRO_PISTOL)
+                              ? static_cast<int>(PRO_PISTOL)
+                              : static_cast<int>(PISTOL);
+    std::string loadout = "EQUIPPED   PRIMARY: ";
+    loadout += primaryId >= 0 ? weapon_defs::def(primaryId).name : "NONE";
+    loadout += "      SIDEARM: ";
+    loadout += weapon_defs::def(sidearmId).name;
+    loadout += "      MELEE: ";
+    loadout += weapon_defs::def(static_cast<int>(meleeWeapon_)).name;
+    loadout += "      AMMO: ";
+    loadout += ammo::name(weaponAmmo(static_cast<WeaponType>(
+        primaryId >= 0 ? primaryId : sidearmId)));
+    renderer.drawTextFit(loadout, b.left + 26.0f, b.top + 70.0f,
+                         b.width() - 52.0f, 0.30f);
+
     const float margin = 26.0f;
     const int columns = 5;
     const float gapX = 12.0f;
     const float colW = (b.width() - 2.0f * margin - (columns - 1) * gapX) / columns;
-    const float gridTop = b.top + 92.0f;
-    const float gridBottom = b.bottom - 44.0f;
+    const float gridTop = b.top + 104.0f;
 
     static const char* const kHeaders[5] = {"GEAR", "PRIMARY", "SIDEARM",
                                             "MELEE", "GRENADES"};
     for (int c = 0; c < columns; ++c) {
         const float x = b.left + margin + static_cast<float>(c) * (colW + gapX);
-        quad(x + colW * 0.5f, (gridTop + gridBottom) * 0.5f,
-             colW, gridBottom - gridTop, kPanel);
-        quad(x + colW * 0.5f, gridTop + 11.0f, colW, 22.0f, kHeader);
-        renderer.drawTextCentered(kHeaders[c], x + colW * 0.5f, gridTop + 2.0f, 0.40f);
+        // No solid column panel: the tile frames around the model windows leave
+        // the 3D scene (and the weapon thumbnails) visible behind them.
+        quadAlpha(x + colW * 0.5f, gridTop + 11.0f, colW, 22.0f, kHeader, 0.88f);
+        textCenteredFit(kHeaders[c], x + colW * 0.5f, gridTop + 2.0f,
+                        colW - 8.0f, 0.40f);
     }
 
     for (size_t i = 0; i < buyEntries_.size(); ++i) {
@@ -440,23 +629,301 @@ void Game::renderBuyMenu() {
         glm::vec3 fill = entry.owned ? kTileOwned : (entry.available ? kTile : kTileLocked);
         if (selected) fill = kTileSel;
 
-        quad(entry.x + entry.w * 0.5f, entry.y + entry.h * 0.5f,
-             entry.w - 2.0f, entry.h - 2.0f, fill);
+        const int previewWeapon = weapon_defs::itemWeaponId(static_cast<int>(entry.item));
+        const bool hasPreview = previewWeapon >= 0;
+        if (hasPreview) {
+            // Tile background as a frame around a transparent model window.
+            const float holeX = entry.x + 7.0f;
+            const float holeY = entry.y + 5.0f;
+            const float holeW = entry.w - 14.0f;
+            const float holeH = 40.0f;
+            quadAlpha(entry.x + entry.w * 0.5f, (entry.y + holeY) * 0.5f,
+                      entry.w - 2.0f, holeY - entry.y, fill, 0.84f);
+            quadAlpha(entry.x + entry.w * 0.5f,
+                      holeY + holeH + (entry.y + entry.h - (holeY + holeH)) * 0.5f,
+                      entry.w - 2.0f, entry.y + entry.h - (holeY + holeH), fill, 0.84f);
+            quadAlpha((entry.x + holeX) * 0.5f, holeY + holeH * 0.5f,
+                      holeX - entry.x, holeH, fill, 0.84f);
+            quadAlpha(holeX + holeW + (entry.x + entry.w - (holeX + holeW)) * 0.5f,
+                      holeY + holeH * 0.5f, entry.x + entry.w - (holeX + holeW),
+                      holeH, fill, 0.84f);
+        } else {
+            quadAlpha(entry.x + entry.w * 0.5f, entry.y + entry.h * 0.5f,
+                      entry.w - 2.0f, entry.h - 2.0f, fill, 0.84f);
+        }
         if (selected) {
             quad(entry.x + 2.0f, entry.y + entry.h * 0.5f, 3.0f, entry.h - 6.0f, kGold);
         }
 
-        renderer.drawTextFit(entry.label, entry.x + 9.0f, entry.y + 8.0f,
+        // Weapon tiles reserve the top strip for the model thumbnail.
+        const float labelY = hasPreview ? entry.y + 46.0f : entry.y + 8.0f;
+        renderer.drawTextFit(entry.label, entry.x + 9.0f, labelY,
                              entry.w - 18.0f, selected ? 0.46f : 0.42f);
         const glm::vec3 valueColor = entry.owned ? kGreen
                                                 : (entry.available ? kGold : kMuted);
-        textRight(entry.value, entry.x + entry.w - 9.0f, entry.y + entry.h - 20.0f,
-                  0.38f, valueColor);
+        textRightFit(entry.value, entry.x + entry.w - 9.0f,
+                     entry.y + entry.h - 20.0f, entry.w - 18.0f, 0.38f,
+                     valueColor);
+    }
+
+    textCenteredFit(
+        "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      B / ESC  CLOSE",
+        b.centerX(), b.bottom - 28.0f, b.width() - 40.0f, 0.36f);
+
+    if (upgradePanelOpen_) renderUpgradePanel();
+    renderer.endUiBlendGroup();
+}
+
+// ---------------------------------------------------------------------------
+// Weapon upgrade panel (right-click a weapon tile)
+// ---------------------------------------------------------------------------
+
+bool Game::openUpgradePanel(economy::Item item) {
+    const int weaponId = weapon_defs::itemWeaponId(static_cast<int>(item));
+    if (weaponId < 0) return false;
+    if (weapon_defs::upgradeMaskForWeapon(weaponId) == weapon_defs::UPG_NONE &&
+        weapon_defs::ammoMaskForWeapon(weaponId) == 0) {
+        return false;
+    }
+    upgradeWeapon_ = static_cast<WeaponType>(weaponId);
+    upgradePanelOpen_ = true;
+    upgradeSelection_ = 0;
+    buildUpgradeEntries();
+    playUiSound("ui_select");
+    return true;
+}
+
+void Game::closeUpgradePanel() {
+    upgradePanelOpen_ = false;
+    upgradeEntries_.clear();
+    upgradeSelection_ = 0;
+}
+
+void Game::buildUpgradeEntries() {
+    upgradeEntries_.clear();
+    if (!window || !upgradePanelOpen_) return;
+
+    const int weaponId = static_cast<int>(upgradeWeapon_);
+    const uint8_t available = weapon_defs::upgradeMaskForWeapon(weaponId);
+    const uint8_t ammoMask = weapon_defs::ammoMaskForWeapon(weaponId);
+    const uint8_t owned = weaponUpgradeMask(upgradeWeapon_);
+    const bool hasWeapon = weaponOwned(upgradeWeapon_);
+    const bool economic = isEconomyMode();
+    const bool buyOpen = canOpenBuyMenu();
+
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+    const float panelW = std::min(430.0f, b.width() - 60.0f);
+    const float rowH = 42.0f;
+    const float headerH = 54.0f;
+    const float footerH = 30.0f;
+    const float ammoHeaderH = ammoMask ? 28.0f : 0.0f;
+
+    std::vector<uint8_t> upgradeBits;
+    for (uint8_t bit = 1; bit != 0 && bit <= weapon_defs::UPG_THERMAL_SCOPE;
+         bit = static_cast<uint8_t>(bit << 1)) {
+        if (available & bit) upgradeBits.push_back(bit);
+    }
+    std::vector<int> ammoTypes;
+    for (int type = 0; type < ammo::COUNT; ++type) {
+        if (ammoMask & weapon_defs::ammoBit(type)) ammoTypes.push_back(type);
+    }
+
+    const float contentH = static_cast<float>(upgradeBits.size()) * rowH +
+                           (ammoHeaderH > 0.0f
+                                ? ammoHeaderH + static_cast<float>(ammoTypes.size()) * rowH
+                                : 0.0f);
+    const float panelH = headerH + footerH + contentH;
+    const float top = b.centerY() - panelH * 0.5f;
+    upgradePanelTop_ = top;
+    upgradePanelHeight_ = panelH;
+    float y = top + headerH;
+
+    for (uint8_t bit : upgradeBits) {
+        UpgradeEntry entry;
+        entry.upgrade = bit;
+        entry.label = weapon_defs::upgradeName(bit);
+        entry.owned = (owned & bit) != 0;
+        const int cost = weapon_defs::upgradePrice(bit);
+        if (entry.owned) {
+            entry.value = "OWNED";
+            entry.available = false;
+        } else if (!hasWeapon) {
+            entry.value = "BUY WEAPON FIRST";
+            entry.available = false;
+        } else if (!economic) {
+            entry.value = "FREE";
+            entry.available = true;
+        } else {
+            entry.value = "$" + std::to_string(cost);
+            entry.available = buyOpen && money_ >= cost;
+        }
+        entry.w = panelW - 28.0f;
+        entry.h = rowH - 6.0f;
+        entry.x = b.centerX() - panelW * 0.5f + 14.0f;
+        entry.y = y + 3.0f;
+        upgradeEntries_.push_back(std::move(entry));
+        y += rowH;
+    }
+
+    if (!ammoTypes.empty()) {
+        // A separate labelled block, so ammunition never looks like another
+        // attachment row.
+        UpgradeEntry header;
+        header.ammoHeader = true;
+        header.label = "AMMUNITION";
+        header.available = false;
+        header.w = panelW - 28.0f;
+        header.h = ammoHeaderH - 6.0f;
+        header.x = b.centerX() - panelW * 0.5f + 14.0f;
+        header.y = y + 4.0f;
+        upgradeEntries_.push_back(std::move(header));
+        y += ammoHeaderH;
+
+        const bool warheads = weaponId == 10;
+        for (int type : ammoTypes) {
+            UpgradeEntry entry;
+            entry.ammoRow = true;
+            entry.ammoType = static_cast<ammo::Type>(type);
+            entry.ammoItem = static_cast<economy::Item>(
+                weapon_defs::itemForAmmoType(type));
+            entry.label = std::string(ammo::name(entry.ammoType)) +
+                          (warheads ? " WARHEAD" : " ROUNDS");
+            entry.owned = weaponAmmo(upgradeWeapon_) == entry.ammoType;
+            const int cost = economy::price(entry.ammoItem);
+            if (entry.owned) {
+                entry.value = "LOADED";
+                entry.available = false;
+            } else if (!hasWeapon) {
+                entry.value = "BUY WEAPON FIRST";
+                entry.available = false;
+            } else if (!weapon_defs::ammoAllowedInMode(
+                           type, static_cast<int>(currentGameMode))) {
+                entry.value = "LOCKED";
+                entry.available = false;
+            } else if (!economic) {
+                entry.value = "FREE";
+                entry.available = true;
+            } else {
+                entry.value = "$" + std::to_string(cost);
+                entry.available = buyOpen && money_ >= cost;
+            }
+            entry.w = panelW - 28.0f;
+            entry.h = rowH - 6.0f;
+            entry.x = b.centerX() - panelW * 0.5f + 14.0f;
+            entry.y = y + 3.0f;
+            upgradeEntries_.push_back(std::move(entry));
+            y += rowH;
+        }
+    }
+
+    // Never leave the selection on the non-interactive ammunition header.
+    auto isSelectable = [&](int index) {
+        return index >= 0 && index < static_cast<int>(upgradeEntries_.size()) &&
+               !upgradeEntries_[static_cast<size_t>(index)].ammoHeader;
+    };
+    if (!isSelectable(upgradeSelection_)) {
+        upgradeSelection_ = 0;
+        while (!isSelectable(upgradeSelection_) &&
+               upgradeSelection_ < static_cast<int>(upgradeEntries_.size())) {
+            ++upgradeSelection_;
+        }
+        if (!isSelectable(upgradeSelection_)) {
+            upgradeSelection_ = 0;
+        }
+    }
+}
+
+void Game::moveUpgradeSelection(int delta) {
+    if (upgradeEntries_.size() <= 1) return;
+    const int count = static_cast<int>(upgradeEntries_.size());
+    int next = upgradeSelection_;
+    do {
+        next = (next + delta + count) % count;
+    } while (upgradeEntries_[static_cast<size_t>(next)].ammoHeader &&
+             next != upgradeSelection_);
+    upgradeSelection_ = next;
+}
+
+void Game::renderUpgradePanel() {
+    if (!window || upgradeEntries_.empty()) return;
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+
+    const glm::vec3 kPanel(0.060f, 0.075f, 0.100f);
+    const glm::vec3 kHeader(0.14f, 0.11f, 0.20f);
+    const glm::vec3 kTile(0.13f, 0.16f, 0.21f);
+    const glm::vec3 kAmmoTile(0.10f, 0.15f, 0.22f);
+    const glm::vec3 kTileOwned(0.10f, 0.20f, 0.13f);
+    const glm::vec3 kTileLocked(0.085f, 0.095f, 0.115f);
+    const glm::vec3 kTileSel(0.30f, 0.24f, 0.07f);
+    const glm::vec3 kGold(1.0f, 0.82f, 0.30f);
+    const glm::vec3 kGreen(0.35f, 0.90f, 0.42f);
+    const glm::vec3 kMuted(0.58f, 0.63f, 0.70f);
+
+    auto quad = [&](float cx, float cy, float w, float h, const glm::vec3& color) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(cx, cy, 0.0f));
+        m = glm::scale(m, glm::vec3(w, h, 1.0f));
+        renderer.drawColoredQuad(m, color);
+    };
+    auto textRight = [&](const std::string& text, float rightX, float y,
+                         float scale, const glm::vec3& color) {
+        renderer.drawTextColored(text,
+                                 rightX - renderer.getTextWidth(text, scale),
+                                 y, scale, color);
+    };
+
+    const float panelW = std::min(430.0f, b.width() - 60.0f);
+    const float headerH = 54.0f;
+    const float panelH = upgradePanelHeight_ > 0.0f
+                             ? upgradePanelHeight_
+                             : b.height() * 0.7f;
+    const float panelTop = upgradePanelTop_;
+
+    // Dim the buy grid a little, then draw the panel on top.
+    renderer.submitQuad(glm::vec2(b.centerX(), b.centerY()),
+                        glm::vec2(b.width(), b.height()),
+                        glm::vec3(0.02f, 0.03f, 0.04f), 0.35f);
+    quad(b.centerX(), panelTop + panelH * 0.5f, panelW, panelH, kPanel);
+    quad(b.centerX(), panelTop + headerH * 0.5f, panelW, headerH, kHeader);
+
+    const std::string title = std::string("UPGRADES  -  ") +
+                              weapon_defs::def(static_cast<int>(upgradeWeapon_)).name;
+    renderer.drawTextFit(title, b.centerX() - panelW * 0.5f + 16.0f,
+                         panelTop + 14.0f, panelW - 32.0f, 0.52f);
+
+    for (size_t i = 0; i < upgradeEntries_.size(); ++i) {
+        const UpgradeEntry& entry = upgradeEntries_[i];
+        if (entry.ammoHeader) {
+            // Section label, not a selectable row.
+            renderer.drawTextFit(entry.label, entry.x + 4.0f, entry.y + 2.0f,
+                                 entry.w - 8.0f, 0.40f);
+            quad(entry.x + entry.w * 0.5f, entry.y + entry.h - 4.0f,
+                 entry.w, 1.5f, kMuted);
+            continue;
+        }
+
+        const bool selected = static_cast<int>(i) == upgradeSelection_;
+        glm::vec3 fill = entry.owned ? kTileOwned
+                                     : (entry.available
+                                            ? (entry.ammoRow ? kAmmoTile : kTile)
+                                            : kTileLocked);
+        if (selected) fill = kTileSel;
+        quad(entry.x + entry.w * 0.5f, entry.y + entry.h * 0.5f,
+             entry.w, entry.h, fill);
+        if (selected) {
+            quad(entry.x + 2.0f, entry.y + entry.h * 0.5f, 3.0f,
+                 entry.h - 6.0f, kGold);
+        }
+        renderer.drawTextFit(entry.label, entry.x + 10.0f, entry.y + 6.0f,
+                             entry.w - 20.0f, selected ? 0.46f : 0.42f);
+        const glm::vec3 valueColor = entry.owned ? kGreen
+                                                : (entry.available ? kGold : kMuted);
+        textRight(entry.value, entry.x + entry.w - 10.0f,
+                  entry.y + entry.h - 18.0f, 0.38f, valueColor);
     }
 
     renderer.drawTextCentered(
-        "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  SELL      B / ESC  CLOSE",
-        b.centerX(), b.bottom - 28.0f, 0.36f);
+        "ENTER / LMB  BUY      ESC / RMB  CLOSE",
+        b.centerX(), panelTop + panelH - 24.0f, 0.34f);
 }
 
 void Game::processBuyMenuInput(float deltaTime) {
@@ -473,16 +940,61 @@ void Game::processBuyMenuInput(float deltaTime) {
         buySelection_ = 0;
     }
 
-    // B / ESC close the screen.
+    // B closes the whole screen (even while the upgrade panel is open).
     if (bindingDown(keyBindings.buy)) {
         if (!inp.gameplayBuyPressed) {
             inp.gameplayBuyPressed = true;
+            closeUpgradePanel();
             closeBuyMenu();
             return;
         }
     } else {
         inp.gameplayBuyPressed = false;
     }
+
+    const bool enter = menuKeyPressed(GLFW_KEY_ENTER, window) ||
+                       menuKeyPressed(GLFW_KEY_KP_ENTER, window);
+
+    // ── Upgrade panel is modal: it owns navigation until it is closed. ──────
+    if (upgradePanelOpen_) {
+        buildUpgradeEntries();
+        if (menuKeyPressed(GLFW_KEY_ESCAPE, window) || mouseRightClicked) {
+            closeUpgradePanel();
+            return;
+        }
+        if (menuKeyPressed(GLFW_KEY_UP, window))   moveUpgradeSelection(-1);
+        if (menuKeyPressed(GLFW_KEY_DOWN, window)) moveUpgradeSelection(1);
+
+        int hoveredUpgrade = -1;
+        for (size_t i = 0; i < upgradeEntries_.size(); ++i) {
+            const UpgradeEntry& entry = upgradeEntries_[i];
+            if (entry.ammoHeader) continue;   // label row, not selectable
+            if (mouseGUIPosX >= entry.x && mouseGUIPosX <= entry.x + entry.w &&
+                mouseGUIPosY >= entry.y && mouseGUIPosY <= entry.y + entry.h) {
+                hoveredUpgrade = static_cast<int>(i);
+                break;
+            }
+        }
+        if (hoveredUpgrade >= 0) upgradeSelection_ = hoveredUpgrade;
+
+        const bool clickUpgrade = mouseClicked && hoveredUpgrade >= 0;
+        if ((enter || clickUpgrade) && !upgradeEntries_.empty()) {
+            const UpgradeEntry& entry =
+                upgradeEntries_[static_cast<size_t>(upgradeSelection_)];
+            if (entry.available) {
+                if (entry.ammoRow) {
+                    buyAmmo(upgradeWeapon_, entry.ammoItem);
+                } else {
+                    buyUpgrade(entry.upgrade);
+                }
+                buildUpgradeEntries();
+            } else {
+                playDryFire();
+            }
+        }
+        return;
+    }
+
     if (menuKeyPressed(GLFW_KEY_ESCAPE, window)) {
         closeBuyMenu();
         return;
@@ -505,8 +1017,6 @@ void Game::processBuyMenuInput(float deltaTime) {
     }
     if (hovered >= 0) buySelection_ = hovered;
 
-    const bool enter = menuKeyPressed(GLFW_KEY_ENTER, window) ||
-                       menuKeyPressed(GLFW_KEY_KP_ENTER, window);
     const bool click = mouseClicked && hovered >= 0;
     if (enter || click) {
         const BuyEntry& entry = buyEntries_[static_cast<size_t>(buySelection_)];
@@ -518,11 +1028,23 @@ void Game::processBuyMenuInput(float deltaTime) {
         }
     }
 
-    // Right-click sells the hovered / selected item (100% refund). Only owned
-    // items can be sold; starter gear and freebies are never sellable.
+    // Right-click opens the weapon upgrade panel for the hovered weapon.
     if (mouseRightClicked && hovered >= 0) {
-        sellItem(buyEntries_[static_cast<size_t>(hovered)].item);
-        buildBuyMenuEntries();
+        if (!openUpgradePanel(buyEntries_[static_cast<size_t>(hovered)].item)) {
+            playDryFire();
+        }
+        return;
+    }
+
+    // Delete sells the hovered item, or the keyboard selection when the mouse
+    // is not over a tile (100% refund). Only owned items can be sold; starter
+    // gear and freebies are never sellable.
+    if (menuKeyPressed(GLFW_KEY_DELETE, window)) {
+        const int target = hovered >= 0 ? hovered : buySelection_;
+        if (target >= 0 && target < static_cast<int>(buyEntries_.size())) {
+            sellItem(buyEntries_[static_cast<size_t>(target)].item);
+            buildBuyMenuEntries();
+        }
     }
 }
 

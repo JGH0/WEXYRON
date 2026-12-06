@@ -37,6 +37,8 @@
 #include <skphysics/world.hpp>
 #include "../network/network.hpp"
 #include "../game/economy.hpp"
+#include "../game/ammo.hpp"
+#include "../game/weapon_defs.hpp"
 #include "engine/audio_manager.hpp"
 
 class LocalBotHost;
@@ -313,6 +315,15 @@ public:
     int debugKills() const { return kills_; }
     int debugDeaths() const { return deaths_; }
     int debugRoundNumber() const { return roundNumber_; }
+    /// Position of the first live remote player / local bot (thermal tests).
+    bool debugFirstRemotePlayerForTest(glm::vec3& feet) const {
+        for (const RemotePlayer& remote : remotePlayers) {
+            if (!remote.active || remote.isDead) continue;
+            feet = remote.position;
+            return true;
+        }
+        return false;
+    }
     /// Current held weapon id (see Game::WeaponType).
     int debugCurrentWeapon() const { return static_cast<int>(currentWeapon); }
     /// Ammo of the held weapon (weapon-system value, not the legacy mirror).
@@ -329,6 +340,48 @@ public:
     int debugMoneyForTest() const { return money_; }
     int debugArmorForTest() const { return armor_; }
     bool debugHasDefuseKitForTest() const { return defuseKit_; }
+    int debugAmmoTypeForTest() const {
+        return static_cast<int>(weaponAmmo(currentWeapon));
+    }
+    int debugWeaponAmmoForTest(int weapon) const {
+        return static_cast<int>(weaponAmmo(static_cast<WeaponType>(weapon)));
+    }
+    int debugCurrentWeaponAmmoTypeForTest() const {
+        return currentWeaponInstance
+                   ? static_cast<int>(currentWeaponInstance->getAmmoType())
+                   : static_cast<int>(ammo::FMJ);
+    }
+    float debugLoadoutWeightForTest() const { return loadoutWeight(); }
+    float debugMovementScaleForTest() const { return loadoutMovementScale(); }
+    float debugJumpScaleForTest() const { return loadoutJumpScale(); }
+    uint8_t debugWeaponUpgradeMaskForTest(int weapon) const {
+        if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return 0;
+        return weaponUpgrades_[weapon];
+    }
+    bool debugDiedThisRoundForTest() const { return diedThisRound_; }
+    float debugWeaponControlForTest() const { return effectiveWeaponControl(); }
+    int debugWeaponCapacityForTest() const {
+        return currentWeaponInstance ? currentWeaponInstance->capacity() : 0;
+    }
+    int debugWeaponReserveForTest() const {
+        return currentWeaponInstance ? currentWeaponInstance->getReserveAmmo() : 0;
+    }
+    float debugWallThicknessForTest(const glm::vec3& from,
+                                    const glm::vec3& to) const {
+        return wallThicknessBetween(from, to);
+    }
+    bool debugUpgradePanelOpenForTest() const { return upgradePanelOpen_; }
+    void debugOpenUpgradePanelForTest(int item) {
+        openUpgradePanel(static_cast<economy::Item>(item));
+    }
+    void debugBuyUpgradeForTest(int weapon, int upgrade) {
+        applyWeaponUpgrade(static_cast<WeaponType>(weapon),
+                           static_cast<uint8_t>(upgrade), true);
+    }
+    void debugBuyAmmoForTest(int weapon, int item) {
+        buyAmmo(static_cast<WeaponType>(weapon),
+                static_cast<economy::Item>(item));
+    }
     bool debugBuyMenuOpenForTest() const { return gameState == BUY_MENU; }
     void debugBuyItemForTest(int item) {
         buyItem(static_cast<economy::Item>(item));
@@ -337,6 +390,9 @@ public:
     void debugSetScopedForTest(bool scoped) {
         debugScopeOverride_ = true;
         debugScopedValue_ = scoped;
+        // Render immediately, without waiting for a gameplay input tick.
+        sniperScoped_ = scoped;
+        camera.Zoom = scoped ? kSniperFov : kDefaultFov;
     }
     /// Current bindings (key test).
     int debugForwardKey() const { return keyBindings.forward; }
@@ -467,10 +523,13 @@ public:
      * @param velocity Initial velocity
      * @param lifetime How long the projectile exists
      * @param owner Owner ID (0 for local player)
-     * @param type Projectile type (0=pistol, 1=grenade, 2=flashbang, 3=shotgun, 4=sniper)
+     * @param type Projectile type (0=pistol, 1=grenade, 2=flashbang, 3=shotgun, 4=sniper, 5=rpg, 6=gatling)
+     * @param ammoType Round / warhead profile (FMJ / AP / JHP / APHE or HE / HEAT / TANDEM)
      * @return true if projectile was created, false if max projectiles reached
      */
-    bool createProjectile(const glm::vec3& position, const glm::vec3& velocity, float lifetime, uint32_t owner, int type = 0);
+    bool createProjectile(const glm::vec3& position, const glm::vec3& velocity,
+                          float lifetime, uint32_t owner, int type = 0,
+                          ammo::Type ammoType = ammo::FMJ);
     int getActiveProjectiles() const { return activeProjectiles; }
     const Camera& getCamera() const { return camera; }
 
@@ -575,6 +634,8 @@ private:
     /// Sniper scope (held SCOPE binding, right mouse by default): zooms the
     /// camera and draws the scope overlay while the sniper is held.
     bool sniperScoped_ = false;
+    /// The renderer is currently in grayscale/thermal world mode.
+    bool thermalWorldActive_ = false;
     /// Screenshot/test override for the scope state (see debugSetScopedForTest).
     bool debugScopeOverride_ = false;
     bool debugScopedValue_ = false;
@@ -746,6 +807,7 @@ private:
         bool gameplayInspectPressed = false;
         bool gameplayBuyPressed = false;
         bool gameplayShootPressed = false; // shot-trigger edge (semi-automatic)
+        bool gameplayReloadPressed = false; // R manual-reload edge
         bool gameplayDropPressed = false;  // weapon-drop trigger edge
         bool gameplayPickupPressed = false; // pickup trigger edge
         bool gameplayWeaponPressed[5] = {false, false, false, false, false}; // indices 0-4
@@ -785,6 +847,7 @@ private:
             gameplayInspectPressed = false;
             gameplayBuyPressed = false;
             gameplayShootPressed = false;
+            gameplayReloadPressed = false;
             gameplayDropPressed = false;
             gameplayPickupPressed = false;
             for (int i = 0; i < 5; i++) gameplayWeaponPressed[i] = false;
@@ -942,6 +1005,12 @@ private:
         bool detonated; // Prevents double detonation
         uint32_t owner; // 0 = local player, other = remote player ID
         int type; // 0=pistol bullet, 1=grenade, 2=flashbang, 3=shotgun pellet, 4=sniper, 5=rpg, 6=gatling, 7=ap mine
+        ammo::Type ammoType = ammo::FMJ; ///< round profile used on impact
+        /// Remaining wall-penetration power (see weapon_defs::wallPowerForShot).
+        float wallPower = 0.0f;
+        /// Damage multiplier left after punching through cover.
+        float damageScale = 1.0f;
+        int wallsPenetrated = 0;
         bool isMine = false;   ///< true once a type-7 mine has settled on the floor
         float armTimer = 0.0f; ///< seconds until a settled mine becomes live
         float mineY = 0.0f;    ///< resting height the mine sticks to
@@ -1101,6 +1170,19 @@ private:
     float weaponBobAmount_ = 0.0f;   ///< 0..1, eased by movement speed
     float weaponRecoil_ = 0.0f;      ///< 0..1 kick that decays after a shot
     float weaponSwitch_ = 0.0f;      ///< 0..1 lower-the-gun switch animation
+    /// Weapon control: 1 = perfectly steady, 0 = badly suppressed. Being hit
+    /// or caught in a nearby blast lowers it; it recovers over a short delay.
+    float weaponControl_ = 1.0f;
+    float weaponControlDelay_ = 0.0f;
+    /// 0..1 sprint bloom: moving fast costs accuracy until the player settles.
+    float sprintBloom_ = 0.0f;
+
+    /// Apply suppression from a hit / nearby blast.
+    void registerSuppression(float amount);
+    /// Current accuracy factor (1 = steady) used to widen local shots.
+    float effectiveWeaponControl() const;
+    /// Recover control and sprint bloom between frames.
+    void updateWeaponControl(float deltaTime);
     /// Accumulated gatling barrel spin angle (radians), advanced while firing.
     float gatlingSpinAngle_ = 0.0f;
     float weaponSwayX_ = 0.0f;       ///< smoothed mouse-look sway
@@ -1161,9 +1243,6 @@ private:
     /// Height above the feet at which a shot or explosion is aimed at a body
     /// (chest height), used for hits that carry no reliable height (grenades).
     static constexpr float bodyCenterHeight = bodyHeight * 0.5f;
-    /// PVP point-blank damage per second (see checkPlayerPlayerCollision).
-    static constexpr float playerCollisionDps = 15.0f;
-
     /// Grenade blast: damage falls off linearly to 0 at the radius. A body
     /// only half a block from the blast (eye-thrown grenades land mid-air)
     /// should still take most of it, so the radius is a bit larger than the
@@ -1245,6 +1324,10 @@ private:
     GltfInstance enemyModelAnims[MAX_ENEMIES];
     GltfInstance bombModelAnim_;
     GltfInstance weaponModelAnims_[13];
+    /// Model-space bounds, used to fit each weapon into a buy-menu tile.
+    glm::vec3 weaponModelMin_[13]{};
+    glm::vec3 weaponModelMax_[13]{};
+    bool weaponModelBounds_[13]{};
     int playerIdleClip_ = -1;
     int playerWalkClip_ = -1;
     int playerShootClip_ = -1;
@@ -1341,6 +1424,10 @@ private:
     static bool isWalkableSlope(const glm::vec3& normal);
     /// Floor support: a surface at most kGroundSnap below the feet.
     bool isSupportedAt(const glm::vec3& feet) const;
+    /// Strict floor contact for jump take-off: within a few centimetres of the
+    /// surface. isOnGround() allows the walking ground snap (0.35 m), which
+    /// would let a falling body jump again while still visibly in the air.
+    bool isTouchingFloor() const;
     /// Can the player start a jump right now? (standing, not already rising)
     bool isOnGround() const;
     /// Largest step up/down that still counts as standing on a surface.
@@ -1371,9 +1458,9 @@ private:
     static constexpr float pvpReportReconcileWindow = 1.0f;
     static constexpr float pvpShotTravelTime = 2.0f;
 
-    /// Player damage that is not tied to a projectile (explosions, contact).
+    /// Player damage that is not tied to a projectile (explosions, falling).
     /// Applies the damage and resolves death on both ends of the session.
-    void applyPlayerDamage(float damage);
+    void applyPlayerDamage(float damage, ammo::Type ammoType = ammo::FMJ);
     /// Tell the server about damage this client applied to itself (own
     /// grenade, fall, round explosion), so the authoritative death matches.
     void reportLocalDamage(float damage, uint8_t weaponId = 0);
@@ -1387,7 +1474,8 @@ private:
     /// Resolve our own shot against remote players' bodies; true on a hit.
     bool checkProjectileRemoteCollision(Projectile& projectile);
 
-    void checkExplosionRemoteCollision(const glm::vec3& position, float radius, float damage);
+    void checkExplosionRemoteCollision(const glm::vec3& position, float radius,
+                                       float damage, ammo::Type ammoType = ammo::FMJ);
     void renderRemotePlayers();
     /// Advance remote players' walk / air / hit / shooting animation state.
     void updateRemoteAnimations(float deltaTime);
@@ -1668,6 +1756,33 @@ private:
     /// re-equips it instead of falling back to HE when only other types exist.
     WeaponType lastGrenade_ = GRENADE;
 
+    /// Selected ammunition per weapon id. Each weapon has its own list (a
+    /// sniper buys rifle rounds, an RPG buys warheads).
+    ammo::Type weaponAmmo_[weapon_defs::kWeaponCount] = {};
+    /// Bought upgrades, indexed by WeaponType (weapon_defs::Upgrade bits).
+    uint8_t weaponUpgrades_[weapon_defs::kWeaponCount] = {};
+    /// True once this life died; the next economic round starts without the
+    /// bought loadout. Survival keeps it (CS-style).
+    bool diedThisRound_ = false;
+    /// Ammunition selected for one weapon.
+    ammo::Type weaponAmmo(WeaponType weapon) const;
+    /// Select a compatible round / warhead for one weapon.
+    void setWeaponAmmo(WeaponType weapon, ammo::Type type);
+    /// Push every stored selection onto its live weapon instance.
+    void applyWeaponAmmo();
+    /// Match-start / loadout-loss reset: FMJ for guns, HE for the RPG.
+    void resetWeaponAmmo();
+    /// Weight of the currently carried gear (primary, sidearm, melee, grenades,
+    /// armour). Drives the movement and jump penalties.
+    float loadoutWeight() const;
+    float loadoutMovementScale() const;
+    float loadoutJumpScale() const;
+    /// Push the stored upgrade masks onto the live weapon instances.
+    void applyWeaponUpgrades();
+    void clearWeaponUpgrades();
+    void setWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool owned);
+    uint8_t weaponUpgradeMask(WeaponType weapon) const;
+
     /// True when the held / requested weapon belongs to the player loadout.
     bool weaponOwned(WeaponType weapon) const;
     /// Live infinite-ammo flag for the current mode (forced off when economic).
@@ -1704,6 +1819,20 @@ private:
         int row = 0;
         float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;  ///< screen rect
     };
+    /// One row of the right-click weapon upgrade panel.
+    struct UpgradeEntry {
+        uint8_t upgrade = weapon_defs::UPG_NONE;
+        std::string label;
+        std::string value;
+        bool owned = false;
+        bool available = false;
+        /// Ammunition rows appear in their own block below the attachments.
+        bool ammoRow = false;
+        bool ammoHeader = false;
+        ammo::Type ammoType = ammo::FMJ;
+        economy::Item ammoItem = economy::ITEM_NONE;
+        float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    };
     /// Recompute the grid entries (prices / owned flags / tile rects).
     void buildBuyMenuEntries();
     /// Move the selection within the grid (column / row steps).
@@ -1712,8 +1841,31 @@ private:
     void renderBuyMenu();
     /// Keyboard / mouse input while the buy screen is open.
     void processBuyMenuInput(float deltaTime);
+
+    /// Queue the 3D weapon thumbnails for the buy-grid tiles. They are drawn
+    /// in the viewmodel pass, before the menu panels, so the tile layout leaves
+    /// a transparent preview window for each model.
+    void renderBuyMenuWeaponPreviews();
+    /// Right-click upgrade panel for the hovered weapon.
+    bool openUpgradePanel(economy::Item item);
+    void closeUpgradePanel();
+    void buildUpgradeEntries();
+    void moveUpgradeSelection(int delta);
+    void renderUpgradePanel();
+    void buyUpgrade(uint8_t upgrade);
+    bool applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free);
+    /// Buy / select one compatible ammunition type for `weapon`.
+    bool applyAmmoPurchase(WeaponType weapon, economy::Item item, bool free);
+    void buyAmmo(WeaponType weapon, economy::Item item);
+
     std::vector<BuyEntry> buyEntries_;
     int buySelection_ = 0;
+    std::vector<UpgradeEntry> upgradeEntries_;
+    bool upgradePanelOpen_ = false;
+    WeaponType upgradeWeapon_ = PISTOL;
+    int upgradeSelection_ = 0;
+    float upgradePanelTop_ = 0.0f;
+    float upgradePanelHeight_ = 0.0f;
 
     /// Apply a purchase locally (offline / free mode). False when it is not
     /// possible (not owned money, buy phase over, already owned).
@@ -1722,7 +1874,7 @@ private:
     void awardKillMoney();
     void awardRoundMoney(int winner);
     /// Apply kevlar to incoming damage (damage is reduced in place).
-    void absorbArmor(float& damage);
+    void absorbArmor(float& damage, ammo::Type ammoType = ammo::FMJ);
     
     /**
      * @brief Update player physics including gravity and collisions
@@ -1849,12 +2001,7 @@ private:
     /**
      * @brief Damage local player
      */
-    void damagePlayer(float damage);
-    
-    /**
-     * @brief Check player vs player collision (PVP)
-     */
-    void checkPlayerPlayerCollision();
+    void damagePlayer(float damage, ammo::Type ammoType = ammo::FMJ);
     
     /**
      * @brief Render flashbang effect
@@ -1887,6 +2034,16 @@ private:
      * @return true if hit wall, false otherwise
      */
     bool checkProjectileCollision(Projectile& projectile);
+    /// True when a wall between the segment start and `to` stops the bullet.
+    /// Successful penetration consumes power / damage and returns false.
+    bool projectileWallBetween(Projectile& projectile, const glm::vec3& from,
+                               const glm::vec3& to);
+    /// Total solid-wall path length between two points (thermal occlusion).
+    float wallThicknessBetween(const glm::vec3& from, const glm::vec3& to) const;
+
+    /// Draw the actual enemy / remote-player models as white heat silhouettes
+    /// through the scope; their brightness fades with wall thickness.
+    void renderThermalEnemies(const glm::mat4& view, const glm::mat4& projection);
     
     /**
      * @brief Create a bullet hole on a wall
@@ -1933,13 +2090,6 @@ private:
      * @param damage Amount of damage to deal
      */
     void damageEnemy(int enemyIndex, float damage);
-    
-    /**
-     * @brief Check enemy collision with player and deal damage
-     *
-     * @param deltaTime Time since last frame
-     */
-    void checkEnemyPlayerCollision(float deltaTime);
     
     /**
      * @brief Render all enemies
@@ -2002,7 +2152,9 @@ private:
      * where they are aiming from the barrel direction.
      */
     void renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose,
-                           uint8_t weaponId, float yaw, float pitch);
+                           uint8_t weaponId, float yaw, float pitch,
+                           const glm::vec3& tint = glm::vec3(1.0f),
+                           bool viewmodelPass = false);
 
     /// Advance weapon bob/sway/recoil and the weapon-switch animation.
     void updateWeaponViewmodel(float deltaTime);

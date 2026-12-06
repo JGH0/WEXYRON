@@ -191,6 +191,7 @@ struct PlayerDamagePacket {
     PacketHeader header;       ///< clientId = victim, sent by the shooter
     uint16_t damage;
     uint8_t  weaponId;         ///< projectile type that hit (0 bullet, 1 grenade, ...)
+    uint8_t  ammoType;         ///< ammo::Type, controls how body armour absorbs it
 };
 
 /// A bomb defusal client started the next round. The server uses this to bring
@@ -284,7 +285,9 @@ struct BombInteractPacket {
 /// money, the buy phase, duplicates and the mode before applying it.
 struct BuyActionPacket {
     PacketHeader header;
-    uint8_t item;              ///< economy::Item
+    uint8_t item;              ///< economy::Item (or weapon id for an upgrade)
+    uint8_t upgrade;           ///< weapon_defs::Upgrade bit when bit 6 of item is set
+    uint8_t weapon;            ///< target weapon for ammo/upgrade (0xFF = none)
 };
 
 /// Authoritative per-player economy state. Sent after every round/result and
@@ -300,6 +303,10 @@ struct EconomyStatePacket {
     uint8_t economic;          ///< 1 = money/loadout is authoritative
     uint8_t melee;             ///< equipped melee weapon id (economy::MeleeWeapon)
     uint8_t sidearm;           ///< 0 = starter pistol, 1 = pro pistol owned
+    /// Selected ammo::Type for every weapon id (per-weapon ammunition).
+    uint8_t ammo[13];
+    /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
+    uint8_t upgrades[13];
 };
 
 /// Client tells the server a one-use melee weapon was spent, so the
@@ -360,6 +367,8 @@ struct ProjectileSpawnPacket {
     float velX, velY, velZ;
     float lifetime;
     uint8_t projectileType;
+    /// ammo::Type carried by this round. Older clients send 0 (FMJ).
+    uint8_t ammoType;
     uint32_t ownerId;
 };
 
@@ -484,11 +493,15 @@ public:
     /// Ask the server to start planting / defusing the bomb (BombInteractAction).
     void sendBombInteract(uint8_t action);
 
-    /// Ask the server to buy one buy-menu item (economy::Item).
-    void sendBuyAction(uint8_t item);
+    /// Ask the server to buy one buy-menu item (economy::Item). `weapon` is the
+    /// target weapon for ammunition purchases, or 0xFF for ordinary items.
+    void sendBuyAction(uint8_t item, uint8_t weapon = 0xFF);
     /// Ask the server to sell one owned buy-menu item (whether it came from a
     /// buy action is flagged with a high bit on the item byte).
     void sendSellAction(uint8_t item);
+
+    /// Ask the server to buy one weapon upgrade (weapon id + Upgrade bit).
+    void sendUpgradeAction(uint8_t weapon, uint8_t upgrade);
 
     /// Tell the server a one-use melee weapon was spent.
     void sendMeleeUse(uint8_t weapon);
@@ -500,10 +513,12 @@ public:
     /// it to the other players on the map, so they see exactly what was fired
     /// (weapon type, pellet count, ammo use and start position/speed).
     void sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel,
-                             float lifetime, uint8_t type);
+                             float lifetime, uint8_t type,
+                             uint8_t ammoType = 0);
 
-    // Report a hit on player `victimId` (resolved against its body below)
-    void sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t weaponId);
+    // Report a hit on player `victimId` (resolved against its body below).
+    void sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t weaponId,
+                          uint8_t ammoType = 0);
 
 private:
     socket_t socketFd;
@@ -588,6 +603,12 @@ struct ServerPlayer {
     uint8_t flashbangPieces = 0;
     uint8_t apMinePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
+    /// Selected ammo::Type per weapon id.
+    uint8_t ammo[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0}; // RPG=HE
+    /// Bought upgrade mask per weapon id (weapon_defs::Upgrade bits).
+    uint8_t upgrades[13] = {};
+    /// Died this round: the next round starts with only the pistol + knife.
+    bool diedThisRound = false;
     int lossStreak = 0;
     bool economyInitialised = false; ///< round-1 loadout was applied
     bool buyWindowClosed = false;    ///< moved after the freeze: no more buys

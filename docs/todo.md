@@ -1,13 +1,7 @@
 ## Todos and plans for stuff to create
 
-### Bugs:
-When dieing from your bomb in bomb defusal mode you will not have any weapons any more next round as you died
-
 ### New weapon concepts:
-Anti-personal mine, mine that demages enemies (or allies if they dont watch out)
 Flamethorwer (new phisiks elements and graphci ih for that needed)
-RPG, launches rockets traight forwards
-Gatling gun, Rapit fireing gun with many barrels that turn
 Smoke granades
 More ammo types to buy for the weapons such as: 
   | Type                                     | Penetration              | Damage vs. Unarmored | Damage vs. Armored | Notes                                                                                                                       |
