@@ -31,7 +31,8 @@ void Weapon::reload() {
     if (!isFirearm() || infiniteAmmo || reloading) return;
     if (ammo >= capacity() || reserveAmmo <= 0) return;
     reloading = true;
-    reloadTimer = reloadSeconds();
+    reloadTotal = reloadDuration();
+    reloadTimer = reloadTotal;
 }
 
 void Weapon::updateCooldown(float deltaTime) {
@@ -48,6 +49,7 @@ void Weapon::updateCooldown(float deltaTime) {
             reserveAmmo -= take;
             reloading = false;
             reloadTimer = 0.0f;
+            reloadTotal = 0.0f;
         }
         return;
     }
@@ -56,7 +58,8 @@ void Weapon::updateCooldown(float deltaTime) {
     // is blocked for the reload time instead of silently dry-firing forever.
     if (isFirearm() && !infiniteAmmo && ammo <= 0 && reserveAmmo > 0) {
         reloading = true;
-        reloadTimer = reloadSeconds();
+        reloadTotal = reloadDuration();
+        reloadTimer = reloadTotal;
     }
 }
 
@@ -69,7 +72,8 @@ void Pistol::shoot(Game* game) {
     if (!canShoot()) { game->playDryFire(); return; }
     
     if (game->createProjectile(game->getCamera().Position,
-                               game->getCamera().Front * kPistolBulletSpeed,
+                               game->getCamera().Front *
+                                   (kPistolBulletSpeed * ammo::velocityScale(ammoType)),
                                2.0f, 0, 0, ammoType)) {
         // Fired from the player's own position: 3D audio pans/attenuates it
         // like any other sound. Slight random pitch keeps shots from sounding
@@ -93,7 +97,8 @@ void ProPistol::shoot(Game* game) {
 
     // Same round as the starter pistol: type 0 (25 damage), 150 u/s.
     if (game->createProjectile(game->getCamera().Position,
-                               game->getCamera().Front * kPistolBulletSpeed,
+                               game->getCamera().Front *
+                                   (kPistolBulletSpeed * ammo::velocityScale(ammoType)),
                                2.0f, 0, 0, ammoType)) {
         game->playGunshot("pistol_fire", 1.0f);
         if (!infiniteAmmo) {
@@ -117,16 +122,18 @@ void PumpShotgun::shoot(Game* game) {
 
     // Shoot 5 projectiles in a spread pattern
     int pelletsShot = 0;
+    const float pelletSpread = spreadScale() * ammo::spreadScale(ammoType);
+    const float pelletSpeed = kShotgunPelletSpeed * ammo::velocityScale(ammoType);
     for (int i = 0; i < 5; i++) {
         // Add spread to shotgun pellets
         glm::vec3 spread = glm::vec3(
-            (rand() % 100 - 50) * 0.002f * spreadScale(),
-            (rand() % 100 - 50) * 0.002f * spreadScale(),
+            (rand() % 100 - 50) * 0.002f * pelletSpread,
+            (rand() % 100 - 50) * 0.002f * pelletSpread,
             0.0f
         );
 
         if (game->createProjectile(game->getCamera().Position,
-                                   (game->getCamera().Front + spread) * kShotgunPelletSpeed,
+                                   (game->getCamera().Front + spread) * pelletSpeed,
                                    1.0f, 0, 3, ammoType)) {
             pelletsShot++;
         }
@@ -154,7 +161,8 @@ void Sniper::shoot(Game* game) {
 
     // Projectile type 4 = sniper round: high velocity, high damage, no spread.
     if (game->createProjectile(game->getCamera().Position,
-                               game->getCamera().Front * kSniperBulletSpeed,
+                               game->getCamera().Front *
+                                   (kSniperBulletSpeed * ammo::velocityScale(ammoType)),
                                3.0f, 0, 4, ammoType)) {
         game->playGunshot("sniper_fire_custom", 1.1f);
         // Bolt-action: the rattle follows the shot, and the long cooldown
@@ -329,13 +337,14 @@ void GatlingGun::shoot(Game* game) {
     auto frand = [](float lo, float hi) {
         return lo + (hi - lo) * (static_cast<float>(std::rand()) / RAND_MAX);
     };
-    const float spreadScale = this->spreadScale();
+    const float spreadScale = this->spreadScale() * ammo::spreadScale(ammoType);
     const glm::vec3 spread(
         frand(-0.018f, 0.018f) * spreadScale,
         frand(-0.012f, 0.012f) * spreadScale,
         frand(-0.018f, 0.018f) * spreadScale);
     if (game->createProjectile(game->getCamera().Position,
-                               (game->getCamera().Front + spread) * 220.0f,
+                               (game->getCamera().Front + spread) *
+                                   (220.0f * ammo::velocityScale(ammoType)),
                                1.0f,
                                0,
                                6,       // Type 6 = gatling round

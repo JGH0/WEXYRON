@@ -19,6 +19,12 @@ More ammo types to buy for the weapons such as:
   | **Subsonic**                             | Low                      | Medium               | Low                | Reduced report, no tracer, lower velocity and range. Stealth rounds for Recon. Damage falloff at range.                     |
   | **Incendiary** / Tracer                  | Medium                   | Medium + Minor DoT   | Low + Minor DoT    | Damage-over-time effect. Tracer variant reveals shooter position. Good for suppression.                                     |
 
+Implemented rounds: FMJ, AP, JHP, APHE, HE/HEAT/Tandem (RPG), Shrapnel,
+Frangible, Rubber, APCR, Sabot, Subsonic and Incendiary, all buyable per weapon.
+Their damage/penetration/wall/speed/spread/suppression profiles are live; the
+fragmentation cone, damage-over-time, tracer reveal and range falloff described
+above are still to be simulated.
+
 
 Based on you loadout, how much armor how big your weapons are will restirict your movement: you will jump lower and run slower
 Certain gamemodes can regist certain weapons (e.g. RPG will be restricted in some compadative mode for balancing)
@@ -42,8 +48,8 @@ Role based modes:
       can mount his rifle to have less recoil and stabler waepon control (we will inplement simular weapon control as in enlisted where when you are hit or a explosion happend near you that you are not accurate and while/after sprinting)
       Can buy a thermal scope upgrade in the shop for all sniper class weapons
     Assaulter:
-      Has a extended magazine on all non oneshot weapons (need to add magacine logic (the extended magazine can be bougth by other classes as well))
-      Can buy a drumb mag magazine for all pistols and rifels
+      Has a extended magazine on all non oneshot weapons (magazine capacity, reload times, viewmodel mags implemented globally; role-specific pricing still todo)
+      Can buy a drumb mag magazine for all pistols and rifels (drum mag exists for pistols/rifles; role-specific pricing still todo)
       Carries More ammo that other classes
     Jugernaut:
       Spawns with default armor

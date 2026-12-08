@@ -191,6 +191,46 @@ int capture(const fs::path& out) {
             game.debugOpenUpgradePanelForTest(economy::ITEM_PRIMARY_RPG);
         });
         game.debugCloseBuyMenuForTest();
+
+        // First-person magazines: silhouette = upgrade, stripe = round type.
+        game.debugSelectWeaponForTest(0);
+        game.debugBuyItemForTest(economy::ITEM_AMMO_FMJ);
+        game.debugStepForTest(30, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_pistol", failures, [] {});
+
+        game.debugBuyUpgradeForTest(0, weapon_defs::UPG_DRUM_MAG);
+        game.debugBuyItemForTest(economy::ITEM_AMMO_INCENDIARY);
+        game.debugStepForTest(2, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_pistol_drum", failures, [] {});
+
+        // Mid-reload: the magazine is out of the well and the gun is tilted.
+        game.debugShootAndStepForTest();
+        game.debugStartReloadForTest();
+        game.debugStepForTest(40, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_pistol_reload", failures, [] {});
+
+        // Buying the RPG replaced the primary slot, so own the sniper again
+        // before selecting it for its own magazine shot.
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_SNIPER);
+        game.debugSelectWeaponForTest(2);
+        game.debugBuyUpgradeForTest(2, weapon_defs::UPG_EXTENDED_MAG);
+        game.debugBuyItemForTest(economy::ITEM_AMMO_SUBSONIC);
+        game.debugStepForTest(30, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_sniper_extended", failures, [] {});
+
+        // Tube magazine (shotgun) and belt box (gatling) use the same overlay
+        // path, so a stripe proves the round is wired up for every firearm.
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_SHOTGUN);
+        game.debugSelectWeaponForTest(1);
+        game.debugBuyItemForTest(economy::ITEM_AMMO_SHRAPNEL);
+        game.debugStepForTest(4, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_shotgun", failures, [] {});
+
+        game.debugBuyItemForTest(economy::ITEM_PRIMARY_GATLING);
+        game.debugSelectWeaponForTest(11);
+        game.debugBuyItemForTest(economy::ITEM_AMMO_APCR);
+        game.debugStepForTest(4, 1.0f / 60.0f);
+        renderAndSave(game, out, "viewmodel_gatling", failures, [] {});
     }
 
     // Resizing: the renderer must follow the framebuffer size on the next

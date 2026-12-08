@@ -88,6 +88,9 @@ protected:
     /// Magazine swap in progress: the trigger is blocked until it finishes.
     bool reloading = false;
     float reloadTimer = 0.0f;
+    /// Full length of the swap in progress (seconds). Stored so a mid-swap
+    /// upgrade cannot make the progress jump; 0 when not reloading.
+    float reloadTotal = 0.0f;
 
 public:
     Weapon(WeaponType type, float cooldown, int ammo, bool infiniteAmmo = false);
@@ -114,16 +117,34 @@ public:
     float reloadSeconds() const {
         return weapon_defs::reloadSeconds(static_cast<int>(type));
     }
+    /// Full magazine-swap time for the fitted magazine. A larger magazine
+    /// takes longer to change: drums are slowest, extended mags a little
+    /// slower than the standard box.
+    float reloadDuration() const {
+        float seconds = reloadSeconds();
+        if (hasUpgrade(weapon_defs::UPG_DRUM_MAG)) seconds *= 1.35f;
+        else if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) seconds *= 1.15f;
+        return seconds;
+    }
+    /// Swap progress in 0..1 (0 when not reloading). Drives the HUD bar and
+    /// the magazine animation in the viewmodel.
+    float reloadProgress() const {
+        if (!reloading || reloadTotal <= 0.0f) return 0.0f;
+        return std::max(0.0f, std::min(1.0f, 1.0f - reloadTimer / reloadTotal));
+    }
     bool isInfiniteAmmo() const { return infiniteAmmo; }
     void setInfiniteAmmo(bool val) { infiniteAmmo = val; }
     ammo::Type getAmmoType() const { return ammoType; }
     void setAmmoType(ammo::Type type) { ammoType = ammo::valid(type) ? type : ammo::FMJ; }
 
-    /// Magazine capacity after upgrades (extended mag = +50%). For melee and
-    /// throwables this is the carried count.
+    /// Magazine capacity after upgrades. A drum mag doubles it (+100%), an
+    /// extended mag adds half (+50%); the two are mutually exclusive, but if
+    /// an old save somehow has both the drum wins. For melee and throwables
+    /// this is the carried count.
     int capacity() const {
         int cap = magazine > 0 ? magazine : initialAmmo;
-        if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) cap += cap / 2;
+        if (hasUpgrade(weapon_defs::UPG_DRUM_MAG)) cap *= 2;
+        else if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) cap += cap / 2;
         return cap;
     }
     /// Rounds carried outside the magazine (0 for non-firearms).
@@ -157,6 +178,7 @@ public:
         reserveAmmo = reserveCapacity();
         reloading = false;
         reloadTimer = 0.0f;
+        reloadTotal = 0.0f;
     }
     /// Replace the current count (buying / resetting an owned grenade).
     void setAmmo(int count) {

@@ -914,6 +914,7 @@ int main(int argc, char* argv[]) {
             if (!weapon_defs::allowedInMode(weapon, player->gameMode)) return;
             if (!ownsWeapon(weapon)) return;
             if ((player->upgrades[weapon] & upgrade) != 0) return;
+            if (weapon_defs::upgradeConflicts(player->upgrades[weapon], upgrade)) return;
             const int cost = economic ? weapon_defs::upgradePrice(upgrade) : 0;
             if (economic && player->money < cost) return;
             player->upgrades[weapon] |= upgrade;

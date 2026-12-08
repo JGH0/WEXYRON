@@ -1701,7 +1701,14 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_AMMO_APHE:
         case economy::ITEM_AMMO_HE:
         case economy::ITEM_AMMO_HEAT:
-        case economy::ITEM_AMMO_TANDEM: {
+        case economy::ITEM_AMMO_TANDEM:
+        case economy::ITEM_AMMO_SHRAPNEL:
+        case economy::ITEM_AMMO_FRANGIBLE:
+        case economy::ITEM_AMMO_RUBBER:
+        case economy::ITEM_AMMO_APCR:
+        case economy::ITEM_AMMO_SABOT:
+        case economy::ITEM_AMMO_SUBSONIC:
+        case economy::ITEM_AMMO_INCENDIARY: {
             const int id = weapon_defs::itemAmmoType(item);
             if (id < 0) return false;
             const ammo::Type type = static_cast<ammo::Type>(id);
@@ -1729,6 +1736,9 @@ bool Game::applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free) {
     if ((weapon_defs::upgradeMaskForWeapon(id) & upgrade) == 0) return false;
     if (!weaponOwned(weapon)) return false;
     if ((weaponUpgradeMask(weapon) & upgrade) != 0) return false;
+    if (weapon_defs::upgradeConflicts(weaponUpgradeMask(weapon), upgrade)) {
+        return false;
+    }
 
     if (!free) {
         if (!isEconomyMode() || !canOpenBuyMenu()) return false;

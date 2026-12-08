@@ -46,9 +46,21 @@ can be changed in **Settings → Controls**.
   axe **$600**, mace **$800**, lunge mine **$1000**, RPG **$5000**, gatling gun
   **$8000**, AP mine **$4000**. The starter pistol and knife are free.
 - Ammunition is purchased **per weapon** in its right-click upgrade panel, in a
-  separate AMMUNITION block. Rifles use FMJ (free), AP **$300**, JHP **$350** and
-  the sniper-only APHE **$900** (Bomb Defusal only). The RPG uses warheads:
-  HE (free, default), HEAT **$600** and Tandem **$900**.
+  separate AMMUNITION block. Pistols and the sniper share FMJ (free), AP
+  **$300**, JHP **$350**, Frangible **$250**, Rubber **$150**, Subsonic
+  **$300** and Incendiary **$450**; the sniper also loads APHE **$900** (Bomb
+  Defusal only), APCR **$800** and Sabot **$500**. Shotguns share those rounds
+  plus Shrapnel **$400** and Sabot. The gatling uses AP/APCR and the
+  anti-personnel rounds. The RPG uses warheads: HE (free, default), HEAT
+  **$600** and Tandem **$900**.
+- **Drum magazines** double a pistol or rifle magazine (**$700**) and are
+  mutually exclusive with the extended magazine. A bigger magazine is slower to
+  swap: extended magazines take a little longer and drums the longest.
+- The viewmodel shows the fitted magazine (standard box, extended box or drum,
+  a shotgun tube, or the gatling's ammo box) with a coloured band that matches
+  the loaded round, the same colour swatch shown in the HUD. Pressing **R** (or
+  firing the magazine empty) tilts the gun, drops the old magazine and seats a
+  fresh one; the HUD bar tracks the swap.
 - The buy screen uses a Counter-Strike-style grid: GEAR, PRIMARY, SIDEARM, MELEE
   and GRENADES columns are visible over the live 3D scene, so teammates stay
   visible during the buy phase. Weapon tiles show a 3D model preview. Only one
@@ -59,10 +71,10 @@ can be changed in **Settings → Controls**.
 - Ammo is refilled at the start of every round, and the infinite-ammo setting
   is disabled in the economic mode.
 - **Right-click** a weapon row to open its upgrade panel (extended magazine,
-  recoil control, laser sight, scope/stock or the sniper's thermal scope), with
-  the weapon's ammunition list below it. **Delete** sells the hovered item for
-  a full refund. Upgrades and ammo are bought from the same money pool and are
-  kept while the weapon is kept.
+  drum magazine, recoil control, laser sight, scope/stock or the sniper's
+  thermal scope), with the weapon's ammunition list below it. **Delete** sells
+  the hovered item for a full refund. Upgrades and ammo are bought from the same
+  money pool and are kept while the weapon is kept.
 - **Wall bangs:** bullets can penetrate cover. Penetration depends on the wall
   material (wood/sand/dirt are easy, brick/stone are hard, metal is nearly
   impenetrable), the impact angle (thickness along the ray and a grazing

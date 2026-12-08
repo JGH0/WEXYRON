@@ -38,7 +38,14 @@ enum Item : uint8_t {
     ITEM_AMMO_APHE = 19,        ///< premium APHE rounds (Bomb Defusal only)
     ITEM_AMMO_HE = 20,          ///< RPG default high-explosive warhead (free)
     ITEM_AMMO_HEAT = 21,        ///< RPG armour-focused warhead
-    ITEM_AMMO_TANDEM = 22       ///< RPG tandem warhead (best penetration)
+    ITEM_AMMO_TANDEM = 22,      ///< RPG tandem warhead (best penetration)
+    ITEM_AMMO_SHRAPNEL = 23,    ///< fragmentation round (shotguns)
+    ITEM_AMMO_FRANGIBLE = 24,   ///< anti-personnel round that shatters on armour
+    ITEM_AMMO_RUBBER = 25,      ///< bean-bag / rubber, low damage + suppression
+    ITEM_AMMO_APCR = 26,        ///< tungsten-core premium armour round
+    ITEM_AMMO_SABOT = 27,       ///< flechette / sabot, very fast armour round
+    ITEM_AMMO_SUBSONIC = 28,    ///< reduced velocity and report
+    ITEM_AMMO_INCENDIARY = 29   ///< incendiary tracer round
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -98,6 +105,13 @@ inline int price(Item item) {
         case ITEM_AMMO_HE:         return 0;      // default RPG warhead
         case ITEM_AMMO_HEAT:       return 600;
         case ITEM_AMMO_TANDEM:     return 900;
+        case ITEM_AMMO_SHRAPNEL:   return 400;
+        case ITEM_AMMO_FRANGIBLE:  return 250;
+        case ITEM_AMMO_RUBBER:     return 150;
+        case ITEM_AMMO_APCR:       return 800;
+        case ITEM_AMMO_SABOT:      return 500;
+        case ITEM_AMMO_SUBSONIC:   return 300;
+        case ITEM_AMMO_INCENDIARY: return 450;
         default:                   return 0;
     }
 }

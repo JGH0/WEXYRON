@@ -40,7 +40,8 @@ enum Upgrade : uint8_t {
     UPG_RECOIL = 1u << 1,       ///< 20% faster follow-up shots
     UPG_LASER = 1u << 2,        ///< tighter spread (shotgun / gatling)
     UPG_SCOPE = 1u << 3,        ///< scope / stock: less visual kick per shot
-    UPG_THERMAL_SCOPE = 1u << 4 ///< sniper thermal vision while scoped
+    UPG_THERMAL_SCOPE = 1u << 4,///< sniper thermal vision while scoped
+    UPG_DRUM_MAG = 1u << 5      ///< +100% capacity (pistols / rifles)
 };
 
 struct Def {
@@ -153,6 +154,13 @@ inline int itemAmmoType(int item) {
         case economy::ITEM_AMMO_HE:     return ammo::HE;
         case economy::ITEM_AMMO_HEAT:   return ammo::HEAT;
         case economy::ITEM_AMMO_TANDEM: return ammo::TANDEM;
+        case economy::ITEM_AMMO_SHRAPNEL:   return ammo::SHRAPNEL;
+        case economy::ITEM_AMMO_FRANGIBLE:  return ammo::FRANGIBLE;
+        case economy::ITEM_AMMO_RUBBER:     return ammo::RUBBER;
+        case economy::ITEM_AMMO_APCR:       return ammo::APCR;
+        case economy::ITEM_AMMO_SABOT:      return ammo::SABOT;
+        case economy::ITEM_AMMO_SUBSONIC:   return ammo::SUBSONIC;
+        case economy::ITEM_AMMO_INCENDIARY: return ammo::INCENDIARY;
         default:                        return -1;
     }
 }
@@ -167,31 +175,52 @@ inline int itemForAmmoType(int ammoType) {
         case ammo::HE:     return economy::ITEM_AMMO_HE;
         case ammo::HEAT:   return economy::ITEM_AMMO_HEAT;
         case ammo::TANDEM: return economy::ITEM_AMMO_TANDEM;
+        case ammo::SHRAPNEL:   return economy::ITEM_AMMO_SHRAPNEL;
+        case ammo::FRANGIBLE:  return economy::ITEM_AMMO_FRANGIBLE;
+        case ammo::RUBBER:     return economy::ITEM_AMMO_RUBBER;
+        case ammo::APCR:       return economy::ITEM_AMMO_APCR;
+        case ammo::SABOT:      return economy::ITEM_AMMO_SABOT;
+        case ammo::SUBSONIC:   return economy::ITEM_AMMO_SUBSONIC;
+        case ammo::INCENDIARY: return economy::ITEM_AMMO_INCENDIARY;
         default:           return economy::ITEM_NONE;
     }
 }
 
-/// One bit per ammo::Type.
-inline uint8_t ammoBit(int ammoType) {
-    return ammo::valid(ammoType) ? static_cast<uint8_t>(1u << ammoType) : 0;
+/// One bit per ammo::Type. Wide enough for all current and future rounds.
+inline uint32_t ammoBit(int ammoType) {
+    return ammo::valid(ammoType) ? (1u << ammoType) : 0u;
 }
 
 /// The ammunition a weapon can load. Sniper rounds and RPG warheads are
 /// deliberately different lists, so buying AP for a rifle never arms a rocket.
-inline uint8_t ammoMaskForWeapon(int weaponId) {
+inline uint32_t ammoMaskForWeapon(int weaponId) {
     switch (weaponId) {
         case 0: case 9:  // pistols
+            return ammoBit(ammo::FMJ) | ammoBit(ammo::AP) |
+                   ammoBit(ammo::JHP) | ammoBit(ammo::FRANGIBLE) |
+                   ammoBit(ammo::RUBBER) | ammoBit(ammo::SUBSONIC) |
+                   ammoBit(ammo::INCENDIARY);
         case 1:          // shotgun
-        case 11:         // gatling
-            return ammoBit(ammo::FMJ) | ammoBit(ammo::AP) | ammoBit(ammo::JHP);
+            return ammoBit(ammo::FMJ) | ammoBit(ammo::AP) |
+                   ammoBit(ammo::JHP) | ammoBit(ammo::SHRAPNEL) |
+                   ammoBit(ammo::FRANGIBLE) | ammoBit(ammo::RUBBER) |
+                   ammoBit(ammo::SABOT) | ammoBit(ammo::SUBSONIC) |
+                   ammoBit(ammo::INCENDIARY);
         case 2:          // sniper (marksman ammunition)
             return ammoBit(ammo::FMJ) | ammoBit(ammo::AP) |
-                   ammoBit(ammo::JHP) | ammoBit(ammo::APHE);
+                   ammoBit(ammo::JHP) | ammoBit(ammo::APHE) |
+                   ammoBit(ammo::FRANGIBLE) | ammoBit(ammo::APCR) |
+                   ammoBit(ammo::SABOT) | ammoBit(ammo::SUBSONIC) |
+                   ammoBit(ammo::INCENDIARY);
+        case 11:         // gatling
+            return ammoBit(ammo::FMJ) | ammoBit(ammo::AP) |
+                   ammoBit(ammo::JHP) | ammoBit(ammo::FRANGIBLE) |
+                   ammoBit(ammo::APCR) | ammoBit(ammo::INCENDIARY);
         case 10:         // RPG warheads
             return ammoBit(ammo::HE) | ammoBit(ammo::HEAT) |
                    ammoBit(ammo::TANDEM);
         default:
-            return 0;
+            return 0u;
     }
 }
 
@@ -274,10 +303,10 @@ inline bool itemAllowedInMode(int item, int gameMode) {
 inline uint8_t upgradeMaskForWeapon(int weaponId) {
     switch (weaponId) {
         case 0: case 9:            // pistols
-            return UPG_EXTENDED_MAG | UPG_RECOIL;
+            return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_DRUM_MAG;
         case 2:                    // sniper rifle
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_SCOPE |
-                   UPG_THERMAL_SCOPE;
+                   UPG_THERMAL_SCOPE | UPG_DRUM_MAG;
         case 10:                   // RPG
             return UPG_EXTENDED_MAG | UPG_SCOPE;
         case 1:                    // pump shotgun
@@ -289,6 +318,14 @@ inline uint8_t upgradeMaskForWeapon(int weaponId) {
     }
 }
 
+/// True when `upgrade` cannot be installed while `owned` is already fitted.
+/// A weapon can have either an extended magazine or a drum magazine, not both.
+inline bool upgradeConflicts(uint8_t owned, uint8_t upgrade) {
+    if (upgrade == UPG_DRUM_MAG)     return (owned & UPG_EXTENDED_MAG) != 0;
+    if (upgrade == UPG_EXTENDED_MAG) return (owned & UPG_DRUM_MAG) != 0;
+    return false;
+}
+
 inline const char* upgradeName(uint8_t upgrade) {
     switch (upgrade) {
         case UPG_EXTENDED_MAG: return "EXTENDED MAG";
@@ -296,6 +333,7 @@ inline const char* upgradeName(uint8_t upgrade) {
         case UPG_LASER:        return "LASER SIGHT";
         case UPG_SCOPE:        return "SCOPE / STOCK";
         case UPG_THERMAL_SCOPE:return "THERMAL SCOPE";
+        case UPG_DRUM_MAG:     return "DRUM MAG";
         default:               return "UPGRADE";
     }
 }
@@ -307,6 +345,7 @@ inline int upgradePrice(uint8_t upgrade) {
         case UPG_LASER:        return 250;
         case UPG_SCOPE:        return 450;
         case UPG_THERMAL_SCOPE:return 1200;
+        case UPG_DRUM_MAG:     return 700;
         default:               return 0;
     }
 }

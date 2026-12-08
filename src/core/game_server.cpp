@@ -339,7 +339,10 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         // attachments. An older server sends zeroed data, which is the
         // baseline (FMJ / no attachments) anyway.
         for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
-            weaponAmmo_[i] = static_cast<ammo::Type>(packet.ammo[i]);
+            const int sent = packet.ammo[i];
+            weaponAmmo_[i] = ammo::valid(sent)
+                                 ? static_cast<ammo::Type>(sent)
+                                 : ammo::FMJ;
             weaponUpgrades_[i] = packet.upgrades[i];
         }
         applyWeaponAmmo();

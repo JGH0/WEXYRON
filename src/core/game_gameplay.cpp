@@ -502,8 +502,9 @@ void Game::applyPlayerDamage(float damage, ammo::Type ammoType) {
     if (!isConnectedToServer()) absorbArmor(damage, ammoType);
     if (damage <= 0.0f) return;
     // Taking a hit (or a nearby blast) shakes the aim; weapon control recovers
-    // after a short delay.
-    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f));
+    // after a short delay. Rubber / bean-bag rounds suppress much harder.
+    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f +
+                                           ammo::suppression(ammoType)));
     playerHealth -= damage;
     damageEffectTime = std::max(damageEffectTime, 1.0f);
     playSoundEffect("player_damage", playerPos + glm::vec3(0.0f, currentEyeHeight(), 0.0f), 0.9f);
@@ -2573,7 +2574,8 @@ void Game::damagePlayer(float damage, ammo::Type ammoType) {
     
     if (!isConnectedToServer()) absorbArmor(damage, ammoType);
     if (damage <= 0.0f) return;
-    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f));
+    registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f +
+                                           ammo::suppression(ammoType)));
     playerHealth -= damage;
     if (playerHealth < 0.0f) playerHealth = 0.0f;
     

@@ -5,6 +5,168 @@
 #include <iostream>
 #include <GLFW/glfw3.h>
 
+namespace {
+
+/// Where the magazine sits in a weapon's local space and how big it grows with
+/// the fitted magazine upgrade. All coordinates match the glTF box models, so
+/// the overlay lines up with both the asset and the procedural fallback.
+struct MagazineLook {
+    glm::vec3 anchor;       ///< top of the magazine at the magwell
+    glm::vec3 normalSize;
+    glm::vec3 extendedSize;
+    glm::vec3 drumSize;
+    glm::vec3 rotation;     ///< degrees, pivoting around the anchor
+};
+
+bool weaponMagazineLook(int weaponId, MagazineLook& look) {
+    switch (weaponId) {
+        case 0: case 9:  // pistols: magazine inside the grip
+            look = {{0.0f, -0.155f, 0.050f},
+                    {0.062f, 0.070f, 0.068f},
+                    {0.056f, 0.170f, 0.062f},
+                    {0.140f, 0.115f, 0.130f},
+                    {-12.0f, 0.0f, 0.0f}};
+            return true;
+        case 1:  // pump shotgun: tube magazine under the barrel
+            look = {{0.0f, -0.005f, -0.020f},
+                    {0.050f, 0.050f, 0.520f},
+                    {0.050f, 0.050f, 0.640f},
+                    {0.050f, 0.050f, 0.640f},
+                    {0.0f, 0.0f, 0.0f}};
+            return true;
+        case 2:  // sniper: box magazine ahead of the trigger
+            look = {{0.0f, -0.065f, -0.060f},
+                    {0.052f, 0.100f, 0.080f},
+                    {0.052f, 0.175f, 0.080f},
+                    {0.125f, 0.120f, 0.110f},
+                    {0.0f, 0.0f, 0.0f}};
+            return true;
+        case 11: // gatling: ammo box on top of the receiver, clear of the HUD
+            look = {{0.0f, 0.150f, 0.020f},
+                    {0.080f, 0.065f, 0.170f},
+                    {0.080f, 0.085f, 0.200f},
+                    {0.120f, 0.105f, 0.220f},
+                    {0.0f, 0.0f, 0.0f}};
+            return true;
+        case 10: // RPG: no magazine, only the warhead colour band
+            look = {{0.0f, 0.030f, -0.560f},
+                    {0.0f, 0.0f, 0.0f},
+                    {0.0f, 0.0f, 0.0f},
+                    {0.0f, 0.0f, 0.0f},
+                    {0.0f, 0.0f, 0.0f}};
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
+void Game::drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
+                              uint8_t upgrades, ammo::Type ammoType,
+                              float drop, bool viewmodel) {
+    MagazineLook look;
+    if (!weaponMagazineLook(weaponId, look)) return;
+
+    // A tubular magazine does not detach; the shotgun just tilts and cycles.
+    if (weaponId == 1) drop = 0.0f;
+
+    const ammo::Color rgb = ammo::stripeColor(ammoType);
+    const glm::vec3 stripe(rgb.r, rgb.g, rgb.b);
+
+    auto submit = [&](const glm::mat4& parent, const glm::vec3& center,
+                      const glm::vec3& size, const glm::vec3& rotation,
+                      const glm::vec3& color) {
+        glm::mat4 local = glm::translate(parent, center);
+        if (rotation.x != 0.0f) local = glm::rotate(local, glm::radians(rotation.x), glm::vec3(1, 0, 0));
+        if (rotation.y != 0.0f) local = glm::rotate(local, glm::radians(rotation.y), glm::vec3(0, 1, 0));
+        if (rotation.z != 0.0f) local = glm::rotate(local, glm::radians(rotation.z), glm::vec3(0, 0, 1));
+        const glm::vec3 ax = glm::vec3(local[0]) * size.x;
+        const glm::vec3 ay = glm::vec3(local[1]) * size.y;
+        const glm::vec3 az = glm::vec3(local[2]) * size.z;
+        if (viewmodel) {
+            renderer.submitViewBoxOriented(glm::vec3(local[3]), ax, ay, az, color);
+        } else {
+            renderer.submitOrientedBox(glm::vec3(local[3]), ax, ay, az, color,
+                                       BlendMode::Opaque);
+        }
+    };
+
+    if (weaponId == 10) {
+        // Rocket launcher: a coloured band on the tube shows the warhead type.
+        submit(weaponTransform, look.anchor, glm::vec3(0.088f, 0.088f, 0.034f),
+               look.rotation, stripe);
+        submit(weaponTransform, look.anchor + glm::vec3(0.0f, 0.0f, 0.060f),
+               glm::vec3(0.084f, 0.084f, 0.016f), look.rotation, stripe * 0.7f);
+        return;
+    }
+
+    // Pick the silhouette: drum > extended > standard box.
+    glm::vec3 size = look.normalSize;
+    const bool drum = (upgrades & weapon_defs::UPG_DRUM_MAG) != 0;
+    if (drum) {
+        size = look.drumSize;
+    } else if ((upgrades & weapon_defs::UPG_EXTENDED_MAG) != 0) {
+        size = look.extendedSize;
+    }
+
+    // The magazine pivots out of the magwell on reload, then slides back in.
+    glm::mat4 parent = glm::translate(weaponTransform, look.anchor);
+    if (drop > 0.0f) {
+        parent = glm::rotate(parent, glm::radians(drop * 30.0f),
+                             glm::vec3(1.0f, 0.0f, 0.0f));
+        parent = glm::translate(parent, glm::vec3(-drop * 0.09f, -drop * 0.11f,
+                                                  drop * 0.03f));
+    }
+
+    if (weaponId == 1) {
+        // Shotgun tube: the tube itself, a coloured ring, and a muzzle-side
+        // extension when the extended tube is fitted.
+        const glm::vec3 tubeColor(0.14f, 0.15f, 0.17f);
+        submit(parent, glm::vec3(0.0f, 0.0f, -size.z * 0.5f),
+               glm::vec3(size.x, size.y, size.z), look.rotation, tubeColor);
+        submit(parent, glm::vec3(0.0f, 0.0f, -size.z + 0.045f),
+               glm::vec3(size.x + 0.006f, size.y + 0.006f, 0.024f),
+               look.rotation, stripe);
+        if (size.z > look.normalSize.z) {
+            submit(parent, glm::vec3(0.0f, 0.0f, -size.z - 0.020f),
+                   glm::vec3(size.x + 0.004f, size.y + 0.004f, 0.045f),
+                   look.rotation, glm::vec3(0.30f, 0.31f, 0.33f));
+        }
+        return;
+    }
+
+    const glm::vec3 bodyCenter(0.0f, -size.y * 0.5f, 0.0f);
+    const glm::vec3 bodyColor = drum ? glm::vec3(0.24f, 0.25f, 0.27f)
+                                     : glm::vec3(0.20f, 0.21f, 0.23f);
+    submit(parent, bodyCenter, size, look.rotation, bodyColor);
+
+    if (drum || weaponId == 11) {
+        // Side ribs turn the fat box into a readable drum silhouette (and give
+        // the gatling's belt box a reinforced look).
+        const glm::vec3 ribColor(0.12f, 0.13f, 0.14f);
+        const float ribX = size.x * 0.5f + 0.002f;
+        submit(parent, bodyCenter + glm::vec3(-ribX, 0.0f, 0.0f),
+               glm::vec3(0.010f, size.y * 0.72f, size.z * 0.72f),
+               look.rotation, ribColor);
+        submit(parent, bodyCenter + glm::vec3(ribX, 0.0f, 0.0f),
+               glm::vec3(0.010f, size.y * 0.72f, size.z * 0.72f),
+               look.rotation, ribColor);
+        // A band across the middle stays visible on tall boxes and drums.
+        submit(parent, bodyCenter,
+               glm::vec3(size.x + 0.008f, 0.024f, size.z + 0.008f),
+               look.rotation, stripe);
+    } else {
+        // Coloured band near the baseplate, plus a dark floorplate.
+        submit(parent, bodyCenter + glm::vec3(0.0f, -size.y * 0.5f + 0.022f, 0.0f),
+               glm::vec3(size.x + 0.006f, 0.026f, size.z + 0.006f),
+               look.rotation, stripe);
+        submit(parent, glm::vec3(0.0f, -size.y - 0.010f, 0.0f),
+               glm::vec3(size.x + 0.010f, 0.026f, size.z + 0.010f),
+               look.rotation, glm::vec3(0.09f, 0.09f, 0.10f));
+    }
+}
+
 void Game::renderFlashbangEffect() {
     if (isFlashed && flashEffectTime > 0.0f) {
         // Full-screen white flash that fades out as the effect wears off.
@@ -433,9 +595,24 @@ void Game::renderGameHUD() {
         const ammo::Type loaded = currentWeaponInstance
                                       ? currentWeaponInstance->getAmmoType()
                                       : ammo::FMJ;
-        renderer.drawTextColored(ammo::name(loaded), weaponX + 12.0f,
+        // A small swatch in the magazine stripe colour ties the HUD readout to
+        // the coloured band on the weapon's magazine.
+        const ammo::Color rgb = ammo::stripeColor(loaded);
+        panel(weaponX + 17.0f, weaponY + 54.0f, 10.0f, 10.0f,
+              glm::vec3(rgb.r, rgb.g, rgb.b));
+        renderer.drawTextColored(ammo::name(loaded), weaponX + 27.0f,
                                  weaponY + 47.0f, 0.30f,
                                  glm::vec3(0.55f, 0.58f, 0.64f));
+    }
+
+    // Magazine swap progress: the trigger is blocked, so make the wait legible.
+    if (currentWeaponInstance && currentWeaponInstance->isReloading()) {
+        const float progress = currentWeaponInstance->reloadProgress();
+        const float barW = weaponW - 24.0f;
+        panel(weaponX + weaponW * 0.5f, weaponY + 63.0f, barW, 4.0f,
+              glm::vec3(0.10f, 0.11f, 0.13f));
+        panel(weaponX + 12.0f + barW * progress * 0.5f, weaponY + 63.0f,
+              barW * progress, 4.0f, kGold);
     }
 
     // 2 x 3 weapon slots (the keys 1-5 select this list; the primary key
@@ -653,6 +830,21 @@ void Game::updateWeaponViewmodel(float deltaTime) {
 
     lastViewYaw_ = camera.Yaw;
     lastViewPitch_ = camera.Pitch;
+
+    // A swap that just started gets one mechanical reload sound. Automatic
+    // (empty-mag) reloads take the same path, so the audio always matches the
+    // animation and the blocked trigger.
+    if (currentWeaponInstance) {
+        const bool reloadingNow = currentWeaponInstance->isReloading();
+        if (reloadingNow && !weaponWasReloading_) {
+            playSoundEffect("reload",
+                            playerPos + glm::vec3(0.0f, currentEyeHeight(), 0.0f),
+                            0.7f);
+        }
+        weaponWasReloading_ = reloadingNow;
+    } else {
+        weaponWasReloading_ = false;
+    }
 }
 
 void Game::renderWeaponViewmodel() {
@@ -702,6 +894,19 @@ void Game::renderWeaponViewmodel() {
         }
     }
 
+    // Reload: the gun rises and tilts so the magwell is clear of the HUD,
+    // while the magazine itself drops out and a fresh one slides back in.
+    // The envelope is zero at both ends so it blends with bob/sway/recoil.
+    float reloadEnv = 0.0f;
+    float reloadDrop = 0.0f;
+    if (currentWeaponInstance && currentWeaponInstance->isReloading()) {
+        const float p = currentWeaponInstance->reloadProgress();
+        reloadEnv = std::sin(3.14159265358979f * glm::clamp(p, 0.0f, 1.0f));
+        const float out = glm::smoothstep(0.04f, 0.34f, p);
+        const float back = glm::smoothstep(0.62f, 0.94f, p);
+        reloadDrop = glm::clamp(out - back, 0.0f, 1.0f);
+    }
+
     // Per-weapon melee idle/attack angles and forward travel.
     float idlePitch = 60.0f;
     float lightPitch = -46.0f, lightYaw = -9.0f, lightRoll = 6.0f, lightPush = 0.14f;
@@ -725,18 +930,24 @@ void Game::renderWeaponViewmodel() {
     // instead of looking straight down the barrel.
     const glm::vec3 base(
         0.23f + bobX + weaponSwayX_ - inspectEnv * 0.175f - lightEnv * 0.02f,
-        -0.11f + bobY + weaponSwayY_ - weaponSwitch_ * 0.18f + inspectEnv * 0.075f
-            - lightEnv * 0.05f + heavyEnv * 0.01f,
+        -0.02f + bobY + weaponSwayY_ - weaponSwitch_ * 0.18f + inspectEnv * 0.075f
+            - lightEnv * 0.05f + heavyEnv * 0.01f + reloadEnv * 0.060f,
         -0.64f + weaponRecoil_ * 0.07f + inspectEnv * 0.075f
-            - lightEnv * lightPush - heavyEnv * heavyPush);
+            - lightEnv * lightPush - heavyEnv * heavyPush + reloadEnv * 0.035f);
 
     glm::mat4 model = glm::translate(glm::mat4(1.0f), base);
     model = glm::rotate(model, glm::radians(18.0f + inspectEnv * 105.0f),
                         glm::vec3(0.0f, 1.0f, 0.0f));
-    model = glm::rotate(model, glm::radians(weaponRecoil_ * 8.0f - inspectEnv * 10.0f),
+    model = glm::rotate(model,
+                        glm::radians(weaponRecoil_ * 8.0f - inspectEnv * 10.0f -
+                                     reloadEnv * 18.0f),
                         glm::vec3(1.0f, 0.0f, 0.0f));
-    model = glm::rotate(model, glm::radians(weaponRecoil_ * 2.5f + inspectEnv * 20.0f),
+    model = glm::rotate(model,
+                        glm::radians(weaponRecoil_ * 2.5f + inspectEnv * 20.0f -
+                                     reloadEnv * 10.0f),
                         glm::vec3(0.0f, 0.0f, 1.0f));
+    model = glm::rotate(model, glm::radians(reloadEnv * 14.0f),
+                        glm::vec3(0.0f, 1.0f, 0.0f));
     if (isMeleeWeapon(currentWeapon)) {
         // Idle: upright, lightly angled forward. Firearms never get here.
         model = glm::rotate(model, glm::radians(idlePitch), glm::vec3(1.0f, 0.0f, 0.0f));
@@ -1098,6 +1309,16 @@ void Game::renderWeaponViewmodel() {
         }
     }
     }
+
+    // Magazine: the silhouette shows the fitted upgrade, the coloured stripe
+    // shows the loaded round. Melee weapons and throwables have no fixtures.
+    drawWeaponMagazine(
+        model, weaponIndex,
+        currentWeaponInstance ? currentWeaponInstance->getUpgrades()
+                              : weapon_defs::UPG_NONE,
+        currentWeaponInstance ? currentWeaponInstance->getAmmoType()
+                              : ammo::FMJ,
+        reloadDrop, true);
 }
 
 void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose,
@@ -1147,6 +1368,11 @@ void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose
         renderer.submitModel(weaponModels_[weaponId].get(),
                              &weaponModelAnims_[weaponId], weapon, tint);
     }
+
+    // Other actors carry the standard magazine with the default round; their
+    // upgrades and ammo are not broadcast to this client.
+    drawWeaponMagazine(weapon, weaponId, weapon_defs::UPG_NONE, ammo::FMJ,
+                       0.0f, viewmodelPass);
 }
 
 void Game::renderBombDefusalHUD() {

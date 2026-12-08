@@ -705,21 +705,22 @@ void Game::buildUpgradeEntries() {
 
     const int weaponId = static_cast<int>(upgradeWeapon_);
     const uint8_t available = weapon_defs::upgradeMaskForWeapon(weaponId);
-    const uint8_t ammoMask = weapon_defs::ammoMaskForWeapon(weaponId);
+    const uint32_t ammoMask = weapon_defs::ammoMaskForWeapon(weaponId);
     const uint8_t owned = weaponUpgradeMask(upgradeWeapon_);
     const bool hasWeapon = weaponOwned(upgradeWeapon_);
     const bool economic = isEconomyMode();
     const bool buyOpen = canOpenBuyMenu();
 
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
-    const float panelW = std::min(430.0f, b.width() - 60.0f);
+    const float panelW = std::min(480.0f, b.width() - 60.0f);
     const float rowH = 42.0f;
+    const float ammoRowH = 32.0f;
     const float headerH = 54.0f;
     const float footerH = 30.0f;
     const float ammoHeaderH = ammoMask ? 28.0f : 0.0f;
 
     std::vector<uint8_t> upgradeBits;
-    for (uint8_t bit = 1; bit != 0 && bit <= weapon_defs::UPG_THERMAL_SCOPE;
+    for (uint8_t bit = 1; bit != 0 && bit <= weapon_defs::UPG_DRUM_MAG;
          bit = static_cast<uint8_t>(bit << 1)) {
         if (available & bit) upgradeBits.push_back(bit);
     }
@@ -728,9 +729,22 @@ void Game::buildUpgradeEntries() {
         if (ammoMask & weapon_defs::ammoBit(type)) ammoTypes.push_back(type);
     }
 
+    // An ammunition list can be long (a marksman rifle loads nine rounds), so
+    // it uses two compact columns. Upgrades stay one full-width row each.
+    const bool ammoTwoColumns = ammoTypes.size() > 4;
+    const int ammoColumns = ammoTwoColumns ? 2 : 1;
+    const int ammoRows = ammoTypes.empty()
+                             ? 0
+                             : (static_cast<int>(ammoTypes.size()) +
+                                ammoColumns - 1) / ammoColumns;
+    const float colGap = 8.0f;
+    const float ammoEntryW = ammoTwoColumns
+                                 ? (panelW - 28.0f - colGap) * 0.5f
+                                 : (panelW - 28.0f);
+
     const float contentH = static_cast<float>(upgradeBits.size()) * rowH +
                            (ammoHeaderH > 0.0f
-                                ? ammoHeaderH + static_cast<float>(ammoTypes.size()) * rowH
+                                ? ammoHeaderH + static_cast<float>(ammoRows) * ammoRowH
                                 : 0.0f);
     const float panelH = headerH + footerH + contentH;
     const float top = b.centerY() - panelH * 0.5f;
@@ -746,6 +760,9 @@ void Game::buildUpgradeEntries() {
         const int cost = weapon_defs::upgradePrice(bit);
         if (entry.owned) {
             entry.value = "OWNED";
+            entry.available = false;
+        } else if (weapon_defs::upgradeConflicts(owned, bit)) {
+            entry.value = "INCOMPATIBLE";
             entry.available = false;
         } else if (!hasWeapon) {
             entry.value = "BUY WEAPON FIRST";
@@ -780,14 +797,20 @@ void Game::buildUpgradeEntries() {
         y += ammoHeaderH;
 
         const bool warheads = weaponId == 10;
-        for (int type : ammoTypes) {
+        for (size_t index = 0; index < ammoTypes.size(); ++index) {
+            const int type = ammoTypes[index];
+            // Column-major order keeps the keyboard up/down path vertical: it
+            // walks a column, then continues at the top of the next one.
+            const int col = static_cast<int>(index) / ammoRows;
+            const int row = static_cast<int>(index) % ammoRows;
+
             UpgradeEntry entry;
             entry.ammoRow = true;
             entry.ammoType = static_cast<ammo::Type>(type);
             entry.ammoItem = static_cast<economy::Item>(
                 weapon_defs::itemForAmmoType(type));
-            entry.label = std::string(ammo::name(entry.ammoType)) +
-                          (warheads ? " WARHEAD" : " ROUNDS");
+            entry.label = ammo::name(entry.ammoType);
+            if (warheads) entry.label += " WARHEAD";
             entry.owned = weaponAmmo(upgradeWeapon_) == entry.ammoType;
             const int cost = economy::price(entry.ammoItem);
             if (entry.owned) {
@@ -807,12 +830,12 @@ void Game::buildUpgradeEntries() {
                 entry.value = "$" + std::to_string(cost);
                 entry.available = buyOpen && money_ >= cost;
             }
-            entry.w = panelW - 28.0f;
-            entry.h = rowH - 6.0f;
-            entry.x = b.centerX() - panelW * 0.5f + 14.0f;
-            entry.y = y + 3.0f;
+            entry.w = ammoEntryW;
+            entry.h = ammoRowH - 6.0f;
+            entry.x = b.centerX() - panelW * 0.5f + 14.0f +
+                      static_cast<float>(col) * (ammoEntryW + colGap);
+            entry.y = y + 3.0f + static_cast<float>(row) * ammoRowH;
             upgradeEntries_.push_back(std::move(entry));
-            y += rowH;
         }
     }
 
@@ -871,7 +894,7 @@ void Game::renderUpgradePanel() {
                                  y, scale, color);
     };
 
-    const float panelW = std::min(430.0f, b.width() - 60.0f);
+    const float panelW = std::min(480.0f, b.width() - 60.0f);
     const float headerH = 54.0f;
     const float panelH = upgradePanelHeight_ > 0.0f
                              ? upgradePanelHeight_
@@ -913,12 +936,23 @@ void Game::renderUpgradePanel() {
             quad(entry.x + 2.0f, entry.y + entry.h * 0.5f, 3.0f,
                  entry.h - 6.0f, kGold);
         }
-        renderer.drawTextFit(entry.label, entry.x + 10.0f, entry.y + 6.0f,
-                             entry.w - 20.0f, selected ? 0.46f : 0.42f);
         const glm::vec3 valueColor = entry.owned ? kGreen
                                                 : (entry.available ? kGold : kMuted);
-        textRight(entry.value, entry.x + entry.w - 10.0f,
-                  entry.y + entry.h - 18.0f, 0.38f, valueColor);
+        if (entry.ammoRow) {
+            // Rounds fit on one line: name on the left, price/state on the
+            // right. Measure the value so the two never collide.
+            const float valueW = renderer.getTextWidth(entry.value, 0.36f);
+            const float labelW = std::max(20.0f, entry.w - 36.0f - valueW);
+            renderer.drawTextFit(entry.label, entry.x + 10.0f, entry.y + 6.0f,
+                                 labelW, selected ? 0.42f : 0.38f);
+            textRight(entry.value, entry.x + entry.w - 10.0f,
+                      entry.y + 6.0f, 0.36f, valueColor);
+        } else {
+            renderer.drawTextFit(entry.label, entry.x + 10.0f, entry.y + 6.0f,
+                                 entry.w - 20.0f, selected ? 0.46f : 0.42f);
+            textRight(entry.value, entry.x + entry.w - 10.0f,
+                      entry.y + entry.h - 18.0f, 0.38f, valueColor);
+        }
     }
 
     renderer.drawTextCentered(

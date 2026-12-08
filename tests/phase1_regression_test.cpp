@@ -43,6 +43,15 @@ int main() {
     CHECK(game.debugAmmoTypeForTest() == static_cast<int>(ammo::JHP));
     CHECK(game.debugCurrentWeaponAmmoTypeForTest() == static_cast<int>(ammo::JHP));
 
+    // Specialist rounds are still per-weapon: a pistol can load subsonic or
+    // incendiary, but not the rifle-only APCR core.
+    game.debugBuyItemForTest(economy::ITEM_AMMO_SUBSONIC);
+    CHECK(game.debugAmmoTypeForTest() == static_cast<int>(ammo::SUBSONIC));
+    game.debugBuyItemForTest(economy::ITEM_AMMO_APCR);
+    CHECK(game.debugAmmoTypeForTest() == static_cast<int>(ammo::SUBSONIC));
+    game.debugBuyItemForTest(economy::ITEM_AMMO_INCENDIARY);
+    CHECK(game.debugAmmoTypeForTest() == static_cast<int>(ammo::INCENDIARY));
+
     game.debugBuyItemForTest(economy::ITEM_AMMO_FMJ);
     CHECK(game.debugAmmoTypeForTest() == static_cast<int>(ammo::FMJ));
 
@@ -68,6 +77,20 @@ int main() {
     CHECK(baseWeight > 2.0f);
     CHECK(baseMove < 1.0f && baseMove > 0.5f);
 
+    // Drum magazines double a pistol magazine (+100%) instead of the extended
+    // magazine's +50%, and the two magazine upgrades are mutually exclusive.
+    const int pistolCapacity = game.debugWeaponCapacityForTest();
+    CHECK(pistolCapacity == 15);
+    game.debugBuyUpgradeForTest(0, weapon_defs::UPG_DRUM_MAG);
+    CHECK(game.debugWeaponCapacityForTest() == pistolCapacity * 2);
+    // A bigger magazine is slower to swap: the drum carries a 1.35x penalty,
+    // and the viewmodel/HUD both read this same duration.
+    const float drumReload = game.debugWeaponReloadDurationForTest();
+    CHECK(drumReload > 1.4f && drumReload < 1.6f);
+    game.debugBuyUpgradeForTest(0, weapon_defs::UPG_EXTENDED_MAG);
+    CHECK((game.debugWeaponUpgradeMaskForTest(0) &
+           weapon_defs::UPG_EXTENDED_MAG) == 0);
+
     // A sniper is heavier than a shotgun: it must slow the player further.
     game.debugBuyItemForTest(economy::ITEM_PRIMARY_SNIPER);
     const float sniperWeight = game.debugLoadoutWeightForTest();
@@ -81,8 +104,30 @@ int main() {
     // magazine, and the extended-mag attachment raises its capacity.
     const int sniperCapacity = game.debugWeaponCapacityForTest();
     CHECK(sniperCapacity == 5);
+    const float sniperReload = game.debugWeaponReloadDurationForTest();
     game.debugBuyUpgradeForTest(2, weapon_defs::UPG_EXTENDED_MAG);
     CHECK(game.debugWeaponCapacityForTest() > sniperCapacity);
+    CHECK(game.debugWeaponReloadDurationForTest() > sniperReload);
+
+    // Reloading blocks the trigger, runs for the magazine's swap time, and
+    // refills from the reserve when the timer elapses. Tested on a bare weapon
+    // so the free-mode infinite-ammo setting cannot hide the logic.
+    Sniper testSniper(false);
+    testSniper.setUpgrades(weapon_defs::UPG_EXTENDED_MAG);
+    CHECK(testSniper.capacity() == 7);
+    testSniper.setAmmo(2);
+    testSniper.reload();
+    CHECK(testSniper.isReloading());
+    const float swap = testSniper.reloadDuration();
+    CHECK(swap > sniperReload);
+    testSniper.updateCooldown(swap * 0.5f);
+    CHECK(testSniper.reloadProgress() > 0.4f &&
+          testSniper.reloadProgress() < 0.6f);
+    CHECK(!testSniper.canShoot());
+    testSniper.updateCooldown(swap * 0.5f + 0.01f);
+    CHECK(!testSniper.isReloading());
+    CHECK(testSniper.getAmmo() == testSniper.capacity());
+    CHECK(testSniper.getReserveAmmo() == 10);
 
     // Sniper-only thermal scope.
     game.debugBuyUpgradeForTest(2, weapon_defs::UPG_THERMAL_SCOPE);

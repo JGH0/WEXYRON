@@ -366,6 +366,18 @@ public:
     int debugWeaponReserveForTest() const {
         return currentWeaponInstance ? currentWeaponInstance->getReserveAmmo() : 0;
     }
+    bool debugWeaponReloadingForTest() const {
+        return currentWeaponInstance && currentWeaponInstance->isReloading();
+    }
+    float debugWeaponReloadProgressForTest() const {
+        return currentWeaponInstance ? currentWeaponInstance->reloadProgress() : 0.0f;
+    }
+    float debugWeaponReloadDurationForTest() const {
+        return currentWeaponInstance ? currentWeaponInstance->reloadDuration() : 0.0f;
+    }
+    void debugStartReloadForTest() {
+        if (currentWeaponInstance) currentWeaponInstance->reload();
+    }
     float debugWallThicknessForTest(const glm::vec3& from,
                                     const glm::vec3& to) const {
         return wallThicknessBetween(from, to);
@@ -1200,6 +1212,8 @@ private:
     static constexpr float kMeleeHeavyDuration = 0.52f;
     float lastViewYaw_ = 0.0f;       ///< previous frame's look direction
     float lastViewPitch_ = 0.0f;
+    /// Tracks the reload state across frames so the swap sound starts once.
+    bool weaponWasReloading_ = false;
 
     // ── Player body ───────────────────────────────────────────────────────────
     // Player positions (local, remote, bots) are feet positions; the camera
@@ -2155,6 +2169,18 @@ private:
                            uint8_t weaponId, float yaw, float pitch,
                            const glm::vec3& tint = glm::vec3(1.0f),
                            bool viewmodelPass = false);
+
+    /**
+     * @brief Draw the magazine fitted to a weapon.
+     *
+     * `weaponTransform` is the weapon-local frame (same space as the glTF
+     * assets). `upgrades` selects the normal / extended / drum silhouette and
+     * `ammoType` selects the coloured stripe. `drop` (0..1) pulls the magazine
+     * out of the well for the reload animation.
+     */
+    void drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
+                            uint8_t upgrades, ammo::Type ammoType,
+                            float drop = 0.0f, bool viewmodel = true);
 
     /// Advance weapon bob/sway/recoil and the weapon-switch animation.
     void updateWeaponViewmodel(float deltaTime);

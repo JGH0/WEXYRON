@@ -28,7 +28,14 @@ enum Type : uint8_t {
     HE = 4,   ///< RPG high-explosive warhead (default)
     HEAT = 5, ///< high-explosive anti-tank: armour-focused warhead
     TANDEM = 6, ///< tandem warhead: best armour penetration and blast
-    COUNT = 7
+    SHRAPNEL = 7,  ///< fragmentation round: wide cone, light penetration
+    FRANGIBLE = 8, ///< anti-personnel round: shatters on armour/cover
+    RUBBER = 9,    ///< bean-bag / rubber: low damage, heavy suppression
+    APCR = 10,     ///< tungsten core: very high penetration, low soft damage
+    SABOT = 11,    ///< flechette: very fast, tight spread, armour-focused
+    SUBSONIC = 12, ///< reduced velocity / report, damage falls off at range
+    INCENDIARY = 13, ///< burning tracer round, minor damage-over-time
+    COUNT = 14
 };
 
 /// One ammo profile.
@@ -37,19 +44,31 @@ struct Spec {
     float unarmoredScale;      ///< damage multiplier before armour is applied
     float penetration;         ///< 0..1, fraction of body armour ignored
     float wallPower;           ///< relative ability to punch through cover
+    float velocityScale;       ///< projectile speed multiplier (subsonic / sabot)
+    float spreadScale;         ///< pellet / gatling spread multiplier
+    float suppression;         ///< extra weapon-control loss on hit
 };
 
-/// Ammo profiles. These are intentionally simple and data-driven; adding HE,
-/// shrapnel, subsonic, etc. later only needs a new row and an id.
+/// Ammo profiles. These are intentionally simple and data-driven; adding a
+/// round only needs a new row and an id. The enum values are part of the
+/// network protocol, so new rounds are appended and never renumbered.
 inline const Spec& spec(Type type) {
     static constexpr Spec kSpecs[COUNT] = {
-        {"FMJ",    1.00f, 0.50f, 1.00f},
-        {"AP",     0.85f, 0.90f, 1.80f},
-        {"JHP",    1.25f, 0.10f, 0.35f},
-        {"APHE",   1.15f, 0.75f, 1.45f},
-        {"HE",     1.00f, 0.50f, 0.00f},
-        {"HEAT",   0.90f, 0.95f, 0.00f},
-        {"TANDEM", 1.10f, 0.98f, 0.00f},
+        //  name          soft   pen   wall  speed  spread  suppress
+        {"FMJ",        1.00f, 0.50f, 1.00f, 1.00f, 1.00f, 0.00f},
+        {"AP",         0.85f, 0.90f, 1.80f, 1.05f, 1.00f, 0.00f},
+        {"JHP",        1.25f, 0.10f, 0.35f, 0.95f, 1.00f, 0.00f},
+        {"APHE",       1.15f, 0.75f, 1.45f, 1.05f, 1.00f, 0.00f},
+        {"HE",         1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f},
+        {"HEAT",       0.90f, 0.95f, 0.00f, 1.00f, 1.00f, 0.00f},
+        {"TANDEM",     1.10f, 0.98f, 0.00f, 1.00f, 1.00f, 0.00f},
+        {"SHRAPNEL",   1.10f, 0.25f, 0.60f, 0.95f, 1.35f, 0.00f},
+        {"FRANGIBLE",  1.20f, 0.02f, 0.10f, 1.00f, 1.00f, 0.00f},
+        {"RUBBER",     0.30f, 0.00f, 0.10f, 0.85f, 0.80f, 0.30f},
+        {"APCR",       0.75f, 0.98f, 2.20f, 1.15f, 1.00f, 0.00f},
+        {"SABOT",      0.80f, 0.92f, 2.60f, 1.40f, 0.35f, 0.00f},
+        {"SUBSONIC",   0.90f, 0.35f, 0.70f, 0.65f, 1.00f, 0.00f},
+        {"INCENDIARY", 1.05f, 0.40f, 0.80f, 1.00f, 1.00f, 0.05f},
     };
     const int index = static_cast<int>(type);
     return kSpecs[(index >= 0 && index < COUNT) ? index : FMJ];
@@ -59,8 +78,43 @@ inline bool valid(int type) { return type >= 0 && type < COUNT; }
 
 inline const char* name(Type type) { return spec(type).name; }
 
+/// Plain RGB for the coloured stripe painted on a loaded magazine. Kept
+/// dependency-free (no glm) so the dedicated server can include ammo.hpp too.
+struct Color {
+    float r, g, b;
+};
+
+/// Magazine stripe colour per round. The colours are deliberately distinct so
+/// the loaded round is readable from the weapon viewmodel alone.
+inline Color stripeColor(Type type) {
+    switch (type) {
+        case AP:         return {0.25f, 0.45f, 0.95f}; // blue
+        case JHP:        return {0.90f, 0.18f, 0.18f}; // red
+        case APHE:       return {0.95f, 0.55f, 0.10f}; // orange
+        case HE:         return {0.95f, 0.85f, 0.25f}; // yellow
+        case HEAT:       return {0.62f, 0.28f, 0.90f}; // purple
+        case TANDEM:     return {0.25f, 0.85f, 0.85f}; // cyan
+        case SHRAPNEL:   return {0.40f, 0.80f, 0.25f}; // green
+        case FRANGIBLE:  return {0.75f, 0.90f, 0.45f}; // pale green
+        case RUBBER:     return {0.55f, 0.60f, 0.65f}; // grey
+        case APCR:       return {0.90f, 0.92f, 0.96f}; // silver
+        case SABOT:      return {0.15f, 0.65f, 0.70f}; // teal
+        case SUBSONIC:   return {0.42f, 0.47f, 0.56f}; // slate
+        case INCENDIARY: return {1.00f, 0.35f, 0.05f}; // red-orange
+        case FMJ:
+        default:         return {0.85f, 0.68f, 0.25f}; // brass
+    }
+}
+
 /// Fraction of a hit that body armour absorbs for this round.
 inline float armorAbsorb(Type type) { return 1.0f - spec(type).penetration; }
+
+/// Projectile-speed multiplier for this round.
+inline float velocityScale(Type type) { return spec(type).velocityScale; }
+/// Spread multiplier (shotgun pellets / gatling rounds).
+inline float spreadScale(Type type) { return spec(type).spreadScale; }
+/// Extra suppression applied to a player hit by this round.
+inline float suppression(Type type) { return spec(type).suppression; }
 
 } // namespace ammo
 
