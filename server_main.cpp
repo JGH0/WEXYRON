@@ -430,7 +430,7 @@ int main(int argc, char* argv[]) {
         player->gameMode = input.gameMode;
         player->matchFormat = input.matchFormat;
         player->stance = input.stance <= 2 ? input.stance : 0;
-        player->weaponId = input.weaponId < 13 ? input.weaponId : 0;
+        player->weaponId = input.weaponId < weapon_defs::kWeaponCount ? input.weaponId : 0;
 
         // A client that joins a running bomb round did not see the round-start
         // reset; send the authoritative starting economy once so it drops the
@@ -469,7 +469,8 @@ int main(int argc, char* argv[]) {
                 (w == 9 && player->sidearm != 1) ||
                 (w == 10 && player->primary != 3) ||
                 (w == 11 && player->primary != 4) ||
-                (w == 12 && !player->hasAPMine);
+                (w == 12 && !player->hasAPMine) ||
+                (w == 13 && !player->hasSmokeGrenade);
             if (invalid) player->weaponId = 0;
         }
 
@@ -782,10 +783,11 @@ int main(int argc, char* argv[]) {
         state.primary = player->primary;
         state.grenades = static_cast<uint8_t>((player->hasHEGrenade ? 1 : 0) |
                                               (player->hasFlashbang ? 2 : 0) |
-                                              (player->hasAPMine ? 4 : 0));
+                                              (player->hasAPMine ? 4 : 0) |
+                                              (player->hasSmokeGrenade ? 8 : 0));
         state.melee = player->melee;
         state.sidearm = player->sidearm;
-        for (int i = 0; i < 13; ++i) {
+        for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
             state.ammo[i] = player->ammo[i];
             state.upgrades[i] = player->upgrades[i];
         }
@@ -816,12 +818,14 @@ int main(int argc, char* argv[]) {
                 player->hasHEGrenade = freshMatch;
                 player->hasFlashbang = freshMatch;
                 player->hasAPMine = false;
+                player->hasSmokeGrenade = false;
                 player->hePieces = freshMatch ? economy::kMaxGrenadePieces : 0;
                 player->flashbangPieces = freshMatch ? economy::kMaxGrenadePieces : 0;
                 player->apMinePieces = 0;
+                player->smokePieces = 0;
                 // The melee slot starts as the default knife.
                 player->melee = economy::MELEE_KNIFE;
-                for (int i = 0; i < 13; ++i) {
+                for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
                     player->ammo[i] = static_cast<uint8_t>(
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
@@ -836,11 +840,13 @@ int main(int argc, char* argv[]) {
                 player->hasHEGrenade = false;
                 player->hasFlashbang = false;
                 player->hasAPMine = false;
+                player->hasSmokeGrenade = false;
                 player->hePieces = 0;
                 player->flashbangPieces = 0;
                 player->apMinePieces = 0;
+                player->smokePieces = 0;
                 player->melee = economy::MELEE_KNIFE;
-                for (int i = 0; i < 13; ++i) {
+                for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
                     player->ammo[i] = static_cast<uint8_t>(
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
@@ -996,6 +1002,9 @@ int main(int argc, char* argv[]) {
                 case economy::ITEM_GRENADE_AP_MINE:
                     if (!player->hasAPMine) return;
                     refund = economy::price(item); player->hasAPMine = false; break;
+                case economy::ITEM_SMOKE_GRENADE:
+                    if (!player->hasSmokeGrenade) return;
+                    refund = economy::price(item); player->hasSmokeGrenade = false; break;
                 default:
                     return;
             }
@@ -1052,7 +1061,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_HE_GRENADE:
                 if (economic && player->hasHEGrenade) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasFlashbang) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasFlashbang) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
                 player->hasHEGrenade = true;
                 player->hePieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->hePieces + 1));
@@ -1060,7 +1069,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_FLASHBANG:
                 if (economic && player->hasFlashbang) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasHEGrenade) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasHEGrenade) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
                 player->hasFlashbang = true;
                 player->flashbangPieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->flashbangPieces + 1));
@@ -1068,10 +1077,18 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_GRENADE_AP_MINE:
                 if (economic && player->hasAPMine) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
                 player->hasAPMine = true;
                 player->apMinePieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->apMinePieces + 1));
+                break;
+            case economy::ITEM_SMOKE_GRENADE:
+                if (economic && player->hasSmokeGrenade) return;
+                // Max grenade types total.
+                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
+                player->hasSmokeGrenade = true;
+                player->smokePieces = static_cast<uint8_t>(std::min<int>(
+                    economy::kMaxGrenadePieces, player->smokePieces + 1));
                 break;
             case economy::ITEM_MELEE_KNIFE:
                 if (economic && player->melee == economy::MELEE_KNIFE) return;

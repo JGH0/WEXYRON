@@ -922,7 +922,8 @@ void Game::shoot() {
                  currentWeapon == MACE)         kick = 0.12f;
         else if (currentWeapon == LUNGE_MINE)   kick = 0.45f;
         else if (currentWeapon == GRENADE ||
-                 currentWeapon == FLASHBANG)    kick = 0.25f;
+                 currentWeapon == FLASHBANG ||
+                 currentWeapon == SMOKE_GRENADE)    kick = 0.25f;
         if (currentWeaponInstance) kick *= currentWeaponInstance->recoilScale();
         weaponRecoil_ = std::min(1.0f, weaponRecoil_ + kick);
     }
@@ -942,12 +943,18 @@ void Game::switchWeapon(WeaponType weapon) {
         return;
     }
 
+    // Switching away aborts a magazine swap; the new weapon starts from its
+    // current state (a reload does not continue in the background).
+    if (weapon != currentWeapon && currentWeaponInstance)
+        currentWeaponInstance->cancelReload();
+
     currentWeapon = weapon;
     weaponSwitch_ = 1.0f;   // lower the old gun / raise the new one
     weaponInspect_ = 0.0f;  // a switch always returns to the normal pose
     if (weapon == PUMP_SHOTGUN || weapon == SNIPER) lastPrimary_ = weapon;
     if (weapon == PISTOL || weapon == PRO_PISTOL) lastSidearm_ = weapon;
-    if (weapon == GRENADE || weapon == FLASHBANG || weapon == AP_MINE) lastGrenade_ = weapon;
+    if (weapon == GRENADE || weapon == FLASHBANG ||
+        weapon == AP_MINE || weapon == SMOKE_GRENADE) lastGrenade_ = weapon;
 
     // Leaving the sniper cancels a queued bolt rattle from a shot.
     if (weapon != SNIPER) sniperBoltSoundPending_ = false;
@@ -1020,23 +1027,29 @@ void Game::switchWeapon(WeaponType weapon) {
             currentWeaponInstance = apMine;
             std::cout << "Switched to AP Mine! Ammo: " << (infiniteAmmoMode ? "∞" : std::to_string(apMine->getAmmo())) << std::endl;
             break;
+        case SMOKE_GRENADE:
+            currentWeaponInstance = smokeGrenade;
+            std::cout << "Switched to Smoke Grenade! Count: "
+                      << (infiniteAmmoMode ? "∞" : std::to_string(smokeGrenadeCount)) << std::endl;
+            break;
     }
 }
 
 void Game::cycleWeapon(int direction) {
     // Mouse-wheel order: pistol, primaries, melee group, throwables. Weapons
     // the current loadout does not own are skipped.
-    static const WeaponType kOrder[13] = {
+    static const WeaponType kOrder[14] = {
         PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER, KNIFE, BATTLE_AXE, MACE,
-        LUNGE_MINE, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE
+        LUNGE_MINE, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE,
+        SMOKE_GRENADE
     };
     int index = 0;
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < 14; ++i) {
         if (kOrder[i] == currentWeapon) { index = i; break; }
     }
     const int step = direction >= 0 ? 1 : -1;
-    for (int offset = 1; offset <= 13; ++offset) {
-        const int candidate = ((index + step * offset) % 13 + 13) % 13;
+    for (int offset = 1; offset <= 14; ++offset) {
+        const int candidate = ((index + step * offset) % 14 + 14) % 14;
         if (kOrder[candidate] == currentWeapon) continue;
         if (!weaponOwned(kOrder[candidate])) continue;
         switchWeapon(kOrder[candidate]);
@@ -1044,11 +1057,12 @@ void Game::cycleWeapon(int direction) {
     }
 }
 
-void Game::ownedGrenadeTypes(WeaponType out[3], int& count) const {
+void Game::ownedGrenadeTypes(WeaponType out[4], int& count) const {
     count = 0;
     if (hasHEGrenade_)   out[count++] = GRENADE;
     if (hasFlashbang_)   out[count++] = FLASHBANG;
     if (hasAPMine_)      out[count++] = AP_MINE;
+    if (hasSmokeGrenade_)out[count++] = SMOKE_GRENADE;
 }
 
 void Game::selectWeaponSlot(int slot) {
@@ -1058,7 +1072,7 @@ void Game::selectWeaponSlot(int slot) {
     // both cycle through the owned grenade types. All rules go through
     // Weapon::slotOf so every slot behaves the same way.
     if (slot == 3 || slot == 4) {   // grenade slots
-        WeaponType owned[3]; int n = 0;
+        WeaponType owned[4]; int n = 0;
         ownedGrenadeTypes(owned, n);
         if (n <= 0) { playDryFire(); return; }
         if (slot == 4) {   // slot 5: only works when a second type exists
@@ -1649,7 +1663,7 @@ void Game::renderDroppedWeapons() {
         m = glm::rotate(m, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         m = glm::rotate(m, glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         m = glm::scale(m, glm::vec3(0.6f));
-        if (weaponIndex >= 0 && weaponIndex < 13 && weaponModels_[weaponIndex] &&
+        if (weaponIndex >= 0 && weaponIndex < weapon_defs::kWeaponCount && weaponModels_[weaponIndex] &&
             weaponModels_[weaponIndex]->isLoaded()) {
             renderer.submitModel(weaponModels_[weaponIndex].get(),
                                   &weaponModelAnims_[weaponIndex], m);
@@ -1681,10 +1695,19 @@ void Game::updateProjectiles(float deltaTime) {
             // Simple position update
             projectiles[i].position += projectiles[i].velocity * deltaTime;
 
+            // Bullets punch a temporary tunnel through smoke. This uses the
+            // frame's swept segment so fast rounds cannot skip the cloud.
+            const int ptype = projectiles[i].type;
+            if ((ptype == 0 || ptype == 3 || ptype == 4 || ptype == 6) &&
+                glm::length(projectiles[i].position - prevPos) > 0.001f) {
+                carveSmokeHoles(prevPos, projectiles[i].position, 0.9f);
+            }
+
             // Check projectile type using the type field
             bool isGrenade = projectiles[i].type == 1;
             bool isFlashbang = projectiles[i].type == 2;
             bool isRpg = projectiles[i].type == 5;
+            bool isSmoke = projectiles[i].type == 8;
 
             auto detonateAndDeactivate = [&](const glm::vec3& atPos) {
                 if (projectiles[i].detonated || !projectiles[i].active) return; // Prevent double detonation
@@ -1698,6 +1721,8 @@ void Game::updateProjectiles(float deltaTime) {
                 } else if (isRpg) {
                     // RPG rocket explodes on impact.
                     createSimpleExplosion(atPos, &projectiles[i]);
+                } else if (isSmoke) {
+                    spawnSmokeCloud(atPos);
                 } else {
                     // Bullets: no explosion, no bounce. Just leave a mark.
                     createBulletHole(atPos, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1706,7 +1731,7 @@ void Game::updateProjectiles(float deltaTime) {
             };
             
             // Check map block collisions for grenades/flashbangs (they should bounce, not stick)
-            if ((isGrenade || isFlashbang || isRpg) && currentMap) {
+            if ((isGrenade || isFlashbang || isRpg || isSmoke) && currentMap) {
                 const std::vector<MapBlock>& blocks = currentMap->getBlocks();
                 glm::vec3 rayDir = projectiles[i].position - prevPos;
                 float rayLength = glm::length(rayDir);
@@ -1776,8 +1801,8 @@ void Game::updateProjectiles(float deltaTime) {
 
             // Detonate / expire with no bounce
             if (projectiles[i].lifetime <= 0.0f) {
-                // Grenade, RPG rocket or Flashbang -> detonate.
-                if (isGrenade || isFlashbang || isRpg) {
+                // Grenade, RPG rocket, Flashbang or smoke canister -> pop.
+                if (isGrenade || isFlashbang || isRpg || isSmoke) {
                     detonateAndDeactivate(projectiles[i].position);
                 } else {
                     projectiles[i].active = false;
@@ -1796,6 +1821,17 @@ void Game::updateProjectiles(float deltaTime) {
                 hitTarget = checkProjectileRemoteCollision(projectiles[i]) || hitTarget;
             }
             if (hitTarget && projectiles[i].active) {
+                // Smoke pops on contact regardless of who threw it. It deals
+                // no damage, so there is nothing to authorise server-side.
+                if (projectiles[i].type == 8) {
+                    projectiles[i].detonated = true;
+                    projectiles[i].active = false;
+                    --activeProjectiles;
+                    spawnSmokeCloud(projectiles[i].position);
+                    std::cout << "Smoke canister hit a player! Active: "
+                              << activeProjectiles << std::endl;
+                    continue;
+                }
                 // A throwable/rocket that hits a body detonates right there
                 // (the server only relays blasts that hit the map).
                 const bool localBlast =
@@ -1868,7 +1904,8 @@ void Game::updateProjectiles(float deltaTime) {
                 // straight through walls for its full lifetime.
                 const bool isBullet = projectiles[i].type == 0 ||
                                       projectiles[i].type == 3 ||
-                                      projectiles[i].type == 4;
+                                      projectiles[i].type == 4 ||
+                                      projectiles[i].type == 6;
 
                 if (isBullet) {
                     // Bullets: simple impact, no bounce, no explosion
@@ -1908,6 +1945,16 @@ void Game::updateProjectiles(float deltaTime) {
                     }
                     std::cout << "RPG exploded on wall! Active: " << activeProjectiles << std::endl;
                 }
+                else if (projectiles[i].type == 8) {
+                    // Smoke canister: pop the cloud where it lands.
+                    if (!projectiles[i].detonated) {
+                        projectiles[i].detonated = true;
+                        projectiles[i].active = false;
+                        activeProjectiles--;
+                        spawnSmokeCloud(projectiles[i].position);
+                    }
+                    std::cout << "Smoke canister landed! Active: " << activeProjectiles << std::endl;
+                }
             }
         }
     }
@@ -1926,6 +1973,10 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
 
     // 3D boom at the blast position (attenuated/panned from the camera).
     playSoundEffect("explosion", position);
+
+    // A blast pushes nearby smoke outward, opening a temporary gap even
+    // without hitting the cloud directly.
+    pushSmokeFromBlast(position, explosionRadius_ * 2.4f, 11.0f);
     
     // Create big red explosion cube that will expand and fade
     // Find an inactive explosion slot
@@ -2139,6 +2190,242 @@ void Game::renderExplosions() {
             // Red color with alpha based on lifetime
             glm::vec3 color = explosions[i].color * alpha;
             renderer.drawCube(model, color);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Smoke screens
+// ---------------------------------------------------------------------------
+namespace {
+
+/// Small, deterministic PRNG so every client builds the same puff layout from
+/// a cloud seed (and the layout stays stable while the cloud animates).
+float smokeRand(uint32_t& state) {
+    state = state * 1664525u + 1013904223u;
+    return static_cast<float>(state >> 8) * (1.0f / 16777216.0f);
+}
+
+/// Squared distance from a point to a line segment.
+float segmentDistanceSq(const glm::vec3& point, const glm::vec3& a,
+                        const glm::vec3& b) {
+    const glm::vec3 ab = b - a;
+    const float lengthSq = glm::dot(ab, ab);
+    const float t = lengthSq > 1.0e-8f
+                        ? glm::clamp(glm::dot(point - a, ab) / lengthSq, 0.0f, 1.0f)
+                        : 0.0f;
+    const glm::vec3 delta = point - (a + ab * t);
+    return glm::dot(delta, delta);
+}
+
+} // namespace
+
+void Game::spawnSmokeCloud(const glm::vec3& position) {
+    // Prefer an unused slot; when all are busy, recycle the oldest cloud so a
+    // long round cannot exhaust the pool.
+    int slot = -1;
+    for (int i = 0; i < MAX_SMOKE_CLOUDS; ++i) {
+        if (!smokeClouds[i].active) { slot = i; break; }
+    }
+    if (slot < 0) {
+        float oldest = -1.0f;
+        for (int i = 0; i < MAX_SMOKE_CLOUDS; ++i) {
+            if (smokeClouds[i].age > oldest) {
+                oldest = smokeClouds[i].age;
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) return;
+
+    SmokeCloud& cloud = smokeClouds[slot];
+    cloud.position = position + glm::vec3(0.0f, kSmokeCloudHeight * 0.28f, 0.0f);
+    cloud.velocity = glm::vec3(0.0f);
+    cloud.radius = kSmokeCloudRadius;
+    cloud.height = kSmokeCloudHeight;
+    cloud.age = 0.0f;
+    cloud.lifetime = kSmokeCloudLifetime;
+    cloud.seed = static_cast<float>((slot + 1) * 97) +
+                 position.x * 13.0f + position.z * 7.0f;
+    cloud.active = true;
+    for (SmokeHole& hole : cloud.holes) hole.life = 0.0f;
+    cloud.nextHole = 0;
+
+    std::cout << "Smoke cloud started at (" << cloud.position.x << ", "
+              << cloud.position.y << ", " << cloud.position.z << ")" << std::endl;
+}
+
+void Game::updateSmokeClouds(float deltaTime) {
+    for (SmokeCloud& cloud : smokeClouds) {
+        if (!cloud.active) continue;
+
+        cloud.age += deltaTime;
+
+        // Blast push: drift away, then settle. Damping is exponential so the
+        // cloud keeps moving for a moment instead of snapping back.
+        if (glm::dot(cloud.velocity, cloud.velocity) > 1.0e-4f) {
+            cloud.position += cloud.velocity * deltaTime;
+            cloud.velocity *= std::exp(-2.2f * deltaTime);
+        } else {
+            cloud.velocity = glm::vec3(0.0f);
+        }
+
+        for (SmokeHole& hole : cloud.holes) {
+            if (hole.life > 0.0f) hole.life -= deltaTime;
+        }
+
+        if (cloud.age >= cloud.lifetime) {
+            cloud.active = false;
+        }
+    }
+}
+
+void Game::carveSmokeHoles(const glm::vec3& from, const glm::vec3& to,
+                           float holeRadius) {
+    for (SmokeCloud& cloud : smokeClouds) {
+        if (!cloud.active) continue;
+
+        // Only carve when the bullet segment actually enters the cloud volume.
+        // Compare in an ellipsoid-normalised space so the vertical extent is
+        // respected (a shot over the top leaves no hole).
+        const float invRadius = 1.0f / std::max(0.1f, cloud.radius);
+        const float invHeight = 1.0f / std::max(0.1f, cloud.height);
+        const glm::vec3 a((from.x - cloud.position.x) * invRadius,
+                          (from.y - cloud.position.y) * invHeight,
+                          (from.z - cloud.position.z) * invRadius);
+        const glm::vec3 b((to.x - cloud.position.x) * invRadius,
+                          (to.y - cloud.position.y) * invHeight,
+                          (to.z - cloud.position.z) * invRadius);
+        const float distanceSq = segmentDistanceSq(glm::vec3(0.0f), a, b);
+        if (distanceSq > 1.0f) continue;
+
+        SmokeHole& hole = cloud.holes[cloud.nextHole];
+        cloud.nextHole = (cloud.nextHole + 1) % SmokeCloud::kMaxHoles;
+        hole.start = from;
+        hole.end = to;
+        hole.maxLife = 1.6f;
+        hole.life = hole.maxLife;
+        (void)holeRadius;
+    }
+}
+
+void Game::pushSmokeFromBlast(const glm::vec3& position, float radius,
+                              float strength) {
+    if (radius <= 0.0f) return;
+    for (SmokeCloud& cloud : smokeClouds) {
+        if (!cloud.active) continue;
+        const glm::vec3 delta = cloud.position - position;
+        const float distance = glm::length(delta);
+        if (distance > radius + cloud.radius) continue;
+
+        // Closer blasts push harder. Directly centred blasts shove the cloud
+        // upward/sideways so it does not divide by zero.
+        float falloff = 1.0f - glm::clamp(distance / radius, 0.0f, 1.0f);
+        glm::vec3 direction = distance > 0.05f
+                                  ? delta / distance
+                                  : glm::vec3(0.0f, 1.0f, 0.0f);
+        direction.y = std::max(direction.y, 0.18f);
+        direction = glm::normalize(direction);
+
+        cloud.velocity += direction * (strength * falloff);
+        cloud.position += direction * (strength * falloff * 0.05f);
+    }
+}
+
+void Game::renderSmokeClouds() {
+    // The cloud is a cluster of soft translucent puffs rather than one cube.
+    //
+    // A textured billboard would be the usual way to draw smoke, but the
+    // renderer only has flat-shaded geometry. So the volume is faked with a
+    // large number of small, low-alpha boxes scattered evenly through an
+    // ellipsoid: the many overlapping faces read as a soft grey mass, and the
+    // silhouette stays round because each box is much smaller than the cloud.
+    // Every puff is drawn twice at different angles to break up its outline.
+    constexpr int kPuffs = 480;
+    for (const SmokeCloud& cloud : smokeClouds) {
+        if (!cloud.active) continue;
+
+        const float fadeIn = glm::clamp(cloud.age / 0.9f, 0.0f, 1.0f);
+        const float fadeOut = glm::clamp((cloud.lifetime - cloud.age) / 3.0f,
+                                         0.0f, 1.0f);
+        const float fade = std::min(fadeIn, fadeOut);
+        if (fade <= 0.001f) continue;
+        // The cloud swells a little as it forms.
+        const float grow = 0.82f + 0.18f * fadeIn;
+
+        for (int i = 0; i < kPuffs; ++i) {
+            uint32_t rng = static_cast<uint32_t>(
+                static_cast<int>(cloud.seed * 101.0f) + i * 7919);
+            const float r0 = smokeRand(rng);
+            const float r1 = smokeRand(rng);
+            const float r2 = smokeRand(rng);
+            const float r3 = smokeRand(rng);
+            const float r4 = smokeRand(rng);
+
+            // Uniform point in a unit ball: z uniform, radius cbrt-uniform,
+            // azimuth uniform. Filling the ellipsoid evenly keeps the puffs
+            // from clumping on a shell (which read as grey shards).
+            const float z = 2.0f * r0 - 1.0f;
+            const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+            const float theta = 6.2831853f * r1;
+            const float radial = 0.20f + 0.80f * std::cbrt(r2);
+            const glm::vec3 offset(
+                std::cos(theta) * ring * cloud.radius * radial,
+                z * cloud.height * 0.46f * radial,
+                std::sin(theta) * ring * cloud.radius * radial);
+            const glm::vec3 center = cloud.position + offset;
+
+            // Bullet tunnels fade the puffs whose centres lie on the path.
+            float holeOcclusion = 0.0f;
+            for (const SmokeHole& hole : cloud.holes) {
+                if (hole.life <= 0.0f) continue;
+                const float distanceSq =
+                    segmentDistanceSq(center, hole.start, hole.end);
+                const float holeR = 0.95f;
+                if (distanceSq >= holeR * holeR) continue;
+                const float proximity = 1.0f - std::sqrt(distanceSq) / holeR;
+                const float strength = hole.life / std::max(0.01f, hole.maxLife);
+                holeOcclusion = std::max(holeOcclusion,
+                                         glm::clamp(proximity * strength * 2.2f,
+                                                    0.0f, 1.0f));
+            }
+            if (holeOcclusion >= 0.995f) continue;
+
+            // Smaller, fainter puffs near the rim keep the silhouette soft.
+            const float rim = glm::clamp((radial - 0.72f) / 0.28f, 0.0f, 1.0f);
+            const float edge = 1.0f - rim * rim * (3.0f - 2.0f * rim);
+            const float puffSize = (0.58f + 0.42f * r3) * grow *
+                                   (0.78f + 0.22f * edge);
+            // 5x base alpha for a very dense, vision-blocking cloud.
+            const float baseAlpha = fade * (1.0f - holeOcclusion) *
+                                    (0.90f + 0.10f * edge);
+            // Much darker shade so the cloud is nearly opaque.
+            const float heightMix = glm::clamp(z * 0.5f + 0.5f, 0.0f, 1.0f);
+            const glm::vec3 shade =
+                glm::mix(glm::vec3(0.12f, 0.13f, 0.15f),
+                         glm::vec3(0.22f, 0.24f, 0.26f),
+                         heightMix) * (0.75f + 0.20f * r4);
+
+            auto submitPuff = [&](float scale, float alpha, float yaw, float tilt,
+                                  float roll) {
+                if (alpha <= 0.001f) return;
+                glm::mat4 rot(1.0f);
+                rot = glm::rotate(rot, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+                rot = glm::rotate(rot, glm::radians(tilt), glm::vec3(1.0f, 0.0f, 0.0f));
+                rot = glm::rotate(rot, glm::radians(roll), glm::vec3(0.0f, 0.0f, 1.0f));
+                const glm::vec3 ax = glm::vec3(rot[0]) * (puffSize * scale);
+                const glm::vec3 ay = glm::vec3(rot[1]) * (puffSize * scale * 0.92f);
+                const glm::vec3 az = glm::vec3(rot[2]) * (puffSize * scale);
+                renderer.submitOrientedBox(center, ax, ay, az, shade,
+                                           BlendMode::Alpha, alpha);
+            };
+
+            // Outer haze plus a denser, smaller core at another angle.
+            // Half the alpha (2x more transparent), but 5x more particles.
+            submitPuff(1.0f, baseAlpha * 0.25f, r1 * 360.0f, r2 * 180.0f,
+                       r3 * 360.0f);
+            submitPuff(0.70f, baseAlpha * 0.35f, r2 * 360.0f, r3 * 180.0f,
+                       r0 * 360.0f);
         }
     }
 }

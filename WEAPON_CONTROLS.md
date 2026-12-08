@@ -7,9 +7,9 @@
 - **1 Key** - Primary slot (shotgun, sniper, RPG or gatling — only one at a time)
 - **2 Key** - Sidearm (pistol / pro pistol; press again to toggle)
 - **3 Key** - Melee (equips the carried melee weapon: knife, axe, mace or lunge mine)
-- **4 Key** - HE Grenade
-- **5 Key** - Flashbang
-- **R Key** - Reload the held firearm (it also reloads automatically when the magazine is empty)
+- **4 Key** - Grenade slot (cycles through the grenade types you carry: HE, flashbang, AP mine, smoke)
+- **5 Key** - Second carried grenade type (same cycling list)
+- **R Key** - Reload the held firearm (it also reloads automatically when the magazine is empty). The pump shotgun loads shell by shell; firing interrupts the reload and keeps the shells already inserted. Switching weapons cancels a reload instead of resuming it later.
 - **B Key** - Buy menu (buy phase in Bomb Defusal; free items in other modes)
 - **G Key** - Toggle between Grenade and Flashbang
 - **I Key** - Inspect the held weapon (animation; cancelled by firing)
@@ -44,7 +44,8 @@ can be changed in **Settings → Controls**.
 - Prices: kevlar **$650**, defuse kit **$400**, pump shotgun **$1500**, sniper
   **$4750**, pro pistol **$800**, HE grenade **$300**, flashbang **$200**, battle
   axe **$600**, mace **$800**, lunge mine **$1000**, RPG **$5000**, gatling gun
-  **$8000**, AP mine **$4000**. The starter pistol and knife are free.
+  **$8000**, AP mine **$4000**, smoke grenade **$300**. The starter pistol and
+  knife are free.
 - Ammunition is purchased **per weapon** in its right-click upgrade panel, in a
   separate AMMUNITION block. Pistols and the sniper share FMJ (free), AP
   **$300**, JHP **$350**, Frangible **$250**, Rubber **$150**, Subsonic
@@ -116,6 +117,10 @@ can be changed in **Settings → Controls**.
     100-round belt. Restricted to Deathmatch / Team Deathmatch.
 13. **AP Mine** - Anti-personnel mine thrown in the grenade slot; arms after a
     short delay and detonates when an enemy steps close.
+14. **Smoke Grenade** - Thrown in the grenade slot; pops into a large volumetric
+    smoke screen that blocks vision for about 18 seconds. Bullets fired through
+    the cloud punch temporary tunnels that close again after a moment, and an
+    explosion next to a cloud shoves the smoke outward.
 
 ## How to Test
 1. Run `./run.sh`
@@ -136,5 +141,7 @@ can be changed in **Settings → Controls**.
 ## Notes
 - Bullet hits are detected with swept (continuous) collision, so the high
   velocities do not make shots tunnel through players.
+- Smoke screens are purely visual: bullets pass through them but leave a short
+  lived hole along their path, and explosions push the cloud away.
 - The sniper's headshot multiplier is 2x (200 damage, accepted by the server
   up to 160); a body shot deals 100 and is already lethal.

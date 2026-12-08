@@ -129,6 +129,59 @@ int main() {
     CHECK(testSniper.getAmmo() == testSniper.capacity());
     CHECK(testSniper.getReserveAmmo() == 10);
 
+    // The pump shotgun reloads one shell at a time: after one shell interval
+    // the gun holds exactly one more round, keeps loading, and can still fire
+    // (firing cancels the remaining shell loop).
+    PumpShotgun shellShotgun(false);
+    CHECK(shellShotgun.capacity() == 8);
+    shellShotgun.setAmmo(0);
+    shellShotgun.reload();
+    CHECK(shellShotgun.isReloading());
+    const float shellTime = shellShotgun.reloadDuration();
+    CHECK(shellTime < 1.0f);
+    CHECK(shellShotgun.canShoot() == false);   // empty until the first shell
+    shellShotgun.updateCooldown(shellTime + 0.01f);
+    CHECK(shellShotgun.getAmmo() == 1);
+    CHECK(shellShotgun.getReserveAmmo() == 23);
+    CHECK(shellShotgun.isReloading());
+    CHECK(shellShotgun.canShoot());            // one live shell can be fired
+    shellShotgun.updateCooldown(shellTime + 0.01f);
+    CHECK(shellShotgun.getAmmo() == 2);
+
+    // Smoke screens: a canister creates one cloud; a bullet carve leaves a
+    // temporary tunnel; a blast push moves the cloud; the tunnel closes again.
+    glm::vec3 smokeFeet, smokeVel;
+    bool smokeGround = false;
+    game.debugPlayerState(smokeFeet, smokeVel, smokeGround);
+    game.debugSpawnSmokeForTest(smokeFeet + glm::vec3(4.0f, 0.0f, 0.0f));
+    CHECK(game.debugActiveSmokeCloudsForTest() == 1);
+    const glm::vec3 smokeCenter = game.debugSmokeCenterForTest(0);
+    CHECK(game.debugSmokeRadiusForTest(0) > 4.0f);
+    game.debugCarveSmokeForTest(smokeCenter + glm::vec3(-10.0f, 0.0f, 0.0f),
+                                smokeCenter + glm::vec3(10.0f, 0.0f, 0.0f));
+    CHECK(game.debugSmokeHoleCountForTest(0) == 1);
+    game.debugPushSmokeForTest(smokeCenter + glm::vec3(-2.0f, 0.0f, 0.0f),
+                               10.0f);
+    game.debugStepForTest(2, kDt);
+    CHECK(glm::length(game.debugSmokeCenterForTest(0) - smokeCenter) > 0.02f);
+    game.debugStepForTest(120, kDt);
+    CHECK(game.debugSmokeHoleCountForTest(0) == 0);
+
+    // The smoke grenade is a buyable grenade-slot item (free mode here).
+    game.debugBuyItemForTest(economy::ITEM_SMOKE_GRENADE);
+    CHECK(game.debugWeaponOwnedForTest(13));   // SMOKE_GRENADE
+
+    // End to end: throwing the canister at the floor pops a second cloud.
+    const int cloudsBefore = game.debugActiveSmokeCloudsForTest();
+    game.debugSetViewForTest(smokeFeet + glm::vec3(0.0f, 1.7f, 0.0f),
+                             0.0f, -80.0f);
+    for (int i = 0; i < 8 && game.debugWeaponForTest() != 13; ++i)
+        game.debugSelectWeaponSlotForTest(3);
+    CHECK(game.debugWeaponForTest() == 13);
+    game.debugShootAndStepForTest();
+    game.debugStepForTest(90, kDt);
+    CHECK(game.debugActiveSmokeCloudsForTest() >= cloudsBefore + 1);
+
     // Sniper-only thermal scope.
     game.debugBuyUpgradeForTest(2, weapon_defs::UPG_THERMAL_SCOPE);
     CHECK((game.debugWeaponUpgradeMaskForTest(2) &

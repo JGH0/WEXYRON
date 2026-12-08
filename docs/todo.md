@@ -2,7 +2,6 @@
 
 ### New weapon concepts:
 Flamethorwer (new phisiks elements and graphci ih for that needed)
-Smoke granades
 More ammo types to buy for the weapons such as: 
   | Type                                     | Penetration              | Damage vs. Unarmored | Damage vs. Armored | Notes                                                                                                                       |
   | ---------------------------------------- | ------------------------ | -------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |

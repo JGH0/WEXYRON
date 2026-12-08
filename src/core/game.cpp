@@ -286,6 +286,8 @@ Game::Game(int width, int height)
       shotgunAmmo(25),
       grenadeCount(economy::kMaxGrenadePieces),
       flashbangCount(economy::kMaxGrenadePieces),
+      apMineCount(0),
+      smokeGrenadeCount(0),
       grenadeCooldown(0.0f),
       flashbangCooldown(0.0f),
       flashEffectTime(0.0f),
@@ -389,6 +391,7 @@ Game::Game(int width, int height)
     sniper    = new Sniper(infiniteAmmoMode);
     grenade   = new Grenade(3, infiniteAmmoMode);
     flashbang = new Flashbang(2, infiniteAmmoMode);
+    smokeGrenade = new SmokeGrenade(2, infiniteAmmoMode);
     knife     = new Knife();
     battleAxe = new BattleAxe();
     mace      = new Mace();
@@ -559,6 +562,7 @@ Game::~Game() {
     delete sniper;
     delete grenade;
     delete flashbang;
+    delete smokeGrenade;
     delete knife;
     delete battleAxe;
     delete mace;
@@ -679,7 +683,7 @@ void Game::initModels() {
     }
 
     // First-person weapon viewmodels, indexed like WeaponType.
-    static const char* const kFiles[13] = {
+    static const char* const kFiles[weapon_defs::kWeaponCount] = {
         "assets/models/weapon_pistol.glb",
         "assets/models/weapon_shotgun.glb",
         "assets/models/weapon_sniper.glb",
@@ -693,8 +697,9 @@ void Game::initModels() {
         "assets/models/weapon_rpg.glb",
         "assets/models/weapon_gatling.glb",
         "assets/models/weapon_ap_mine.glb",
+        nullptr,    // SMOKE_GRENADE (procedural fallback)
     };
-    for (int i = 0; i < 13; ++i) {
+    for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
         if (!kFiles[i]) continue;
         weaponModels_[i] = std::make_unique<GltfModel>();
         if (!weaponModels_[i]->load(kFiles[i])) {
@@ -1211,6 +1216,8 @@ void Game::resetGame() {
     // Placed mines and dropped weapons do not survive a map/match reset.
     for (int i = 0; i < MAX_PLACED_MINES; ++i) placedMines[i].active = false;
     for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
+    // Smoke screens are tied to the map/round as well.
+    for (SmokeCloud& cloud : smokeClouds) cloud.active = false;
 
     // Enemies
     activeEnemies = 0;
@@ -1287,6 +1294,7 @@ bool Game::weaponOwned(WeaponType weapon) const {
         case GRENADE:      return hasHEGrenade_;
         case FLASHBANG:    return hasFlashbang_;
         case AP_MINE:      return hasAPMine_;
+        case SMOKE_GRENADE:return hasSmokeGrenade_;
         case BATTLE_AXE:   return meleeWeapon_ == BATTLE_AXE;
         case MACE:         return meleeWeapon_ == MACE;
         case LUNGE_MINE:   return meleeWeapon_ == LUNGE_MINE;
@@ -1307,6 +1315,7 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (sniper)    sniper->setInfiniteAmmo(infiniteAmmoMode);
     if (grenade)   grenade->setInfiniteAmmo(infiniteAmmoMode);
     if (flashbang) flashbang->setInfiniteAmmo(infiniteAmmoMode);
+    if (smokeGrenade) smokeGrenade->setInfiniteAmmo(infiniteAmmoMode);
     if (rpg)       rpg->setInfiniteAmmo(infiniteAmmoMode);
     if (gatlingGun) gatlingGun->setInfiniteAmmo(infiniteAmmoMode);
     if (apMine)    apMine->setInfiniteAmmo(infiniteAmmoMode);
@@ -1372,7 +1381,7 @@ float Game::loadoutWeight() const {
     return weapon_defs::loadoutWeight(primary, sidearm,
                                       static_cast<int>(meleeWeapon_),
                                       hasHEGrenade_, hasFlashbang_, hasAPMine_,
-                                      armor_);
+                                      hasSmokeGrenade_, armor_);
 }
 
 float Game::loadoutMovementScale() const {
@@ -1425,12 +1434,14 @@ void Game::refillAllAmmo() {
     if (sniper)    sniper->refill();
     if (grenade)   grenade->refill();
     if (flashbang) flashbang->refill();
+    if (smokeGrenade) smokeGrenade->refill();
     if (lungeMine) lungeMine->refill();
     // Legacy mirrors used by the old per-weapon helpers and the console log.
     pistolAmmo     = pistol ? pistol->getAmmo() : 0;
     shotgunAmmo    = shotgun ? shotgun->getAmmo() : 0;
     grenadeCount   = grenade ? grenade->getAmmo() : 0;
     flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+    smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
 }
 
 void Game::resetRoundLoadout() {
@@ -1448,6 +1459,7 @@ void Game::resetRoundLoadout() {
             hasHEGrenade_ = false;
             hasFlashbang_ = false;
             hasAPMine_ = false;
+            hasSmokeGrenade_ = false;
             armor_ = 0;
             defuseKit_ = false;
             meleeWeapon_ = KNIFE;
@@ -1461,6 +1473,7 @@ void Game::resetRoundLoadout() {
             hasHEGrenade_ = true;
             hasFlashbang_ = true;
             hasAPMine_ = false;
+            hasSmokeGrenade_ = false;
         }
         firstEconomyRound_ = false;
     } else {
@@ -1469,6 +1482,7 @@ void Game::resetRoundLoadout() {
         hasHEGrenade_ = true;
         hasFlashbang_ = true;
         hasAPMine_ = false;
+        hasSmokeGrenade_ = false;
         armor_ = 0;
         defuseKit_ = false;
     }
@@ -1476,9 +1490,11 @@ void Game::resetRoundLoadout() {
     if (grenade && !hasHEGrenade_) grenade->setAmmo(0);
     if (flashbang && !hasFlashbang_) flashbang->setAmmo(0);
     if (apMine && !hasAPMine_) apMine->setAmmo(0);
+    if (smokeGrenade && !hasSmokeGrenade_) smokeGrenade->setAmmo(0);
     grenadeCount = grenade ? grenade->getAmmo() : 0;
     flashbangCount = flashbang ? flashbang->getAmmo() : 0;
     apMineCount = apMine ? apMine->getAmmo() : 0;
+    smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
 
     // Spawn with the primary that was last held, if it is still owned.
     if (isEconomyMode() && weaponOwned(lastPrimary_)) {
@@ -1528,6 +1544,7 @@ void Game::resetEconomyForMatch() {
     hasHEGrenade_ = !economic;
     hasFlashbang_ = !economic;
     hasAPMine_ = false;
+    hasSmokeGrenade_ = false;
     // The starter pistol is always owned; the pro pistol is a purchase.
     hasProPistol_ = false;
     lastSidearm_ = PISTOL;
@@ -1643,7 +1660,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_HE_GRENADE:
             if (economic && hasHEGrenade_) return false;
             // Max grenade types total.
-            if (economic && (int(hasFlashbang_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasFlashbang_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
             hasHEGrenade_ = true;
             if (grenade) grenade->setAmmo(free ? grenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             grenadeCount = grenade ? grenade->getAmmo() : 0;
@@ -1651,7 +1668,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_FLASHBANG:
             if (economic && hasFlashbang_) return false;
             // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasHEGrenade_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
             hasFlashbang_ = true;
             if (flashbang) flashbang->setAmmo(free ? flashbang->getInitialAmmo() : economy::kMaxGrenadePieces);
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
@@ -1659,10 +1676,18 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_GRENADE_AP_MINE:
             if (economic && hasAPMine_) return false;
             // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
             hasAPMine_ = true;
             if (apMine) apMine->setAmmo(free ? apMine->getInitialAmmo() : economy::kMaxGrenadePieces);
             apMineCount = apMine ? apMine->getAmmo() : 0;
+            break;
+        case economy::ITEM_SMOKE_GRENADE:
+            if (economic && hasSmokeGrenade_) return false;
+            // Max grenade types total.
+            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
+            hasSmokeGrenade_ = true;
+            if (smokeGrenade) smokeGrenade->setAmmo(free ? smokeGrenade->getInitialAmmo() : economy::kMaxGrenadePieces);
+            smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
             break;
         case economy::ITEM_SIDEARM_PISTOL:
             // The starter pistol is always owned: this row just re-equips it.
@@ -1891,6 +1916,13 @@ bool Game::applySellItem(economy::Item item, bool free) {
             hasAPMine_ = false;
             if (apMine) apMine->setAmmo(0);
             apMineCount = 0;
+            break;
+        case economy::ITEM_SMOKE_GRENADE:
+            if (!hasSmokeGrenade_) return false;
+            refund = economy::price(item);
+            hasSmokeGrenade_ = false;
+            if (smokeGrenade) smokeGrenade->setAmmo(0);
+            smokeGrenadeCount = 0;
             break;
         default:
             // Starter pistol / knife / HE+Flashbang freebies are not sellable.

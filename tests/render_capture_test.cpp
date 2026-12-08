@@ -231,6 +231,14 @@ int capture(const fs::path& out) {
         game.debugBuyItemForTest(economy::ITEM_AMMO_APCR);
         game.debugStepForTest(4, 1.0f / 60.0f);
         renderAndSave(game, out, "viewmodel_gatling", failures, [] {});
+
+        // Smoke screen: a volumetric cloud filling the view, drawn with
+        // blended puffs so it is testable as a normal world-space frame.
+        game.debugSpawnSmokeForTest(glm::vec3(7.0f, 0.0f, 0.0f));
+        game.debugStepForTest(40, 1.0f / 60.0f);
+        renderAndSave(game, out, "smoke_screen", failures, [&] {
+            game.debugSetViewForTest(glm::vec3(0.0f, 1.7f, 0.0f), 0.0f, 0.0f);
+        });
     }
 
     // Resizing: the renderer must follow the framebuffer size on the next

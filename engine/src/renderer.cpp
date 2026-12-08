@@ -294,7 +294,8 @@ void Renderer::beginFrame() {
     // The screen is cleared by the backend when the frame is drawn (endFrame).
     worldDrawsThisFrame_ = 0;
     uiItems_.clear();
-    batches_[WORLD_ALPHA].instances.clear();
+    batches_[WORLD_DYNAMIC].instances.clear();
+    batches_[WORLD_BLENDED].instances.clear();
 
     // The held weapon is rebuilt every frame (bob/sway/recoil animate it).
     batches_[WORLD_VIEWMODEL].instances.clear();
@@ -377,7 +378,7 @@ void Renderer::pushInstance(BatchId id, const InstanceGPU& inst) {
     // carry the map look are already the grayscale twin layers (buildWorld),
     // so only the per-instance colour/tint needs converting. UI and the
     // viewmodel stay untouched.
-    if (thermalWorld_ && (id == WORLD_OPAQUE || id == WORLD_ALPHA)) {
+    if (thermalWorld_ && (id == WORLD_OPAQUE || id == WORLD_BLENDED)) {
         auto gray = [](const glm::vec3& c) {
             const float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
             return std::pow(std::clamp(lum, 0.0f, 1.0f), 0.75f);
@@ -463,7 +464,7 @@ void Renderer::pushBoxFaces(BatchId id, const glm::vec3& centre,
 void Renderer::submitBox(const glm::vec3& center, const glm::vec3& size,
                          const glm::vec3& color, BlendMode mode, float alpha) {
     const BatchId id = inUi_ ? UI_SCRATCH
-        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_ALPHA);
+        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_BLENDED);
     pushBoxFaces(id, center,
                  glm::vec3(size.x, 0, 0), glm::vec3(0, size.y, 0), glm::vec3(0, 0, size.z),
                  glm::vec4(color, alpha), glm::vec4(0, 0, 1, 1),
@@ -477,7 +478,7 @@ void Renderer::submitRotatedBox(const glm::vec3& center, const glm::vec3& size,
     glm::vec3 ax, ay, az;
     rotationBasis(yawDeg, pitchDeg, ax, ay, az);
     const glm::vec3 ex = ax * size.x, ey = ay * size.y, ez = az * size.z;
-    const BatchId id = mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_ALPHA;
+    const BatchId id = mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_BLENDED;
 
     if (textureLayerId >= 0) {
         pushBoxFaces(id, center, ex, ey, ez,
@@ -496,7 +497,7 @@ void Renderer::submitOrientedBox(const glm::vec3& center,
                                  const glm::vec3& color, BlendMode mode,
                                  float alpha) {
     const BatchId id = inUi_ ? UI_SCRATCH
-        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_ALPHA);
+        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_BLENDED);
     pushBoxFaces(id, center, axisX, axisY, axisZ, glm::vec4(color, alpha),
                  glm::vec4(0.0f, 0.0f, 1.0f, 1.0f), glm::vec4(1.0f),
                  glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -627,7 +628,7 @@ void Renderer::endFrame() {
     // setProjection(), which must not disturb the 3D camera, so keep them apart.
     // 3D this frame, and whether the camera history is broken: a menu frame
     // in between, or an explicit cut from the game.
-    const bool has3D = !mapBatch.instances.empty() || !batches_[WORLD_ALPHA].instances.empty() ||
+    const bool has3D = !mapBatch.instances.empty() || !batches_[WORLD_BLENDED].instances.empty() ||
                        !worldModels_.empty();
     const double now = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -648,7 +649,8 @@ void Renderer::endFrame() {
     frame.worldViewProjection = worldProjection_ * worldView_;
     frame.worldStatic = &mapBatch.instances;
     frame.staticRevision = staticRevision_;
-    frame.worldDynamic = &batches_[WORLD_ALPHA].instances;
+    frame.worldDynamic = &batches_[WORLD_DYNAMIC].instances;
+    frame.worldAlpha = &batches_[WORLD_BLENDED].instances;
     frame.worldModels = &worldModels_;
     frame.viewmodelViewProjection = viewmodelProjection_ * viewmodelView_;
     frame.viewmodelBoxes = &batches_[WORLD_VIEWMODEL].instances;
@@ -783,7 +785,7 @@ void Renderer::drawCube(const glm::mat4& model, const glm::vec3& color) {
     // Dynamic world objects (enemies, projectiles, FX) go to the per-frame
     // batch: appending them to WORLD_OPAQUE used to grow the "static" map
     // buffer every frame and re-upload over the map geometry.
-    const BatchId id = inUi_ ? UI_SCRATCH : WORLD_ALPHA;
+    const BatchId id = inUi_ ? UI_SCRATCH : WORLD_DYNAMIC;
     pushBoxFaces(id, centre, ax, ay, az,
                  glm::vec4(color, 1.0f), glm::vec4(0, 0, 1, 1),
                  glm::vec4(1.0f), glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));

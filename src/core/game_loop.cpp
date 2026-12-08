@@ -130,6 +130,9 @@ void Game::update(float deltaTime) {
         // Update projectiles
         updateProjectiles(deltaTime);
 
+        // Smoke clouds: age out, drift after blast pushes, close bullet holes.
+        updateSmokeClouds(deltaTime);
+
         // Placed anti-personnel mines: arm delay + proximity trigger.
         updatePlacedMines(deltaTime);
 
@@ -329,6 +332,10 @@ void Game::render() {
         // Render explosions
         renderExplosions();
 
+        // Smoke screens (submitted after the opaque effects so their blended
+        // puffs layer on top of them).
+        renderSmokeClouds();
+
         // Render bullet holes
         renderBulletHoles();
 
@@ -365,6 +372,10 @@ void Game::render() {
                     // Placed AP mine: a low, dark disc on the ground.
                     model = glm::scale(model, glm::vec3(0.18f, 0.05f, 0.18f));
                     renderer.drawCube(model, glm::vec3(0.12f, 0.18f, 0.10f));
+                } else if (projectiles[i].type == 8) {
+                    // Smoke canister: a small grey cylinder-ish tin.
+                    model = glm::scale(model, glm::vec3(0.16f, 0.16f, 0.22f));
+                    renderer.drawCube(model, glm::vec3(0.55f, 0.56f, 0.58f));
                 } else {
                     // Pistol bullet: a compact round, not a streaking beam.
                     model = glm::scale(model, glm::vec3(0.1f, 0.1f, 0.1f));

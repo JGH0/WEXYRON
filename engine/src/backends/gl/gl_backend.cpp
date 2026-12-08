@@ -199,7 +199,7 @@ private:
         unsigned int vbo = 0;
         size_t capacity = 0;   ///< instances the VBO can hold
     };
-    enum BatchId { WORLD_STATIC = 0, WORLD_DYNAMIC, VIEWMODEL, UI_SCRATCH, BATCH_COUNT };
+    enum BatchId { WORLD_STATIC = 0, WORLD_DYNAMIC, WORLD_ALPHA, VIEWMODEL, UI_SCRATCH, BATCH_COUNT };
 
     void initBuffers();
     void uploadFontAtlas();
@@ -551,8 +551,7 @@ void GlRenderBackend::renderFrame(const FramePacket& frame) {
     bindBoxPipeline();
 
     // ── 3D: opaque map, then the per-frame world geometry ──
-    // Both world streams hold solid geometry: opaque and depth-writing. Only
-    // true translucent overlays are blended, on the UI pass.
+    // Opaque world: depth-tested, depth-writing, back faces culled, no blending
     const size_t staticCount = frame.worldStatic ? frame.worldStatic->size() : 0;
     if (staticCount > 0 && frame.staticRevision != uploadedStaticRevision_) {
         upload(WORLD_STATIC, frame.worldStatic, 0, staticCount);
@@ -574,6 +573,18 @@ void GlRenderBackend::renderFrame(const FramePacket& frame) {
     glFrontFace(GL_CCW);
     draw(WORLD_STATIC, staticCount);
     draw(WORLD_DYNAMIC, dynamicCount);
+
+    // Alpha-blended world (smoke, etc.): depth-tested, no depth write, blended
+    const size_t alphaCount = frame.worldAlpha ? frame.worldAlpha->size() : 0;
+    if (alphaCount > 0) {
+        upload(WORLD_ALPHA, frame.worldAlpha, 0, alphaCount);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        draw(WORLD_ALPHA, alphaCount);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
 
     // glTF models: same view-projection and depth buffer as the boxes.
     drawModels(frame.worldModels, frame.worldViewProjection);

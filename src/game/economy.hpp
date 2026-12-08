@@ -45,7 +45,8 @@ enum Item : uint8_t {
     ITEM_AMMO_APCR = 26,        ///< tungsten-core premium armour round
     ITEM_AMMO_SABOT = 27,       ///< flechette / sabot, very fast armour round
     ITEM_AMMO_SUBSONIC = 28,    ///< reduced velocity and report
-    ITEM_AMMO_INCENDIARY = 29   ///< incendiary tracer round
+    ITEM_AMMO_INCENDIARY = 29,  ///< incendiary tracer round
+    ITEM_SMOKE_GRENADE = 30     ///< smoke grenade in the grenade slot
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -112,6 +113,7 @@ inline int price(Item item) {
         case ITEM_AMMO_SABOT:      return 500;
         case ITEM_AMMO_SUBSONIC:   return 300;
         case ITEM_AMMO_INCENDIARY: return 450;
+        case ITEM_SMOKE_GRENADE:   return 300;
         default:                   return 0;
     }
 }

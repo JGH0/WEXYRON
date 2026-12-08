@@ -305,6 +305,7 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_HE_GRENADE, "HE GRENADE", 4, 0, hasHEGrenade_);
     add(economy::ITEM_FLASHBANG, "FLASHBANG", 4, 1, hasFlashbang_);
     add(economy::ITEM_GRENADE_AP_MINE, "AP MINE", 4, 2, hasAPMine_);
+    add(economy::ITEM_SMOKE_GRENADE, "SMOKE", 4, 3, hasSmokeGrenade_);
 
     // Layout on the virtual canvas: five category columns, all on screen.
     // Ammunition lives in the right-click weapon panel, where each weapon
@@ -421,7 +422,7 @@ void Game::renderBuyMenuWeaponPreviews() {
             glm::vec3(0.045f, 0.055f, 0.070f));
 
         const int modelIndex = (weaponId == static_cast<int>(PRO_PISTOL)) ? 0 : weaponId;
-        const bool hasModel = modelIndex >= 0 && modelIndex < 13 &&
+        const bool hasModel = modelIndex >= 0 && modelIndex < weapon_defs::kWeaponCount &&
                               weaponModels_[modelIndex] &&
                               weaponModels_[modelIndex]->isLoaded() &&
                               weaponModelBounds_[modelIndex];

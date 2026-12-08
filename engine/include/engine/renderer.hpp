@@ -274,9 +274,10 @@ private:
 
     enum BatchId {
         WORLD_OPAQUE = 0,
-        WORLD_ALPHA,
-        WORLD_VIEWMODEL, ///< held weapon, drawn after the world into cleared depth
-        UI_SCRATCH,      ///< UI submissions (collected in uiItems_)
+        WORLD_DYNAMIC,       ///< opaque per-frame world geometry (enemies, projectiles)
+        WORLD_BLENDED,       ///< alpha-blended world geometry (smoke, etc.)
+        WORLD_VIEWMODEL,     ///< held weapon, drawn after the world into cleared depth
+        UI_SCRATCH,          ///< UI submissions (collected in uiItems_)
         BATCH_COUNT
     };
 

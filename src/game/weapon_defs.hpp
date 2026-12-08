@@ -31,7 +31,7 @@ constexpr uint8_t kAllModes = kDeathmatch | kTeamVsTeam | kBombDefusal;
 constexpr uint8_t kCasualModes = kDeathmatch | kTeamVsTeam;
 
 /// Weapon ids match Game::WeaponType / systems/weapon.hpp.
-constexpr int kWeaponCount = 13;
+constexpr int kWeaponCount = 14;
 
 /// Buyable weapon upgrades. Stored as a bitmask per carried weapon.
 enum Upgrade : uint8_t {
@@ -66,6 +66,7 @@ inline const Def& def(int weaponId) {
         {"RPG",         6.0f, kCasualModes},   ///< competitive mode restriction
         {"GATLING GUN", 7.0f, kCasualModes},   ///< competitive mode restriction
         {"AP MINE",     0.6f, kAllModes},
+        {"SMOKE GRENADE", 0.4f, kAllModes},
     };
     return kDefs[(weaponId >= 0 && weaponId < kWeaponCount) ? weaponId : 0];
 }
@@ -119,7 +120,7 @@ inline int slotForWeaponId(int weaponId) {
     switch (weaponId) {
         case 0: case 9:                 return 1; // sidearm
         case 5: case 6: case 7: case 8: return 2; // melee
-        case 3: case 4: case 12:        return 3; // grenade
+        case 3: case 4: case 12: case 13: return 3; // grenade
         default:                        return 0; // primary
     }
 }
@@ -134,6 +135,7 @@ inline int itemWeaponId(int item) {
         case economy::ITEM_HE_GRENADE:           return 3;
         case economy::ITEM_FLASHBANG:            return 4;
         case economy::ITEM_GRENADE_AP_MINE:      return 12;
+        case economy::ITEM_SMOKE_GRENADE:        return 13;
         case economy::ITEM_MELEE_KNIFE:          return 5;
         case economy::ITEM_MELEE_AXE:            return 6;
         case economy::ITEM_MELEE_MACE:           return 7;
@@ -353,7 +355,8 @@ inline int upgradePrice(uint8_t upgrade) {
 /// Weight of the carried gear. Armour is 2.0 at full kevlar; the melee slot
 /// holds exactly one weapon; the primary slot is empty until one is bought.
 inline float loadoutWeight(int primaryId, int sidearmId, int meleeId,
-                           bool hasHE, bool hasFlash, bool hasAPMine, int armor) {
+                           bool hasHE, bool hasFlash, bool hasAPMine,
+                           bool hasSmoke, int armor) {
     float weight = 0.0f;
     if (primaryId >= 0) weight += def(primaryId).weight;
     weight += def(sidearmId).weight;
@@ -361,6 +364,7 @@ inline float loadoutWeight(int primaryId, int sidearmId, int meleeId,
     if (hasHE) weight += def(3).weight;
     if (hasFlash) weight += def(4).weight;
     if (hasAPMine) weight += def(12).weight;
+    if (hasSmoke) weight += def(13).weight;
     weight += static_cast<float>(armor) * 0.02f; // 0..2
     return weight;
 }

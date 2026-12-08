@@ -548,14 +548,15 @@ void Game::renderGameHUD() {
     }
 
     // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-    static const char* const kWeaponNames[13] = {"PISTOL", "SHOTGUN", "SNIPER",
+    static const char* const kWeaponNames[14] = {"PISTOL", "SHOTGUN", "SNIPER",
                                                  "GRENADE", "FLASHBANG", "KNIFE",
                                                  "BATTLE AXE", "MACE", "LUNGE MINE",
                                                  "PRO PISTOL", "RPG",
-                                                 "GATLING GUN", "AP MINE"};
+                                                 "GATLING GUN", "AP MINE",
+                                                 "SMOKE"};
     static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
                                                 "GRENADE", "FLASH"};
-    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0, 12);
+    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0, 13);
 
     // Three rows of two slots (the fifth slot sits alone in the last row).
     const float weaponW = 250.0f, weaponH = 152.0f;
@@ -623,7 +624,7 @@ void Game::renderGameHUD() {
         (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
         isMeleeWeapon(currentWeapon) ? 2 :
         (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
-         currentWeapon == AP_MINE) ? 3 : 4;
+         currentWeapon == AP_MINE || currentWeapon == SMOKE_GRENADE) ? 3 : 4;
     for (int i = 0; i < 5; ++i) {
         const float slotW = 112.0f, slotH = 18.0f;
         const float slotX = weaponX + 10.0f + static_cast<float>(i % 2) * 116.0f;
@@ -633,7 +634,7 @@ void Game::renderGameHUD() {
             (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ || hasPrimaryGatling_) :
             (i == 1) ? true :
             (i == 2) ? true :
-            (i == 3) ? (hasHEGrenade_ || hasFlashbang_ || hasAPMine_) : hasFlashbang_;
+            (i == 3) ? (hasHEGrenade_ || hasFlashbang_ || hasAPMine_ || hasSmokeGrenade_) : hasFlashbang_;
         panel(slotX + slotW * 0.5f, slotY + slotH * 0.5f, slotW, slotH,
               selected ? glm::vec3(0.30f, 0.24f, 0.07f)
                        : (owned ? kPanelLine : glm::vec3(0.06f, 0.07f, 0.09f)));
@@ -1003,7 +1004,7 @@ void Game::renderWeaponViewmodel() {
     const int weaponIndex = static_cast<int>(currentWeapon);
     // The pro pistol shares the starter pistol's viewmodel asset.
     const int modelIndex = (currentWeapon == PRO_PISTOL) ? 0 : weaponIndex;
-    const bool useModel = modelIndex >= 0 && modelIndex < 13 &&
+    const bool useModel = modelIndex >= 0 && modelIndex < weapon_defs::kWeaponCount &&
                           weaponModels_[modelIndex] &&
                           weaponModels_[modelIndex]->isLoaded();
 
@@ -1165,7 +1166,7 @@ void Game::renderWeaponViewmodel() {
                 glm::vec3(0.62f));
             add(glm::vec3(0.040f, 0.055f, -0.010f), glm::vec3(0.030f, 0.012f, 0.012f),
                 glm::vec3(0.62f));
-            addHands(false);
+            // No hands: throwables are held at the side, not aimed.
             break;
         }
         case FLASHBANG: {
@@ -1181,7 +1182,22 @@ void Game::renderWeaponViewmodel() {
                 glm::vec3(0.55f));
             add(glm::vec3(0.075f, 0.062f, -0.060f), glm::vec3(0.013f, 0.013f, 0.055f),
                 glm::vec3(0.62f));
-            addHands(false);
+            // No hands: throwables are held at the side, not aimed.
+            break;
+        }
+        case SMOKE_GRENADE: {
+            // Grey smoke tin with a white band and a dark pull ring.
+            add(glm::vec3(0.0f, -0.010f, -0.060f), glm::vec3(0.085f, 0.145f, 0.085f),
+                glm::vec3(0.46f, 0.48f, 0.50f));
+            add(glm::vec3(0.0f, 0.010f, -0.060f), glm::vec3(0.090f, 0.030f, 0.090f),
+                glm::vec3(0.88f, 0.89f, 0.91f));
+            add(glm::vec3(0.0f, -0.048f, -0.060f), glm::vec3(0.090f, 0.020f, 0.090f),
+                glm::vec3(0.20f, 0.21f, 0.22f));
+            add(glm::vec3(0.0f, 0.080f, -0.060f), glm::vec3(0.045f, 0.035f, 0.045f),
+                glm::vec3(0.25f, 0.26f, 0.28f));
+            add(glm::vec3(0.048f, 0.052f, -0.060f), glm::vec3(0.016f, 0.016f, 0.085f),
+                glm::vec3(0.62f));
+            // No hands: throwables are held at the side, not aimed.
             break;
         }
         case KNIFE: {
@@ -1326,7 +1342,7 @@ void Game::renderActorWeapon(const glm::mat4& actorRoot, GltfInstance& actorPose
                              const glm::vec3& tint, bool viewmodelPass) {
     // The pro pistol reuses the starter pistol's model on other actors.
     if (weaponId == 9) weaponId = 0;
-    if (weaponId >= 13 || !weaponModels_[weaponId] ||
+    if (weaponId >= weapon_defs::kWeaponCount || !weaponModels_[weaponId] ||
         !weaponModels_[weaponId]->isLoaded()) {
         return;
     }

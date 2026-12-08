@@ -117,8 +117,60 @@ PumpShotgun::PumpShotgun(bool infiniteAmmo)
     : Weapon(PUMP_SHOTGUN, 0.8f, infiniteAmmo ? 999 : 25, infiniteAmmo) {
 }
 
+bool PumpShotgun::canShoot() const {
+    // A shell-by-shell reload can be interrupted by firing: the rounds already
+    // inserted are live, so the trigger is not blocked during the reload (only
+    // by the pump cooldown and an empty magazine).
+    return cooldownTimer <= 0.0f && (infiniteAmmo || ammo > 0);
+}
+
+void PumpShotgun::reload() {
+    if (infiniteAmmo || reloading) return;
+    if (ammo >= capacity() || reserveAmmo <= 0) return;
+    reloading = true;
+    reloadTotal = reloadDuration();
+    reloadTimer = reloadTotal;
+}
+
+void PumpShotgun::updateCooldown(float deltaTime) {
+    if (cooldownTimer > 0.0f) cooldownTimer -= deltaTime;
+
+    if (infiniteAmmo) {
+        if (reloading) cancelReload();
+        return;
+    }
+
+    if (reloading) {
+        reloadTimer -= deltaTime;
+        if (reloadTimer > 0.0f) return;
+        // Insert exactly one shell, then keep going while there is room and
+        // spare ammo left. Firing cancels the loop between shells.
+        if (ammo < capacity() && reserveAmmo > 0) {
+            ++ammo;
+            --reserveAmmo;
+        }
+        if (ammo < capacity() && reserveAmmo > 0) {
+            reloadTotal = reloadDuration();
+            reloadTimer = reloadTotal;
+        } else {
+            cancelReload();
+        }
+        return;
+    }
+
+    // Empty tube: start loading shells automatically.
+    if (ammo <= 0 && reserveAmmo > 0) {
+        reloading = true;
+        reloadTotal = reloadDuration();
+        reloadTimer = reloadTotal;
+    }
+}
+
 void PumpShotgun::shoot(Game* game) {
     if (!canShoot()) { game->playDryFire(); return; }
+
+    // Firing interrupts a shell-by-shell reload.
+    cancelReload();
 
     // Shoot 5 projectiles in a spread pattern
     int pelletsShot = 0;
@@ -210,6 +262,27 @@ void Flashbang::shoot(Game* game) {
         }
         cooldownTimer = effectiveCooldown();
         std::cout << "Threw flashbang! Flashbangs left: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
+    }
+}
+
+// Smoke Grenade Implementation
+SmokeGrenade::SmokeGrenade(int count, bool infiniteAmmo)
+    : Weapon(SMOKE_GRENADE, 1.0f, count, infiniteAmmo) {
+}
+
+void SmokeGrenade::shoot(Game* game) {
+    if (!canShoot()) return;
+
+    // Projectile type 8 = smoke canister. It pops into a smoke cloud on its
+    // first surface contact (or when its short fuse runs out).
+    if (game->createProjectile(game->getCamera().Position, game->getCamera().Front * 24.0f, 4.0f, 0, 8)) {
+        game->playSoundEffect("grenade_throw", game->getCamera().Position);
+        if (!infiniteAmmo) {
+            ammo--;
+        }
+        cooldownTimer = effectiveCooldown();
+        std::cout << "Threw smoke grenade! Smoke grenades left: "
+                  << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
 }
 

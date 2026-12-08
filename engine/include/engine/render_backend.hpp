@@ -73,8 +73,10 @@ struct FramePacket {
     /// Persistent map geometry. Re-upload only when `staticRevision` changes.
     const std::vector<BoxInstance>* worldStatic = nullptr;
     std::uint64_t staticRevision = 0;
-    /// Per-frame world geometry (enemies, projectiles, markers).
+    /// Per-frame opaque world geometry (enemies, projectiles, markers).
     const std::vector<BoxInstance>* worldDynamic = nullptr;
+    /// Per-frame alpha-blended world geometry (smoke, translucent effects).
+    const std::vector<BoxInstance>* worldAlpha = nullptr;
     const std::vector<ModelDraw>* worldModels = nullptr;
 
     // ── First-person viewmodel (cleared depth, own camera) ───────────────────

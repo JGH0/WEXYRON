@@ -286,6 +286,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             const bool hadHE = hasHEGrenade_;
             const bool hadFlash = hasFlashbang_;
             const bool hadAPMine = hasAPMine_;
+            const bool hadSmoke = hasSmokeGrenade_;
             money_ = std::min<int>(economy::kMaxMoney, packet.money);
             hasPrimaryShotgun_ = packet.primary == 1;
             hasPrimarySniper_ = packet.primary == 2;
@@ -303,6 +304,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             hasHEGrenade_ = (packet.grenades & 1u) != 0;
             hasFlashbang_ = (packet.grenades & 2u) != 0;
             hasAPMine_ = (packet.grenades & 4u) != 0;
+            hasSmokeGrenade_ = (packet.grenades & 8u) != 0;
             // Only one melee weapon is carried; the packet says which one.
             switch (packet.melee) {
                 case economy::MELEE_AXE:   meleeWeapon_ = BATTLE_AXE; break;
@@ -327,9 +329,15 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                     apMine->setAmmo(economy::kMaxGrenadePieces);
                 if (!hasAPMine_) apMine->setAmmo(0);
             }
+            if (smokeGrenade) {
+                if (hasSmokeGrenade_ && (!hadSmoke || smokeGrenade->getAmmo() <= 0))
+                    smokeGrenade->setAmmo(economy::kMaxGrenadePieces);
+                if (!hasSmokeGrenade_) smokeGrenade->setAmmo(0);
+            }
             grenadeCount = grenade ? grenade->getAmmo() : 0;
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
             apMineCount = apMine ? apMine->getAmmo() : 0;
+            smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
         } else {
             money_ = 0;
         }

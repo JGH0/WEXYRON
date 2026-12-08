@@ -254,7 +254,7 @@ private:
     nvrhi::SamplerHandle arraySampler_, fontSampler_, defaultGltfSampler_;
     nvrhi::BindingSetHandle boxSet_;
 
-    DynamicBuffer staticBoxes_, dynamicBoxes_, viewmodelBoxes_, uiBoxes_;
+    DynamicBuffer staticBoxes_, dynamicBoxes_, alphaBoxes_, viewmodelBoxes_, uiBoxes_;
     std::uint64_t uploadedStaticRevision_ = ~std::uint64_t(0);
 
     // Render targets (window size). Frame generation reads sceneColor_ (HUD-
@@ -731,6 +731,7 @@ void NvrhiRenderBackend::renderFrame(const FramePacket& frame) {
         uploadedStaticRevision_ = frame.staticRevision;
     }
     upload(dynamicBoxes_, frame.worldDynamic, "frame boxes");
+    upload(alphaBoxes_, frame.worldAlpha, "alpha boxes");
     upload(viewmodelBoxes_, frame.viewmodelBoxes, "viewmodel boxes");
     upload(uiBoxes_, frame.uiInstances, "ui boxes");
     for (const auto* list : {frame.worldModels, frame.viewmodelModels}) {
@@ -751,6 +752,14 @@ void NvrhiRenderBackend::renderFrame(const FramePacket& frame) {
               static_cast<uint32_t>(staticCount));
     drawBoxes(boxWorld_, sceneFramebuffer_, worldViewport, dynamicBoxes_.buffer, 0,
               static_cast<uint32_t>(frame.worldDynamic ? frame.worldDynamic->size() : 0));
+
+    // Alpha-blended world (smoke, etc.): depth-tested, no depth write, blended
+    const size_t alphaCount = frame.worldAlpha ? frame.worldAlpha->size() : 0;
+    if (alphaCount > 0) {
+        drawBoxes(boxUiBlend_, sceneFramebuffer_, worldViewport, alphaBoxes_.buffer, 0,
+                  static_cast<uint32_t>(alphaCount));
+    }
+
     drawModels(frame.worldModels, frame.worldViewProjection, prevWorld, worldViewport, cut);
 
     // ── Scene: first-person weapon, own camera, in front of everything ──
@@ -943,7 +952,7 @@ void NvrhiRenderBackend::shutdown() {
     captureStaging_ = motionStaging_ = nullptr;
     boxWorld_ = boxUiOpaque_ = boxUiBlend_ = composite_ = nullptr;
     for (auto& row : gltfPipelines_) for (auto& p : row) p = nullptr;
-    staticBoxes_ = dynamicBoxes_ = viewmodelBoxes_ = uiBoxes_ = DynamicBuffer{};
+    staticBoxes_ = dynamicBoxes_ = alphaBoxes_ = viewmodelBoxes_ = uiBoxes_ = DynamicBuffer{};
     quadBuffer_ = frameConstants_ = gltfConstants_ = nullptr;
     textureArray_ = fontTexture_ = whiteTexture_ = nullptr;
     arraySampler_ = fontSampler_ = defaultGltfSampler_ = nullptr;

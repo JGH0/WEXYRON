@@ -304,9 +304,9 @@ struct EconomyStatePacket {
     uint8_t melee;             ///< equipped melee weapon id (economy::MeleeWeapon)
     uint8_t sidearm;           ///< 0 = starter pistol, 1 = pro pistol owned
     /// Selected ammo::Type for every weapon id (per-weapon ammunition).
-    uint8_t ammo[13];
+    uint8_t ammo[14];
     /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
-    uint8_t upgrades[13];
+    uint8_t upgrades[14];
 };
 
 /// Client tells the server a one-use melee weapon was spent, so the
@@ -598,15 +598,17 @@ struct ServerPlayer {
     bool hasHEGrenade = false;
     bool hasFlashbang = false;
     bool hasAPMine = false;
+    bool hasSmokeGrenade = false;
     /// Current carried pieces of each owned grenade type (0..kMaxGrenadePieces).
     uint8_t hePieces = 0;
     uint8_t flashbangPieces = 0;
     uint8_t apMinePieces = 0;
+    uint8_t smokePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
     /// Selected ammo::Type per weapon id.
-    uint8_t ammo[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0}; // RPG=HE
+    uint8_t ammo[14] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0}; // RPG=HE
     /// Bought upgrade mask per weapon id (weapon_defs::Upgrade bits).
-    uint8_t upgrades[13] = {};
+    uint8_t upgrades[14] = {};
     /// Died this round: the next round starts with only the pistol + knife.
     bool diedThisRound = false;
     int lossStreak = 0;

@@ -27,7 +27,8 @@ public:
         PRO_PISTOL,      ///< sidearm: semi-automatic pistol (one shot per click)
         RPG,             ///< primary: rocket launcher, explodes on impact
         GATLING_GUN,     ///< primary: rapid-fire minigun
-        AP_MINE          ///< grenade slot: anti-personnel mine (placed)
+        AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
+        SMOKE_GRENADE    ///< grenade slot: smoke screen (vision denial)
     };
 
     /// Weapon categories. The player carries at most one PRIMARY, one SIDEARM,
@@ -53,7 +54,8 @@ public:
             case LUNGE_MINE:   return SLOT_MELEE;
             case GRENADE:
             case FLASHBANG:
-            case AP_MINE:      return SLOT_GRENADE;
+            case AP_MINE:
+            case SMOKE_GRENADE: return SLOT_GRENADE;
             case PUMP_SHOTGUN:
             case SNIPER:
             case RPG:
@@ -61,9 +63,10 @@ public:
             default:           return SLOT_PRIMARY;
         }
     }
-    /// True for the grenade-type throwables (HE / Flashbang / AP Mine).
+    /// True for the grenade-type throwables (HE / Flashbang / AP Mine / Smoke).
     static bool isGrenadeType(WeaponType weapon) {
-        return weapon == GRENADE || weapon == FLASHBANG || weapon == AP_MINE;
+        return weapon == GRENADE || weapon == FLASHBANG ||
+               weapon == AP_MINE || weapon == SMOKE_GRENADE;
     }
     /// True for the one-use forward-blast lunge mine (a melee weapon).
     static bool isLungeMine(WeaponType weapon) { return weapon == LUNGE_MINE; }
@@ -103,6 +106,13 @@ public:
     virtual void updateCooldown(float deltaTime);
     /// Start a magazine swap when the magazine is not full and rounds remain.
     virtual void reload();
+    /// Abort a swap in progress (weapon switch / manual cancel). The rounds
+    /// already inserted stay, the remaining ones are not loaded.
+    void cancelReload() {
+        reloading = false;
+        reloadTimer = 0.0f;
+        reloadTotal = 0.0f;
+    }
     
     WeaponType getType() const { return type; }
     float getCooldown() const { return cooldown; }
@@ -119,8 +129,10 @@ public:
     }
     /// Full magazine-swap time for the fitted magazine. A larger magazine
     /// takes longer to change: drums are slowest, extended mags a little
-    /// slower than the standard box.
+    /// slower than the standard box. The pump shotgun reloads one shell at a
+    /// time, so its value is the time to insert a single shell.
     float reloadDuration() const {
+        if (type == PUMP_SHOTGUN) return 0.55f;
         float seconds = reloadSeconds();
         if (hasUpgrade(weapon_defs::UPG_DRUM_MAG)) seconds *= 1.35f;
         else if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) seconds *= 1.15f;
@@ -219,6 +231,9 @@ public:
 class PumpShotgun : public Weapon {
 public:
     PumpShotgun(bool infiniteAmmo = false);
+    bool canShoot() const override;
+    void reload() override;
+    void updateCooldown(float deltaTime) override;
     void shoot(Game* game) override;
 };
 
@@ -246,6 +261,18 @@ public:
 class Flashbang : public Weapon {
 public:
     Flashbang(int count = 2, bool infiniteAmmo = false);
+    void shoot(Game* game) override;
+};
+
+/**
+ * @brief Smoke grenade: creates a vision-blocking cloud on impact.
+ *
+ * The cloud is simulated by Game (see SmokeCloud) so bullets can carve
+ * temporary holes and explosions can push it around.
+ */
+class SmokeGrenade : public Weapon {
+public:
+    SmokeGrenade(int count = 2, bool infiniteAmmo = false);
     void shoot(Game* game) override;
 };
 

@@ -378,6 +378,34 @@ public:
     void debugStartReloadForTest() {
         if (currentWeaponInstance) currentWeaponInstance->reload();
     }
+    /// Smoke-system tests: spawn a cloud and inspect / manipulate it.
+    void debugSpawnSmokeForTest(const glm::vec3& at) { spawnSmokeCloud(at); }
+    int debugActiveSmokeCloudsForTest() const {
+        int n = 0;
+        for (const SmokeCloud& cloud : smokeClouds) if (cloud.active) ++n;
+        return n;
+    }
+    int debugSmokeHoleCountForTest(int index) const {
+        if (index < 0 || index >= MAX_SMOKE_CLOUDS || !smokeClouds[index].active) return 0;
+        int n = 0;
+        for (const SmokeHole& hole : smokeClouds[index].holes)
+            if (hole.life > 0.0f) ++n;
+        return n;
+    }
+    void debugCarveSmokeForTest(const glm::vec3& from, const glm::vec3& to) {
+        carveSmokeHoles(from, to, 0.9f);
+    }
+    void debugPushSmokeForTest(const glm::vec3& at, float radius) {
+        pushSmokeFromBlast(at, radius, 8.0f);
+    }
+    glm::vec3 debugSmokeCenterForTest(int index) const {
+        if (index < 0 || index >= MAX_SMOKE_CLOUDS) return glm::vec3(0.0f);
+        return smokeClouds[index].position;
+    }
+    float debugSmokeRadiusForTest(int index) const {
+        if (index < 0 || index >= MAX_SMOKE_CLOUDS) return 0.0f;
+        return smokeClouds[index].radius;
+    }
     float debugWallThicknessForTest(const glm::vec3& from,
                                     const glm::vec3& to) const {
         return wallThicknessBetween(from, to);
@@ -635,6 +663,7 @@ private:
     Sniper* sniper = nullptr;
     Grenade* grenade = nullptr;
     Flashbang* flashbang = nullptr;
+    SmokeGrenade* smokeGrenade = nullptr;
     Knife* knife = nullptr;
     BattleAxe* battleAxe = nullptr;
     Mace* mace = nullptr;
@@ -727,7 +756,8 @@ private:
         PRO_PISTOL,      ///< sidearm: semi-automatic pistol (one shot per click)
         RPG,             ///< primary: rocket launcher, explodes on impact
         GATLING_GUN,     ///< primary: rapid-fire minigun
-        AP_MINE          ///< grenade slot: anti-personnel mine (placed)
+        AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
+        SMOKE_GRENADE    ///< grenade slot: smoke screen (vision denial)
     };
     
     /// Current weapon
@@ -1058,6 +1088,37 @@ private:
         bool active;
         glm::vec3 color;
     };
+
+    /// A bullet tunnel punched through a smoke cloud. It fades out so the
+    /// cloud closes again after a short while.
+    struct SmokeHole {
+        glm::vec3 start{0.0f};
+        glm::vec3 end{0.0f};
+        float life = 0.0f;
+        float maxLife = 1.0f;
+    };
+
+    /// One live smoke screen. The visible volume is built from many puffs at
+    /// render time; gameplay only needs the centre, radius and the holes.
+    struct SmokeCloud {
+        static constexpr int kMaxHoles = 12;
+        glm::vec3 position{0.0f};  ///< centre of the cloud (not the canister)
+        glm::vec3 velocity{0.0f};  ///< blast push, decays over time
+        float radius = 5.2f;
+        float height = 4.2f;
+        float age = 0.0f;
+        float lifetime = 18.0f;
+        float seed = 0.0f;
+        bool active = false;
+        SmokeHole holes[kMaxHoles];
+        int nextHole = 0;
+    };
+    /// A freshly thrown canister smokes for this long.
+    static constexpr float kSmokeCloudLifetime = 18.0f;
+    static constexpr float kSmokeCloudRadius = 5.2f;
+    static constexpr float kSmokeCloudHeight = 4.2f;
+    static constexpr int MAX_SMOKE_CLOUDS = 6;
+    SmokeCloud smokeClouds[MAX_SMOKE_CLOUDS];
     
     /// Bomb structure for bomb defusal mode
     struct Bomb {
@@ -1333,15 +1394,15 @@ private:
     // Shared model data; each actor owns a GltfInstance with its own pose.
     std::unique_ptr<GltfModel> playerModel_;
     std::unique_ptr<GltfModel> bombModel_;
-    std::unique_ptr<GltfModel> weaponModels_[13];  ///< indexed by WeaponType
+    std::unique_ptr<GltfModel> weaponModels_[weapon_defs::kWeaponCount];  ///< indexed by WeaponType
     GltfInstance remoteModelAnims[MAX_REMOTE_PLAYERS];
     GltfInstance enemyModelAnims[MAX_ENEMIES];
     GltfInstance bombModelAnim_;
-    GltfInstance weaponModelAnims_[13];
+    GltfInstance weaponModelAnims_[weapon_defs::kWeaponCount];
     /// Model-space bounds, used to fit each weapon into a buy-menu tile.
-    glm::vec3 weaponModelMin_[13]{};
-    glm::vec3 weaponModelMax_[13]{};
-    bool weaponModelBounds_[13]{};
+    glm::vec3 weaponModelMin_[weapon_defs::kWeaponCount]{};
+    glm::vec3 weaponModelMax_[weapon_defs::kWeaponCount]{};
+    bool weaponModelBounds_[weapon_defs::kWeaponCount]{};
     int playerIdleClip_ = -1;
     int playerWalkClip_ = -1;
     int playerShootClip_ = -1;
@@ -1705,6 +1766,7 @@ private:
     int grenadeCount;
     int flashbangCount;
     int apMineCount;
+    int smokeGrenadeCount;
     
     /// Simple grenade system (using projectile array)
     float grenadeCooldown;
@@ -1740,6 +1802,7 @@ private:
     bool hasHEGrenade_ = true;
     bool hasFlashbang_ = true;
     bool hasAPMine_ = false;
+    bool hasSmokeGrenade_ = false;
     /// The bought pro pistol in the sidearm slot (the starter pistol is always
     /// owned). Both sidearms remain selectable; key 2 toggles between them.
     bool hasProPistol_ = false;
@@ -1962,8 +2025,8 @@ private:
     /// Returns false when the placed-mine pool is full.
     bool placeApMine(const glm::vec3& nearPos);
     /// Grenade types the player currently owns, in slot-4 then slot-5 order.
-    /// (HE / Flashbang / AP Mine, at most economy::kMaxGrenadeTypes entries.)
-    void ownedGrenadeTypes(WeaponType out[3], int& count) const;
+    /// (HE / Flashbang / AP Mine / Smoke, at most economy::kMaxGrenadeTypes.)
+    void ownedGrenadeTypes(WeaponType out[4], int& count) const;
     /// Tick placed mines: arm delay, proximity trigger, and blast on contact.
     void updatePlacedMines(float deltaTime);
     /// Draw the placed mines lying on the ground.
@@ -1975,7 +2038,7 @@ private:
     /// Follow how many different grenade types the player owns (max 2).
     int grenadeTypeCount() const {
         return (hasHEGrenade_ ? 1 : 0) + (hasFlashbang_ ? 1 : 0) +
-               (hasAPMine_ ? 1 : 0);
+               (hasAPMine_ ? 1 : 0) + (hasSmokeGrenade_ ? 1 : 0);
     }
     /// True when buying the given grenade would exceed the 2-type limit.
     bool grenadePurchaseBlocked(WeaponType weapon) const;
@@ -1997,6 +2060,19 @@ private:
      * @brief Create flashbang effect at position
      */
     void createFlashbangEffect(glm::vec3 position);
+
+    /// Pop a smoke canister and start a new smoke screen there.
+    void spawnSmokeCloud(const glm::vec3& position);
+    /// Advance cloud ages, drift and close bullet holes again.
+    void updateSmokeClouds(float deltaTime);
+    /// Draw the smoke volume as many soft, semi-transparent puffs.
+    void renderSmokeClouds();
+    /// Punch a bullet tunnel through every cloud the segment crosses.
+    void carveSmokeHoles(const glm::vec3& from, const glm::vec3& to,
+                         float holeRadius);
+    /// Push nearby smoke away from an explosion.
+    void pushSmokeFromBlast(const glm::vec3& position, float radius,
+                            float strength);
     
     /**
      * @brief Update flashbang effect
