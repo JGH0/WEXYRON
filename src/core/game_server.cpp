@@ -279,6 +279,10 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         }
     };
 
+    networkClient->onRoleState = [this](const RoleStatePacket& packet) {
+        applyRemoteRolePick(packet.playerId, packet.role);
+    };
+
     networkClient->onEconomyState = [this](const EconomyStatePacket& packet) {
         // Economic packets own money/loadout; free-mode packets still sync the
         // free armor the server accepted (all weapons stay free there).
@@ -398,6 +402,10 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         roundTimeLeft = packet.roundTimeLeft;
         roundAge_ = packet.roundAge;
         if (packet.freezeTime > 0.0f) freezeTime_ = packet.freezeTime;
+        // Free-play bomb rounds do not run the local economy clock, but the
+        // buy window still bounds the between-rounds role switch.
+        buyTimeLeft_ = std::max(0.0f,
+            freezeTime_ + economy::kBuyGraceSeconds - roundAge_);
 
         if (packet.roundActive) roundActive = true;
 

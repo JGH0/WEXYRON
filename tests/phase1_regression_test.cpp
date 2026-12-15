@@ -60,6 +60,89 @@ int main() {
     CHECK(std::fabs(ammo::armorAbsorb(ammo::AP) - 0.10f) < 0.001f);
     CHECK(std::fabs(ammo::armorAbsorb(ammo::JHP) - 0.90f) < 0.001f);
 
+    // ── Ammunition effects: falloff, fragmentation, burn, tracer ────────────
+    // Range falloff is part of the data table: full damage up to the start
+    // distance, the floor at the end distance, linear in between.
+    CHECK(std::fabs(ammo::rangeScale(ammo::FMJ, 300.0f) - 1.0f) < 0.001f);
+    CHECK(std::fabs(ammo::rangeScale(ammo::SUBSONIC, 5.0f) - 1.0f) < 0.001f);
+    CHECK(std::fabs(ammo::rangeScale(ammo::SUBSONIC, 42.0f) - 0.35f) < 0.001f);
+    CHECK(ammo::rangeScale(ammo::SUBSONIC, 300.0f) < 0.4f);
+    CHECK(ammo::rangeScale(ammo::SUBSONIC, 20.0f) < 1.0f &&
+          ammo::rangeScale(ammo::SUBSONIC, 20.0f) > 0.35f);
+    CHECK(ammo::fragmentation(ammo::SHRAPNEL) > 0.0f);
+    CHECK(ammo::fragmentation(ammo::FRANGIBLE) > 0.0f);
+    CHECK(ammo::fragmentation(ammo::FMJ) == 0.0f);
+    CHECK(ammo::burnDps(ammo::INCENDIARY) > 0.0f);
+    CHECK(ammo::burnDuration(ammo::INCENDIARY) > 0.0f);
+    CHECK(ammo::tracer(ammo::INCENDIARY));
+    CHECK(ammo::tracer(ammo::SABOT));
+    CHECK(!ammo::tracer(ammo::SUBSONIC));
+
+    // Incendiary hits leave a burning wound: health ticks down for a while,
+    // then the burn expires instead of draining forever.
+    {
+        game.debugSetPlayerHealthForTest(100.0f);
+        game.debugDamagePlayerWithAmmoForTest(5.0f, ammo::INCENDIARY);
+        CHECK(game.debugPlayerBurnForTest() > 0.0f);
+        const float afterHit = game.debugPlayerHealth();
+        game.debugStepForTest(30, kDt);
+        CHECK(game.debugPlayerHealth() < afterHit);
+        game.debugStepForTest(300, kDt);   // > 4 s burn duration
+        CHECK(game.debugPlayerBurnForTest() <= 0.0f);
+        game.debugSetPlayerHealthForTest(100.0f);
+    }
+
+    // Enemy burn also ticks down through updateBurns().
+    {
+        game.debugSpawnEnemyForTest(glm::vec3(0.0f));
+        const int enemy = game.debugLastSpawnedEnemyForTest();
+        CHECK(enemy >= 0);
+        game.debugApplyBurnToEnemyForTest(enemy, 10.0f, 1.0f);
+        const float before = game.debugEnemyHealthForTest(enemy);
+        game.debugStepForTest(30, kDt);
+        CHECK(game.debugEnemyHealthForTest(enemy) < before);
+        game.debugStepForTest(60, kDt);   // total 1.5 s > 1 s burn
+        CHECK(game.debugEnemyBurnForTest(enemy) <= 0.0f);
+    }
+
+    // Fragmentation sprays a forward cone: a target in front of the impact
+    // takes damage, one behind it does not, and a plain FMJ round never
+    // sprays at all.
+    {
+        game.debugSpawnEnemyForTest(glm::vec3(0.0f));
+        const int front = game.debugLastSpawnedEnemyForTest();
+        game.debugSpawnEnemyForTest(glm::vec3(0.0f));
+        const int back = game.debugLastSpawnedEnemyForTest();
+        game.debugPlaceEnemyForTest(front, glm::vec3(1.5f, 0.0f, -0.5f));
+        game.debugPlaceEnemyForTest(back, glm::vec3(-2.0f, 0.0f, 0.0f));
+        const float frontBefore = game.debugEnemyHealthForTest(front);
+        const float backBefore = game.debugEnemyHealthForTest(back);
+        game.debugFragmentForTest(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+                                  ammo::SHRAPNEL);
+        CHECK(game.debugEnemyHealthForTest(front) < frontBefore);
+        CHECK(std::fabs(game.debugEnemyHealthForTest(back) - backBefore) < 0.001f);
+        // FMJ has no fragmentation, so the same cone does nothing.
+        const float frontAfterFrag = game.debugEnemyHealthForTest(front);
+        game.debugFragmentForTest(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f),
+                                  ammo::FMJ);
+        CHECK(std::fabs(game.debugEnemyHealthForTest(front) - frontAfterFrag) < 0.001f);
+    }
+
+    // Tracer rounds leave a reveal marker at the firing position; plain
+    // rounds do not.
+    {
+        const int before = game.debugTracerRevealCountForTest();
+        game.debugSpawnProjectileForTest(glm::vec3(1.0f, 2.0f, 3.0f),
+                                         glm::vec3(0.0f, 0.0f, 1.0f), 0,
+                                         ammo::INCENDIARY, 42u);
+        CHECK(game.debugTracerRevealCountForTest() == before + 1);
+        const int afterTracer = game.debugTracerRevealCountForTest();
+        game.debugSpawnProjectileForTest(glm::vec3(1.0f, 2.0f, 3.0f),
+                                         glm::vec3(0.0f, 0.0f, 1.0f), 0,
+                                         ammo::FMJ, 42u);
+        CHECK(game.debugTracerRevealCountForTest() == afterTracer);
+    }
+
     // Weapon control: a hit / nearby blast suppresses the aim, and control is
     // below 1 until it recovers.
     {
@@ -282,6 +365,120 @@ int main() {
     // Money and the loss bonus persist through the death.
     CHECK(game.debugMoneyForTest() >= moneyBeforeDeath);
     CHECK(!game.debugDiedThisRoundForTest());
+
+    // ── PvP classes: unique picks, bot fill, passives, auto-pick ─────────────
+    // The role table is data-driven and append-only (network protocol).
+    CHECK(roles::COUNT == 13);
+    CHECK(roles::valid(roles::RADIO_OPERATOR));
+    CHECK(roles::valid(roles::MARKSMAN));
+    CHECK(!roles::valid(roles::NONE));
+    CHECK(roles::def(roles::SNIPER).freeItem == economy::ITEM_PRIMARY_SNIPER);
+    CHECK(roles::def(roles::MARKSMAN).defaultAmmo == ammo::AP);
+
+    game.debugSetRoleSelectForTest(true);
+    if (!game.debugStartMapWithModeForTest("large.map", 1)) {
+        std::printf("FAIL: could not start team map for roles\n");
+        return 1;
+    }
+    // With bots present the class board fills every remaining team slot.
+    game.debugStartLocalBotsForTest("large.map");
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugRolesActiveForTest());
+    CHECK(game.debugLocalRoleForTest() == roles::NONE);
+    game.render();   // the class board draws over the live world
+
+    const int team = game.debugPlayerTeamForTest();
+    CHECK(game.debugClassSelectPickForTest(roles::RADIO_OPERATOR));
+    CHECK(game.debugLocalRoleForTest() == roles::RADIO_OPERATOR);
+    // The same class can never be locked twice on one team.
+    CHECK(!game.debugClassSelectPickForTest(roles::RADIO_OPERATOR));
+    // Bots picked immediately after the human: everyone has a unique class.
+    CHECK(game.debugTeamRolesUniqueForTest(team));
+    CHECK(game.debugTeamAssignedRolesForTest(team) ==
+          game.debugTeamMemberCountForTest(team));
+    CHECK(game.debugTeamMemberCountForTest(team) >= 2);   // player + bots
+
+    // The board closes itself after the lock-in grace period.
+    game.debugStepForTest(150, kDt);
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(game.debugTeamRolesUniqueForTest(team));
+
+    // Role passives apply to the next life: MEDIC raises max health.
+    if (!game.debugStartMapWithModeForTest("large.map", 1)) {
+        std::printf("FAIL: could not restart team map for roles\n");
+        return 1;
+    }
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugClassSelectPickForTest(roles::MEDIC));
+    game.debugStepForTest(150, kDt);
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(std::fabs(game.debugPlayerMaxHealth() - 140.0f) < 0.01f);
+    CHECK(std::fabs(game.debugPlayerHealth() - 140.0f) < 0.01f);
+
+    // The countdown auto-picks for a player who never chooses, so a round can
+    // never get stuck on the class board.
+    game.debugOpenClassSelectForTest();
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugLocalRoleForTest() == roles::NONE);
+    game.debugStepForTest(1400, kDt);   // > 20 s pick window + grace
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(game.debugLocalRoleForTest() != roles::NONE);
+
+    // Individual classes can be disabled in SETTINGS > ROLES: the picker
+    // refuses them and the auto-pick/bot fill skip them.
+    game.debugSetRoleDisabledForTest(roles::MARKSMAN, true);
+    CHECK(!game.debugRoleAllowedForTest(roles::MARKSMAN));
+    game.debugOpenClassSelectForTest();
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(!game.debugClassSelectPickForTest(roles::MARKSMAN));
+    CHECK(game.debugClassSelectPickForTest(roles::SNIPER));
+    game.debugStepForTest(150, kDt);
+    game.debugSetRoleDisabledForTest(roles::MARKSMAN, false);
+    CHECK(game.debugRoleAllowedForTest(roles::MARKSMAN));
+
+    // Non-round-based deathmatch allows a class switch mid-match. There are
+    // no teams, so classes may repeat between players.
+    if (!game.debugStartMapWithModeForTest("large.map", 0)) {
+        std::printf("FAIL: could not start deathmatch for role switch\n");
+        return 1;
+    }
+    game.debugStartLocalBotsForTest("large.map");
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugClassSelectPickForTest(roles::RADIO_OPERATOR));
+    game.debugStepForTest(150, kDt);
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(game.debugLocalRoleForTest() == roles::RADIO_OPERATOR);
+
+    game.debugOpenRoleSwitchForTest();
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugLocalRoleForTest() == roles::NONE);
+    CHECK(game.debugClassSelectPickForTest(roles::MEDIC));
+    game.debugStepForTest(150, kDt);
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(game.debugLocalRoleForTest() == roles::MEDIC);
+    CHECK(std::fabs(game.debugPlayerMaxHealth() - 140.0f) < 0.01f);
+
+    // Round-based free play: the switch is only allowed inside the buy phase,
+    // not in the middle of a live bomb round.
+    if (!game.debugStartMapWithModeForTest("large.map", 2)) {
+        std::printf("FAIL: could not start bomb map for role switch\n");
+        return 1;
+    }
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugClassSelectOpenForTest());
+    CHECK(game.debugClassSelectPickForTest(roles::ASSAULTER));
+    game.debugStepForTest(150, kDt);
+    CHECK(!game.debugClassSelectOpenForTest());
+    CHECK(game.debugCanChangeRoleForTest());       // still in the buy window
+    game.debugStepForTest(2000, kDt);              // > 10 s freeze + 20 s grace
+    CHECK(!game.debugCanChangeRoleForTest());      // mid-round: no switch
+
+    // Leaving the setting off restores the classic free loadout.
+    game.debugSetRoleSelectForTest(false);
+    CHECK(!game.debugRolesActiveForTest());
 
     std::printf(failures ? "PHASE1 TEST: %d FAILURES\n" : "PHASE1 TEST: ALL OK\n", failures);
     game.cleanup();

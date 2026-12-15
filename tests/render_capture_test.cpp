@@ -146,10 +146,19 @@ int capture(const fs::path& out) {
                       [&] { game.debugSetViewForTest(glm::vec3(1.5f, 1.7f, 1.5f), 45.0f, -5.0f); });
     }
 
-    for (const char* menu : {"main", "settings", "gameplay", "video", "audio", "framegen", "maps"}) {
+    for (const char* menu : {"main", "settings", "gameplay", "roles", "video", "audio",
+                             "framegen", "controls", "agents", "maps", "maplist"}) {
         renderAndSave(game, out, std::string("menu_") + menu, failures,
                       [&] { game.debugOpenMenu(menu); });
     }
+
+    // Class board: the role descriptions must wrap onto several lines.
+    game.debugSetRoleSelectForTest(true);
+    if (game.debugStartMapWithModeForTest("large.map", 2)) {
+        game.debugOpenClassSelectForTest();
+        renderAndSave(game, out, "class_select", failures, [] {});
+    }
+    game.debugSetRoleSelectForTest(false);
 
     // Buy menu over the live 3D scene, and the right-click upgrade panel on
     // top of it (translucent panels must not cover their own labels).

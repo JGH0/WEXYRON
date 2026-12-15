@@ -911,6 +911,9 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
     renderer.refreshTextures(currentMap);
     renderer.buildWorld(currentMap);
 
+    // A new map is a new match: the class board may open once more.
+    roleSelectShownForMatch_ = false;
+
     // Now that weapons, window and renderer exist, apply the settings loaded
     // in the constructor (vsync, FPS cap, performance, infinite ammo,
     // bindings) - no restart needed to see them take effect.
@@ -1090,9 +1093,22 @@ void Game::scanMapsFolder() {
 // ---------------------------------------------------------------------------
 void Game::resetGame() {
     renderer.markCameraCut();   // respawn moves the camera
+    // Base health, plus the chosen role's bonus when classes are active.
+    // Roles are reset when the selection screen opens, so a fresh round picks
+    // the right value in closeClassSelect()->applyRoleLoadout().
+    playerMaxHealth = 100.0f +
+        ((roleSelectionEnabled() && roles::valid(localRole_))
+             ? static_cast<float>(roles::def(localRole_).maxHealthBonus)
+             : 0.0f);
     playerHealth         = playerMaxHealth;
     playerDamageCooldown = 0.0f;
     damageEffectTime     = 0.0f;
+    // A fresh life is never on fire and a new round starts with a clean slate
+    // of tracer markers / remote burns.
+    playerBurnTime_      = 0.0f;
+    playerBurnDps_       = 0.0f;
+    for (RemoteBurn& burn : remoteBurns_) burn = RemoteBurn{};
+    for (TracerReveal& reveal : tracerReveals) reveal.active = false;
     isDead               = false;
     respawnPending_      = false;
     pendingRoundStart_   = false;
@@ -1660,7 +1676,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_HE_GRENADE:
             if (economic && hasHEGrenade_) return false;
             // Max grenade types total.
-            if (economic && (int(hasFlashbang_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasFlashbang_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
             hasHEGrenade_ = true;
             if (grenade) grenade->setAmmo(free ? grenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             grenadeCount = grenade ? grenade->getAmmo() : 0;
@@ -1668,7 +1684,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_FLASHBANG:
             if (economic && hasFlashbang_) return false;
             // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasHEGrenade_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
             hasFlashbang_ = true;
             if (flashbang) flashbang->setAmmo(free ? flashbang->getInitialAmmo() : economy::kMaxGrenadePieces);
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
@@ -1676,7 +1692,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_GRENADE_AP_MINE:
             if (economic && hasAPMine_) return false;
             // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasSmokeGrenade_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
             hasAPMine_ = true;
             if (apMine) apMine->setAmmo(free ? apMine->getInitialAmmo() : economy::kMaxGrenadePieces);
             apMineCount = apMine ? apMine->getAmmo() : 0;
@@ -1684,7 +1700,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_SMOKE_GRENADE:
             if (economic && hasSmokeGrenade_) return false;
             // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasAPMine_)) >= economy::kMaxGrenadeTypes) return false;
+            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasAPMine_)) >= roleGrenadeTypeLimit()) return false;
             hasSmokeGrenade_ = true;
             if (smokeGrenade) smokeGrenade->setAmmo(free ? smokeGrenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;

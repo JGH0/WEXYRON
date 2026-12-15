@@ -1,5 +1,7 @@
 #include "settings.hpp"
 
+#include "../game/roles.hpp"
+
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cctype>
@@ -263,7 +265,7 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
     // reallocate after the defs are built. Keep this comfortably above the
     // number of rows (add new settings below and bump it if needed; push()
     // refuses to grow past it).
-    constexpr size_t kMaxSettingRows = 64;
+    constexpr size_t kMaxSettingRows = 96;
     store.adapters.reserve(kMaxSettingRows);
     store.values.reserve(kMaxSettingRows);
 
@@ -326,6 +328,58 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
         addInt(key, label, group, help, ValueType::Key, member);
     };
 
+    // "DRONE OPERATOR" -> "drone_operator", used for the settings file keys
+    // of the per-class rows.
+    auto roleSlug = [](const char* text) {
+        std::string out;
+        for (const char* c = text; c && *c; ++c) {
+            if (*c >= 'A' && *c <= 'Z') out.push_back(static_cast<char>(*c - 'A' + 'a'));
+            else if (*c == ' ') out.push_back('_');
+            else out.push_back(*c);
+        }
+        return out;
+    };
+
+    // Per-role enable switch. One bit in GameSettings::disabledRoles; new
+    // roles are enabled by default (the bit simply starts clear), so the
+    // table in game/roles.hpp stays the single source of truth for ids/names.
+    auto addRoleFlag = [&](int role) {
+        const uint32_t bit = 1u << role;
+        const roles::Def& roleDef = roles::def(static_cast<roles::Role>(role));
+        const std::string key = "role_" + roleSlug(roleDef.name);
+        RowAdapter a;
+        a.applyTo = [bit](GameSettings& g, const Value& v) {
+            if (v.type != ValueType::Bool) return;
+            if (v.b) g.disabledRoles &= ~bit;
+            else     g.disabledRoles |= bit;
+        };
+        a.getFrom = [bit](const GameSettings& g) {
+            return Value{ValueType::Bool, (g.disabledRoles & bit) == 0, 0};
+        };
+        push(key.c_str(), roleDef.name, "ROLES", roleDef.passive,
+             a.getFrom(s), a);
+    };
+
+    // Signature-ability key for a class. The row appears on the CONTROLS >
+    // AGENT ABILITIES sub-page; storing it next to the other bindings keeps
+    // the settings file and the rebind conflict rule uniform.
+    auto addAgentAbilityKey = [&](int role) {
+        const roles::Def& roleDef = roles::def(static_cast<roles::Role>(role));
+        const std::string key = "bind_agent_" + roleSlug(roleDef.name);
+        const int index = role;
+        RowAdapter a;
+        a.applyTo = [index](GameSettings& g, const Value& v) {
+            if (v.type == ValueType::Key) g.bindAgentAbility[index] = v.i;
+        };
+        a.getFrom = [index](const GameSettings& g) {
+            return Value{ValueType::Key, false, g.bindAgentAbility[index]};
+        };
+        const std::string help =
+            std::string("Signature ability of ") + roleDef.name;
+        push(key.c_str(), roleDef.ability, kAgentAbilityGroup, help.c_str(),
+             a.getFrom(s), a);
+    };
+
     // Menu order: grouped gameplay -> video -> audio -> movement -> combat ->
     // interface. The settings screen renders a header whenever the group
     // changes, so this order is all it takes to lay the screen out.
@@ -334,8 +388,18 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
     addBool("prone_toggle", "C LIE TOGGLE", "GAMEPLAY",
             "ON: C toggles lying down. OFF: hold C to lie down",
             &GameSettings::proneToggle);
+    addBool("role_select", "CLASS SELECT", "GAMEPLAY",
+            "Pick a PvP class before a round (one unique class per team in team modes)",
+            &GameSettings::roleSelect);
     addBool("show_fps", "SHOW FPS", "GAMEPLAY",
             "Show the frame-rate counter", &GameSettings::showFps);
+
+    // Individual classes can be disabled; the class picker skips them. The
+    // list comes straight from the role table, so a new role is automatically
+    // available here (and enabled by default).
+    for (int role = roles::RADIO_OPERATOR; role < roles::COUNT; ++role) {
+        addRoleFlag(role);
+    }
 
     addInt("max_fps", "MAX FPS", "VIDEO",
            "Frame-rate cap, INFINITY = uncapped", ValueType::Int, &GameSettings::maxFps);
@@ -391,6 +455,9 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
            "Play the weapon inspect animation", &GameSettings::bindInspect);
     addKey("bind_buy", "BUY MENU", "COMBAT",
            "Open the buy menu during the buy phase", &GameSettings::bindBuy);
+    addKey("bind_role", "CHANGE ROLE", "COMBAT",
+           "Open the class picker mid-round (non-round modes, or the buy phase)",
+           &GameSettings::bindRole);
     addKey("bind_weapon1", "WEAPON 1 (PRIMARY)", "COMBAT",
            "Select / cycle the primary weapon", &GameSettings::bindWeapon1);
     addKey("bind_weapon2", "WEAPON 2 (SIDEARM)", "COMBAT",
@@ -409,6 +476,13 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
            "Pick up a dropped weapon lying on the ground", &GameSettings::bindPickup);
     addKey("bind_use", "PLANT / DEFUSE", "COMBAT",
            "Use the bomb at a site / on the planted bomb", &GameSettings::bindUse);
+
+    // One rebindable signature-ability key per class; the controls page puts
+    // these on their own AGENT ABILITIES tab so the main list stays compact.
+    for (int role = roles::RADIO_OPERATOR; role < roles::COUNT; ++role) {
+        addAgentAbilityKey(role);
+    }
+
     addKey("bind_unstuck", "UNSTUCK", "INTERFACE",
            "Teleport back to the map centre if stuck", &GameSettings::bindUnstuck);
     addKey("bind_menu", "BACK TO MENU", "INTERFACE",
@@ -548,6 +622,11 @@ bool parseValue(const SettingDef& def, const std::string& text) {
                 code = mouseBinding(button);
             } else if (!parseInt(text, code)) {
                 return false;
+            }
+            // -1 is the "unbound" state (a key freed by a newer binding).
+            if (code == -1) {
+                v.i = -1;
+                return true;
             }
             if (!isMouseBinding(code) && (code <= 0 || code > GLFW_KEY_LAST)) return false;
             v.i = code;

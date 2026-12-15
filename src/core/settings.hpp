@@ -31,6 +31,8 @@
 #include <cstdint>
 #include <functional>
 
+#include "../game/roles.hpp"
+
 namespace settings {
 
 /// Human-readable name of a GLFW key code ("W", "SPACE", "LEFT SHIFT", ...).
@@ -77,6 +79,9 @@ enum PerformanceLevel { PERF_LOW = 0, PERF_BALANCED = 1, PERF_HIGH = 2 };
 enum RenderApiSetting { RENDER_API_OPENGL = 0, RENDER_API_VULKAN = 1 };
 /// Settings group shown on its own page (linked from the VIDEO section).
 inline constexpr const char* kFrameGenGroup = "FRAME GENERATION";
+/// Key bindings for each class's signature ability. They live on their own
+/// sub-page of CONTROLS, one row per class (generated from roles::Def::ability).
+inline constexpr const char* kAgentAbilityGroup = "AGENT ABILITIES";
 /// Frame generation technology (FRAME GENERATION settings page). AUTO picks
 /// the best one the GPU and renderer support.
 enum FrameGenMode { FRAMEGEN_OFF = 0, FRAMEGEN_AUTO, FRAMEGEN_FSR, FRAMEGEN_DLSS, FRAMEGEN_XESS };
@@ -102,6 +107,12 @@ struct GameSettings {
     bool infiniteAmmo = false;
     /// C toggles lying down when ON; OFF makes it a held key (release to get up).
     bool proneToggle = true;
+    /// Show the pre-round class-selection screen in team modes and apply the
+    /// chosen roles. OFF keeps the classic free loadout.
+    bool roleSelect = false;
+    /// Bitmask of roles disabled in the class picker (bit = roles::Role id).
+    /// All classes are enabled by default; SETTINGS > ROLES flips the bits.
+    uint32_t disabledRoles = 0;
 
     // Video ------------------------------------------------------------------
     bool showFps = false;
@@ -140,6 +151,7 @@ struct GameSettings {
     int bindScope = 1000 + 1;       ///< GLFW_MOUSE_BUTTON_RIGHT (sniper)
     int bindInspect = 73;           ///< GLFW_KEY_I (weapon inspect animation)
     int bindBuy = 66;               ///< GLFW_KEY_B (buy menu)
+    int bindRole = 84;              ///< GLFW_KEY_T (change role)
     int bindWeapon1 = 49;           ///< GLFW_KEY_1 (primary)
     int bindWeapon2 = 50;           ///< GLFW_KEY_2 (shotgun)
     int bindWeapon3 = 51;           ///< GLFW_KEY_3 (sniper)
@@ -151,6 +163,25 @@ struct GameSettings {
     int bindPickup = 69;            ///< GLFW_KEY_E (pick up a dropped weapon)
     int bindUnstuck = 85;           ///< GLFW_KEY_U
     int bindMenu = 256;             ///< GLFW_KEY_ESCAPE
+
+    /// One rebindable key per class for its signature ability. Indexed by
+    /// roles::Role; the default sits on a free key and the controls page
+    /// shows the ability name from the role table. -1 means unbound.
+    int bindAgentAbility[roles::COUNT] = {
+        -1,  // NONE
+        81,  // RADIO OPERATOR  Q - AIRSTRIKE
+        70,  // SNIPER          F - PERISCOPE
+        86,  // ASSAULTER       V - BREACH RUSH
+        88,  // JUGGERNAUT      X - BULWARK
+        90,  // ENGINEER        Z - BUILD WALL
+        72,  // MEDIC           H - HEAL STATION
+        89,  // RECON           Y - MOTION SENSOR
+        74,  // BREACHER        J - BREACH CHARGE
+        75,  // DRONE OPERATOR  K - SCOUT DRONE
+        76,  // GRENADIER       L - AIM ARC
+        78,  // SABOTEUR        N - TRIP MINE
+        77,  // MARKSMAN        M - STEADY AIM
+    };
 };
 
 /// One entry of the settings registry: a value plus everything the UI and the

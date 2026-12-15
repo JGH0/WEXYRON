@@ -38,6 +38,7 @@
 #include "../network/network.hpp"
 #include "../game/economy.hpp"
 #include "../game/ammo.hpp"
+#include "../game/roles.hpp"
 #include "../game/weapon_defs.hpp"
 #include "engine/audio_manager.hpp"
 
@@ -311,6 +312,8 @@ public:
     void debugExplodeForTest(const glm::vec3& at);
     /// Current player health (grenade test).
     float debugPlayerHealth() const { return playerHealth; }
+    float debugPlayerMaxHealth() const { return playerMaxHealth; }
+    int debugPlayerTeamForTest() const { return playerTeam & 1; }
     /// HUD match statistics (tests can verify kills/deaths and round counters).
     int debugKills() const { return kills_; }
     int debugDeaths() const { return deaths_; }
@@ -410,6 +413,64 @@ public:
                                     const glm::vec3& to) const {
         return wallThicknessBetween(from, to);
     }
+    // ── Ammunition-effect tests ──────────────────────────────────────────────
+    /// Fire a real projectile (bypasses weapon cooldowns) for effect tests.
+    void debugSpawnProjectileForTest(const glm::vec3& at, const glm::vec3& velocity,
+                                     int type, int ammoType, uint32_t owner = 0) {
+        createProjectile(at, velocity, 2.0f, owner, type,
+                         static_cast<ammo::Type>(ammoType));
+    }
+    int debugActiveProjectilesForTest() const { return activeProjectiles; }
+    /// Spawn a practice target in front of the given feet position.
+    void debugSpawnEnemyForTest(const glm::vec3& at) { spawnEnemy(at); }
+    int debugActiveEnemiesForTest() const { return activeEnemies; }
+    int debugLastSpawnedEnemyForTest() const { return lastSpawnedEnemy_; }
+    float debugEnemyHealthForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
+        return enemies[index].health;
+    }
+    bool debugEnemyActiveForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && enemies[index].active;
+    }
+    float debugEnemyBurnForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
+        return enemies[index].burnTime;
+    }
+    void debugPlaceEnemyForTest(int index, const glm::vec3& feet) {
+        if (index < 0 || index >= MAX_ENEMIES || !enemies[index].active) return;
+        enemies[index].x = feet.x;
+        enemies[index].y = feet.y;
+        enemies[index].z = feet.z;
+    }
+    glm::vec3 debugEnemyPositionForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return glm::vec3(0.0f);
+        return glm::vec3(enemies[index].x, enemies[index].y, enemies[index].z);
+    }
+    void debugApplyBurnToEnemyForTest(int index, float dps, float duration) {
+        if (index >= 0 && index < MAX_ENEMIES && enemies[index].active)
+            applyBurnToEnemy(enemies[index], dps, duration);
+    }
+    /// Run the fragmentation cone from a synthetic round at `impact`.
+    void debugFragmentForTest(const glm::vec3& impact, const glm::vec3& direction,
+                              int ammoType) {
+        Projectile probe{};
+        probe.type = 0;
+        probe.ammoType = static_cast<ammo::Type>(ammoType);
+        probe.damageScale = 1.0f;
+        applyFragmentationCone(probe, impact, direction);
+    }
+    /// Burn state of the local player (damage-over-time tests).
+    float debugPlayerBurnForTest() const { return playerBurnTime_; }
+    void debugSetPlayerHealthForTest(float health) { playerHealth = health; }
+    void debugDamagePlayerWithAmmoForTest(float damage, int ammoType) {
+        damagePlayer(damage, static_cast<ammo::Type>(ammoType));
+    }
+    /// Count and position of live tracer-reveal markers.
+    int debugTracerRevealCountForTest() const {
+        int n = 0;
+        for (const TracerReveal& r : tracerReveals) if (r.active) ++n;
+        return n;
+    }
     bool debugUpgradePanelOpenForTest() const { return upgradePanelOpen_; }
     void debugOpenUpgradePanelForTest(int item) {
         openUpgradePanel(static_cast<economy::Item>(item));
@@ -426,6 +487,37 @@ public:
     void debugBuyItemForTest(int item) {
         buyItem(static_cast<economy::Item>(item));
     }
+    // ── Role-selection tests ─────────────────────────────────────────────────
+    bool debugClassSelectOpenForTest() const { return gameState == CLASS_SELECT; }
+    bool debugRolesActiveForTest() const { return roleSelectionEnabled(); }
+    void debugSetRoleSelectForTest(bool enabled) { gameSettings_.roleSelect = enabled; }
+    void debugSetRoleDisabledForTest(int role, bool disabled) {
+        if (!roles::valid(role)) return;
+        if (disabled) gameSettings_.disabledRoles |= (1u << role);
+        else          gameSettings_.disabledRoles &= ~(1u << role);
+    }
+    bool debugRoleAllowedForTest(int role) const { return roleAllowed(role); }
+    bool debugCanChangeRoleForTest() const { return canChangeRoleNow(); }
+    void debugOpenClassSelectForTest() { openClassSelect(); }
+    void debugOpenRoleSwitchForTest() { openClassSelectForSwitch(); }
+    /// Pick a role for the local player (same path as ENTER in the menu).
+    bool debugClassSelectPickForTest(int role) {
+        return pickLocalRole(static_cast<roles::Role>(role));
+    }
+    /// Advance the selection timer / bot fill without a real frame.
+    void debugClassSelectStepForTest(float dt) { updateClassSelect(dt); }
+    float debugClassSelectTimerForTest() const { return classSelectTimer_; }
+    int debugLocalRoleForTest() const { return static_cast<int>(localRole_); }
+    int debugRemoteRoleForTest(uint32_t id) const {
+        auto it = remoteRoles_.find(id);
+        return it == remoteRoles_.end() ? 0 : static_cast<int>(it->second);
+    }
+    /// True when every player on `team` holds a different role (bots included).
+    bool debugTeamRolesUniqueForTest(int team) const;
+    /// Number of players on `team` (local + bots + remotes).
+    int debugTeamMemberCountForTest(int team) const;
+    /// Number of players on `team` with a valid class.
+    int debugTeamAssignedRolesForTest(int team) const;
     /// Force the sniper scope on/off for screenshots and tests (bypasses RMB).
     void debugSetScopedForTest(bool scoped) {
         debugScopeOverride_ = true;
@@ -739,7 +831,8 @@ private:
         TEAM_SETUP,
         MAP_EDITOR,
         DEAD,
-        BUY_MENU         ///< buy phase overlay over the running match
+        BUY_MENU,        ///< buy phase overlay over the running match
+        CLASS_SELECT     ///< pre-round role selection overlay over the match
     } gameState;
     
     /// Weapon types
@@ -848,6 +941,7 @@ private:
         bool gameplayPronePressed = false;
         bool gameplayInspectPressed = false;
         bool gameplayBuyPressed = false;
+        bool gameplayRolePressed = false;
         bool gameplayShootPressed = false; // shot-trigger edge (semi-automatic)
         bool gameplayReloadPressed = false; // R manual-reload edge
         bool gameplayDropPressed = false;  // weapon-drop trigger edge
@@ -888,6 +982,7 @@ private:
             gameplayPronePressed = false;
             gameplayInspectPressed = false;
             gameplayBuyPressed = false;
+            gameplayRolePressed = false;
             gameplayShootPressed = false;
             gameplayReloadPressed = false;
             gameplayDropPressed = false;
@@ -924,10 +1019,12 @@ private:
         int grenade;
         int inspect;      ///< play the weapon inspect animation
         int buy;          ///< open the buy menu
+        int role;         ///< open the class picker (mid-round switch)
         int use;          ///< plant / defuse
         int drop;         ///< drop the held weapon (physics prop)
         int pickup;       ///< pick up a nearby dropped weapon
         int unstuck;
+        int agentAbility[roles::COUNT]; ///< signature ability per class
     } keyBindings;
 
     /// Live settings (bindings, video, gameplay) and the settings file.
@@ -963,6 +1060,8 @@ private:
     void openSettingsGroup(const std::string& group);
     /// Key bindings sub-screen.
     void openControlsSettings();
+    /// Per-class signature-ability key bindings (opened from CONTROLS).
+    void openAgentAbilitiesSettings();
     /// FRAME GENERATION sub-screen (opened from VIDEO).
     void openFrameGenSettings();
     /// Update that page's ACTIVE row from the renderer (every frame).
@@ -971,12 +1070,23 @@ private:
     void onSettingRowChanged();
     /// Restore the default key bindings (controls page "RESET BINDINGS").
     void resetBindingsToDefaults();
+    /// Re-read the visible key-cap rows after a binding changed (including
+    /// another row that lost the key to a conflict).
+    void refreshSettingsKeyCaps();
     /// Rebuild the current server page (list/status/address values change).
     void refreshServerRows();
     /// Poll LAN discovery and type into the IP/port row (SERVER_CONNECT).
     void processServerConnectTextInput();
-    /// Open the map selection screen (and rebuild its open-lobby rows).
+    /// Open the NEW GAME flow: game mode settings first, then the map list.
     void openMapSelection();
+    /// Build the NEW GAME mode-settings page (ROLES switch, class summary).
+    menu::Page buildGameModeSettingsPage();
+    /// Build the map list page (open lobbies + maps), without mode settings.
+    menu::Page buildMapSelectionPage();
+    /// Show the map list directly (used when returning from MATCH SETUP).
+    void openMapSelectionPage();
+    /// Push the map list over the open NEW GAME mode page (ESC returns).
+    void pushMapSelectionPage();
     /// Rebuild the map selection rows without resetting the menu selection.
     void refreshMapSelectionRows();
     /// Draw the connect-to-server screen (framework view + text fields).
@@ -1056,6 +1166,11 @@ private:
         bool isMine = false;   ///< true once a type-7 mine has settled on the floor
         float armTimer = 0.0f; ///< seconds until a settled mine becomes live
         float mineY = 0.0f;    ///< resting height the mine sticks to
+        /// Metres flown since spawn: drives range-based damage falloff.
+        float distanceTravelled = 0.0f;
+        /// A shrapnel fragment: it can hurt, but never fragments or burns
+        /// again (otherwise one round would cascade into an explosion).
+        bool isFragment = false;
     };
     
     /// Bullet hole structure for wall impacts
@@ -1077,6 +1192,9 @@ private:
         uint8_t weaponId = 0;           ///< held weapon (WeaponType index)
         float deathTimer = 0.0f;        ///< > 0: dead but still collapsing on screen
         humanoid::Anim anim;            ///< walk / flinch / attack animation
+        /// Incendiary damage-over-time left on this target.
+        float burnTime = 0.0f;
+        float burnDps = 0.0f;
     };
     
     /// Explosion structure for grenade effects
@@ -1119,6 +1237,20 @@ private:
     static constexpr float kSmokeCloudHeight = 4.2f;
     static constexpr int MAX_SMOKE_CLOUDS = 6;
     SmokeCloud smokeClouds[MAX_SMOKE_CLOUDS];
+
+    /// A short-lived marker where a tracer round was fired from. The bright
+    /// trace shows enemies (and the player's own tracers tell bots) where the
+    /// shot originated, so tracer ammunition trades stealth for visibility.
+    struct TracerReveal {
+        glm::vec3 position{0.0f};
+        float life = 0.0f;
+        float maxLife = 1.0f;
+        uint32_t owner = 0;
+        uint8_t team = 0;
+        bool active = false;
+    };
+    static constexpr int MAX_TRACER_REVEALS = 16;
+    TracerReveal tracerReveals[MAX_TRACER_REVEALS];
     
     /// Bomb structure for bomb defusal mode
     struct Bomb {
@@ -1147,6 +1279,8 @@ private:
     static const int MAX_BULLET_HOLES = 100;
     /// Maximum number of enemies
     static const int MAX_ENEMIES = 10;
+    /// Slot filled by the most recent spawnEnemy() call (tests).
+    int lastSpawnedEnemy_ = -1;
     /// Maximum number of explosions
     static const int MAX_EXPLOSIONS = 10;
     /// Maximum number of bomb sites
@@ -1192,6 +1326,8 @@ private:
     Bomb bomb;
     /// Number of active projectiles
     int activeProjectiles;
+    /// Slot filled by the last createProjectile() call (-1 when it failed).
+    int lastCreatedProjectile_ = -1;
     /// Number of bullet holes
     int bulletHoleCount;
     /// Number of active enemies
@@ -1203,6 +1339,9 @@ private:
     float playerHealth;
     float playerMaxHealth;
     float playerDamageCooldown;
+    /// Incendiary damage-over-time currently burning the local player.
+    float playerBurnTime_ = 0.0f;
+    float playerBurnDps_ = 0.0f;
 
     // ── Match statistics (HUD) ─────────────────────────────────────────────
     /// Kills credited to the local player: practice bots plus remote players
@@ -1389,6 +1528,16 @@ private:
     };
     static const int MAX_REMOTE_PLAYERS = 16;
     RemotePlayer remotePlayers[MAX_REMOTE_PLAYERS];
+
+    /// Burn bookkeeping for remote bodies / offline bots. The server owns
+    /// online remote health, so damage-over-time is only applied locally to
+    /// bodies this client simulates.
+    struct RemoteBurn {
+        float time = 0.0f;
+        float dps = 0.0f;
+        float tickAccum = 0.0f;
+    };
+    RemoteBurn remoteBurns_[MAX_REMOTE_PLAYERS];
 
     // ── glTF assets (player / bomb / first-person weapons) ──────────────────
     // Shared model data; each actor owns a GltfInstance with its own pose.
@@ -1787,6 +1936,26 @@ private:
     GameMode currentGameMode;
     int playerTeam; // 0 = Team A/Red, 1 = Team B/Blue (team-based modes)
 
+    // ── Role selection (pre-round class screen in team modes) ──────────────
+    roles::Role localRole_ = roles::NONE;                  ///< local player's pick
+    std::unordered_map<uint32_t, roles::Role> remoteRoles_; ///< id -> role
+    /// Role id highlighted in the selection overlay.
+    int classSelectIndex_ = 1;
+    /// Seconds left to pick before the game auto-locks a free role.
+    float classSelectTimer_ = 0.0f;
+    /// False while humans are still picking; true once bots may fill in.
+    bool classSelectBotsFilled_ = false;
+    /// True while the board was opened to switch classes mid-match.
+    bool classSelectSwitch_ = false;
+    /// Role held before a mid-match switch (restored when the board is cancelled).
+    roles::Role roleBeforeSwitch_ = roles::NONE;
+    /// Edge tracking for the overlay's raw key handling.
+    bool classSelectEnterHeld_ = false;
+    /// True once the player confirmed (ENTER) and is waiting for the clock.
+    bool classSelectLocked_ = false;
+    /// One-shot guard: the match-start class board only opens once per map.
+    bool roleSelectShownForMatch_ = false;
+
     // ── Economy / buy menu (bomb defusal only; free elsewhere) ─────────────
     /// True when money, the buy phase and round loadouts are active.
     bool isEconomyMode() const { return economy::isEconomicMode(static_cast<int>(currentGameMode)); }
@@ -1870,6 +2039,56 @@ private:
     void resetRoundLoadout();
     /// Reset money / ownership for a brand-new match or mode change.
     void resetEconomyForMatch();
+
+    // ── Role selection ─────────────────────────────────────────────────────
+    /// True when the ROLE SELECT setting is on (all modes have classes; only
+    /// the team modes enforce one unique class per team).
+    bool roleSelectionEnabled() const {
+        return gameSettings_.roleSelect;
+    }
+    /// Clear this round's picks so the menu opens with a fresh board.
+    void resetRoleRound();
+    /// Open the timed class-selection overlay (only in role-enabled matches).
+    void openClassSelect();
+    /// Reopen the picker during a match to switch classes (non-round modes at
+    /// any time, round-based modes only in the buy phase).
+    void openClassSelectForSwitch();
+    /// True when the current mode/time allows a mid-match class change.
+    bool canChangeRoleNow() const;
+    /// True when the role is enabled in SETTINGS > ROLES.
+    bool roleAllowed(int role) const;
+    /// Finish selection: apply the local role and hand control back.
+    void closeClassSelect();
+    /// Timer, auto-pick on expiry, and bot filling after humans locked.
+    void updateClassSelect(float deltaTime);
+    /// Keyboard / mouse input for the overlay.
+    void processClassSelectInput(float deltaTime);
+    /// Draw the overlay (world is rendered behind it).
+    void renderClassSelect();
+    /// Card rectangle in virtual UI coordinates.
+    void classSelectCardRect(int role, float& x, float& y, float& w, float& h) const;
+    /// Lock `role` for the local player if it is still free on their team.
+    bool pickLocalRole(roles::Role role);
+    /// Fill every team's remaining slots with bots (after the humans picked).
+    void fillBotRoles();
+    /// True when every human on the local team has locked a role.
+    bool localTeamHumansLocked() const;
+    /// True when `role` is already held by someone else on `team`.
+    bool teamRoleTaken(int team, int role, uint32_t ignoreId = 0) const;
+    /// Apply the local role's passives / free gear to the current life.
+    void applyRoleLoadout();
+    /// Mid-match switch: health limits follow the new role, but no round
+    /// stipend / free armor / free gear is handed out (no switching exploit).
+    void applyRoleSwitchLoadout();
+    /// Grenade-type limit for the local role (economy::kMaxGrenadeTypes when
+    /// roles are off).
+    int roleGrenadeTypeLimit() const;
+    /// Movement multiplier for the local role (1.0 when no role is active).
+    float roleMovementScale() const;
+    /// Lifetime multiplier for enemy tracer reveals (RECON sees them longer).
+    float roleTracerRevealScale() const;
+    /// Handle an authoritative / relayed role pick from the server.
+    void applyRemoteRolePick(uint32_t playerId, int role);
     /// Open / close the buy screen.
     bool canOpenBuyMenu() const;
     void openBuyMenu();
@@ -2073,6 +2292,27 @@ private:
     /// Push nearby smoke away from an explosion.
     void pushSmokeFromBlast(const glm::vec3& position, float radius,
                             float strength);
+
+    // ── Ammunition effects ───────────────────────────────────────────────────
+    /// Damage a hit deals after range falloff, used by both the practice and
+    /// remote hit paths.
+    float ammoDamage(const Projectile& projectile, float zoneMultiplier) const;
+    /// Spray fragments around a shrapnel / frangible impact. Damages other
+    /// bodies in a forward cone and leaves a short visible fragment burst.
+    void applyFragmentationCone(Projectile& projectile, const glm::vec3& impact,
+                                const glm::vec3& direction);
+    /// Apply or refresh an incendiary burn on a practice target.
+    void applyBurnToEnemy(Enemy& enemy, float dps, float duration);
+    /// Start a burn on the local player (incendiary rounds).
+    void applyBurnToPlayer(float dps, float duration);
+    /// Tick every burn (enemies, remote bodies this client owns, local player).
+    void updateBurns(float deltaTime);
+    /// Register a tracer reveal marker where a tracer round was fired.
+    void addTracerReveal(const glm::vec3& origin, uint32_t owner, uint8_t team,
+                         float lifetime = 1.8f);
+    /// Age tracer markers and draw them as thin glowing beams.
+    void updateTracerReveals(float deltaTime);
+    void renderTracerReveals();
     
     /**
      * @brief Update flashbang effect

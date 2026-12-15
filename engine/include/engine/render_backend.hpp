@@ -108,6 +108,14 @@ struct TextureArrayDesc {
     std::vector<const unsigned char*> layers;
 };
 
+/// Font atlas description for custom font rendering.
+struct FontAtlasDesc {
+    int width = 0;
+    int height = 0;
+    /// RGBA8 pixel data (width * height * 4)
+    const unsigned char* pixels = nullptr;
+};
+
 /// A finished frame read back from the backend (tests, screenshots).
 struct CapturedImage {
     int width = 0;
@@ -161,6 +169,8 @@ public:
 
     /// (Re)build the texture array and the built-in glyph atlas.
     virtual void setTextureArray(const TextureArrayDesc& desc) = 0;
+    /// Set the font atlas texture for text rendering.
+    virtual void setFontAtlas(const FontAtlasDesc& desc) = 0;
     /// Draw one frame into the current render target.
     virtual void renderFrame(const FramePacket& frame) = 0;
     /// Show the finished frame (swap / queue present).

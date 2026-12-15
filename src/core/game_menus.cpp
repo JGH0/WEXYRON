@@ -180,10 +180,10 @@ void Game::openMainMenu() {
         resumeGameFromMenu();
     }, resumable ? "Back to the match" : "Start a match on the selected map"));
 
-    page.add(menu::action("MAP SELECTION", [this]() {
+    page.add(menu::action("NEW GAME", [this]() {
         openMapSelection();
         gameState = MAP_SELECTION;
-    }, "Choose the map and game mode"));
+    }, "Choose the game mode and map"));
 
     if (!isConnectedToServer()) {
         page.add(menu::action("MAP EDITOR", [this]() {
@@ -668,7 +668,10 @@ void Game::renderBuyMenu() {
     }
 
     textCenteredFit(
-        "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      B / ESC  CLOSE",
+        roleSelectionEnabled() && canChangeRoleNow()
+            ? "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      " +
+                  settings::keyName(gameSettings_.bindRole) + "  CHANGE ROLE      B / ESC  CLOSE"
+            : "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      B / ESC  CLOSE",
         b.centerX(), b.bottom - 28.0f, b.width() - 40.0f, 0.36f);
 
     if (upgradePanelOpen_) renderUpgradePanel();
@@ -985,6 +988,21 @@ void Game::processBuyMenuInput(float deltaTime) {
         }
     } else {
         inp.gameplayBuyPressed = false;
+    }
+
+    // Change role from inside the buy menu (the natural place to do it in the
+    // between-rounds buy phase). Closes the menu and opens the class board.
+    if (roleSelectionEnabled() && bindingDown(keyBindings.role)) {
+        if (!inp.gameplayRolePressed) {
+            inp.gameplayRolePressed = true;
+            if (canChangeRoleNow()) {
+                closeBuyMenu();
+                openClassSelectForSwitch();
+                return;
+            }
+        }
+    } else {
+        inp.gameplayRolePressed = false;
     }
 
     const bool enter = menuKeyPressed(GLFW_KEY_ENTER, window) ||
@@ -1328,13 +1346,40 @@ void Game::refreshFrameGenStatus() {
 }
 
 void Game::openControlsSettings() {
-    // Built fresh on every open: bindings may have changed since.
-    menu::Page controls = menu::buildControlsPage(settingDefs_, [this]() { saveSettings(); });
+    // Built fresh on every open: bindings may have changed since. The
+    // per-class ability keys live on their own sub-page (AGENT ABILITIES), so
+    // this list stays about movement / combat / interface.
+    menu::Page controls = menu::buildControlsPage(
+        settingDefs_, [this]() { saveSettings(); refreshSettingsKeyCaps(); },
+        settings::kAgentAbilityGroup);
     controls.add(menu::separator("ACTIONS"));
+    controls.add(menu::action("AGENT ABILITIES", [this]() { openAgentAbilitiesSettings(); },
+                              "Bind the signature ability of each class (scout drone, airstrike, ...)"));
     controls.add(menu::action("RESET BINDINGS", [this]() { resetBindingsToDefaults(); },
                               "Restore the default key bindings"));
     menu::push(settingsMenu_, std::move(controls));
     settingsMenu_.legend = {{"ENTER", "REBIND"}, {"R", "DEFAULTS"}, {"ESC", "BACK"}};
+}
+
+void Game::openAgentAbilitiesSettings() {
+    menu::Page page = menu::buildAgentAbilitiesPage(
+        settingDefs_, [this]() { saveSettings(); refreshSettingsKeyCaps(); });
+    menu::push(settingsMenu_, std::move(page));
+    settingsMenu_.legend = {{"ENTER", "REBIND"}, {"R", "DEFAULTS"}, {"ESC", "BACK"}};
+}
+
+void Game::refreshSettingsKeyCaps() {
+    menu::Page* page = settingsMenu_.stack.current();
+    if (!page) return;
+    for (menu::Row& row : page->rows) {
+        if (row.kind != menu::RowKind::Keybind) continue;
+        for (const settings::SettingDef& def : settingDefs_) {
+            if (def.label == row.label && def.value->type == settings::ValueType::Key) {
+                row.code = def.value->i;
+                break;
+            }
+        }
+    }
 }
 
 void Game::openFrameGenSettings() {
@@ -1385,6 +1430,8 @@ void Game::resetBindingsToDefaults() {
     gameSettings_.bindShoot    = defaults.bindShoot;
     gameSettings_.bindScope    = defaults.bindScope;
     gameSettings_.bindInspect  = defaults.bindInspect;
+    gameSettings_.bindBuy      = defaults.bindBuy;
+    gameSettings_.bindRole     = defaults.bindRole;
     gameSettings_.bindWeapon1  = defaults.bindWeapon1;
     gameSettings_.bindWeapon2  = defaults.bindWeapon2;
     gameSettings_.bindWeapon3  = defaults.bindWeapon3;
@@ -1394,21 +1441,13 @@ void Game::resetBindingsToDefaults() {
     gameSettings_.bindUse      = defaults.bindUse;
     gameSettings_.bindUnstuck  = defaults.bindUnstuck;
     gameSettings_.bindMenu     = defaults.bindMenu;
-
-    // Refresh the key caps shown on the controls page.
-    menu::Page* page = settingsMenu_.stack.current();
-    if (page) {
-        for (menu::Row& row : page->rows) {
-            if (row.kind != menu::RowKind::Keybind) continue;
-            for (const settings::SettingDef& def : settingDefs_) {
-                if (def.label == row.label && def.value->type == settings::ValueType::Key) {
-                    row.code = def.value->i;
-                    break;
-                }
-            }
-        }
+    for (int role = 0; role < roles::COUNT; ++role) {
+        gameSettings_.bindAgentAbility[role] = defaults.bindAgentAbility[role];
     }
+
+    // Registry first, then the key caps, so the page shows the defaults too.
     settings::syncSettingDefs(gameSettings_, settingDefs_);
+    refreshSettingsKeyCaps();
     applySettings();
     saveSettings();
 }
@@ -1423,24 +1462,83 @@ std::string Game::playerDisplayName() const {
 }
 
 void Game::openMapSelection() {
+    // NEW GAME starts with the mode settings; the map list is the next page.
     // Leaving the setup screen ends our lobby membership; the map list then
     // shows the setups other players are waiting in.
     leaveLobby();
-    menu::Page blank("SELECT MAP", "CHOOSE A MAP AND A GAME MODE");
-    openMenuView(mapMenu_, std::move(blank));
-    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"LEFT/RIGHT", "CHANGE"},
-                       {"ENTER", "PLAY"}, {"ESC", "LEAVE"}};
+    menu::Page page = buildGameModeSettingsPage();
+    openMenuView(mapMenu_, std::move(page));
+    mapMenu_.legend = {{"UP/DOWN", "SELECT"}, {"LEFT/RIGHT", "CHANGE"},
+                       {"ENTER", "CONTINUE"}, {"ESC", "LEAVE"}};
     mapMenu_.onClose = [this]() { closeMenuToGame(); };
-    refreshMapSelectionRows();
 }
 
-void Game::refreshMapSelectionRows() {
+menu::Page Game::buildGameModeSettingsPage() {
     static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH", "BOMB DEFUSAL"};
     static const char* const kFormatNames[] = {"FREE PLAY", "NORMAL", "SWIFT"};
 
-    menu::Page page("SELECT MAP", "CHOOSE A MAP AND A GAME MODE");
-    const int previousSelection = mapMenu_.stack.selection();
+    menu::Page page("NEW GAME", "CHOOSE THE GAME MODE");
+    page.add(menu::separator("GAME MODE"));
+    page.add(menu::cycle("MODE", {kModeNames[0], kModeNames[1], kModeNames[2]},
+                         static_cast<int>(currentGameMode),
+                         [this](int index) {
+                             currentGameMode = static_cast<GameMode>(index);
+                             // Dropping out of a round mode must clear the
+                             // bomb sites/planted bomb immediately, even if
+                             // the current map is not reloaded.
+                             refreshBombSitesForMode();
+                         },
+                         "LEFT/RIGHT change the mode"));
+    page.add(menu::cycle("MATCH", {kFormatNames[0], kFormatNames[1], kFormatNames[2]},
+                         static_cast<int>(matchFormat_),
+                         [this](int index) {
+                             matchFormat_ = static_cast<MatchFormat>(index);
+                         },
+                         "FREE PLAY, NORMAL or SWIFT match length"));
+    page.add(menu::cycle("ROLES", {"OFF", "ON"}, gameSettings_.roleSelect ? 1 : 0,
+                         [this](int index) {
+                             gameSettings_.roleSelect = (index == 1);
+                             saveSettings();
+                         },
+                         "Class pick before rounds; unique per team in team modes"));
 
+    int enabledRoles = 0;
+    for (int role = roles::RADIO_OPERATOR; role < roles::COUNT; ++role) {
+        if (roleAllowed(role)) ++enabledRoles;
+    }
+    page.add(menu::info("ENABLED CLASSES",
+                        std::to_string(enabledRoles) + "/" +
+                            std::to_string(roles::COUNT - 1),
+                        "Turn individual classes on/off in SETTINGS > ROLES"));
+
+    page.add(menu::separator("ACTIONS"));
+    page.add(menu::action("CONTINUE TO MAP SELECTION", [this]() {
+        pushMapSelectionPage();
+    }, "Choose the map for this game mode"));
+    return page;
+}
+
+void Game::pushMapSelectionPage() {
+    menu::push(mapMenu_, buildMapSelectionPage());
+    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"LEFT/RIGHT", "CHANGE"},
+                       {"ENTER", "PLAY"}, {"ESC", "BACK"}};
+}
+
+void Game::openMapSelectionPage() {
+    // Reached from MATCH SETUP "BACK": the mode is already chosen, so show
+    // the map list directly instead of the NEW GAME mode screen again.
+    leaveLobby();
+    menu::Page page = buildMapSelectionPage();
+    openMenuView(mapMenu_, std::move(page));
+    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"LEFT/RIGHT", "CHANGE"},
+                       {"ENTER", "PLAY"}, {"ESC", "LEAVE"}};
+    mapMenu_.onClose = [this]() { closeMenuToGame(); };
+}
+
+menu::Page Game::buildMapSelectionPage() {
+    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH", "BOMB DEFUSAL"};
+
+    menu::Page page("SELECT MAP", "CHOOSE A MAP");
     // Open match setups come first: they are the "join a friend" entries.
     page.add(menu::separator("OPEN MATCH SETUPS"));
     bool anyLobby = false;
@@ -1526,26 +1624,19 @@ void Game::refreshMapSelectionRows() {
         }
     }
 
-    page.add(menu::separator("GAME MODE"));
-    page.add(menu::cycle("MODE", {kModeNames[0], kModeNames[1], kModeNames[2]},
-                         static_cast<int>(currentGameMode),
-                         [this](int index) {
-                             currentGameMode = static_cast<GameMode>(index);
-                             // Dropping out of a round mode must clear the
-                             // bomb sites/planted bomb immediately, even if
-                             // the current map is not reloaded.
-                             refreshBombSitesForMode();
-                         },
-                         "LEFT/RIGHT change the mode"));
-    page.add(menu::cycle("MATCH", {kFormatNames[0], kFormatNames[1], kFormatNames[2]},
-                         static_cast<int>(matchFormat_),
-                         [this](int index) {
-                             matchFormat_ = static_cast<MatchFormat>(index);
-                         },
-                         "FREE PLAY, NORMAL or SWIFT match length"));
+    return page;
+}
 
-    menu::replaceCurrent(mapMenu_, std::move(page));
-    if (previousSelection >= 0) mapMenu_.stack.setSelection(previousSelection);
+void Game::refreshMapSelectionRows() {
+    // Only the map page has live lobby/player counts. While the NEW GAME mode
+    // page is showing, there is nothing to rebuild here.
+    menu::Page* current = mapMenu_.stack.current();
+    if (!current || current->title != "SELECT MAP") return;
+    const int previousSelection = mapMenu_.stack.selection();
+    menu::replaceCurrent(mapMenu_, buildMapSelectionPage());
+    if (previousSelection >= 0) {
+        mapMenu_.stack.setSelection(previousSelection);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1619,7 +1710,7 @@ void Game::openTeamSetup() {
     teamMenu_.legend = {{"UP/DOWN", "SELECT"}, {"LEFT/RIGHT", "CHANGE"},
                         {"ENTER", "START"}, {"ESC", "BACK"}};
     teamMenu_.onClose = [this]() {
-        openMapSelection();
+        openMapSelectionPage();
         gameState = MAP_SELECTION;
     };
 }
@@ -1776,7 +1867,7 @@ void Game::refreshTeamSetupRows() {
 
     page.add(menu::separator("ACTIONS"));
     page.add(menu::action("BACK", [this]() {
-        openMapSelection();
+        openMapSelectionPage();
         gameState = MAP_SELECTION;
     }, "Return to map selection"));
 
@@ -1929,11 +2020,15 @@ void Game::applySettings() {
     keyBindings.grenade  = gameSettings_.bindGrenade;
     keyBindings.inspect  = gameSettings_.bindInspect;
     keyBindings.buy      = gameSettings_.bindBuy;
+    keyBindings.role     = gameSettings_.bindRole;
     keyBindings.use      = gameSettings_.bindUse;
     keyBindings.drop     = gameSettings_.bindDrop;
     keyBindings.pickup   = gameSettings_.bindPickup;
     keyBindings.unstuck  = gameSettings_.bindUnstuck;
     keyBindings.menu     = gameSettings_.bindMenu;
+    for (int role = 0; role < roles::COUNT; ++role) {
+        keyBindings.agentAbility[role] = gameSettings_.bindAgentAbility[role];
+    }
 
     // Discord Rich Presence is optional and can be toggled from Settings.
     // The integration no-ops when Discord is not running.
@@ -2344,7 +2439,8 @@ void Game::debugOpenMenu(const std::string& name) {
     } else if (name == "settings") {
         openSettings();
         gameState = SETTINGS;
-    } else if (name == "video" || name == "audio" || name == "gameplay") {
+    } else if (name == "video" || name == "audio" || name == "gameplay" ||
+               name == "roles") {
         openSettings();
         std::string group = name;
         for (char& c : group) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -2355,8 +2451,20 @@ void Game::debugOpenMenu(const std::string& name) {
         openSettingsGroup("VIDEO");
         openFrameGenSettings();
         gameState = SETTINGS;
+    } else if (name == "controls") {
+        openSettings();
+        openControlsSettings();
+        gameState = SETTINGS;
+    } else if (name == "agents") {
+        openSettings();
+        openControlsSettings();
+        openAgentAbilitiesSettings();
+        gameState = SETTINGS;
     } else if (name == "maps") {
         openMapSelection();
+        gameState = MAP_SELECTION;
+    } else if (name == "maplist") {
+        openMapSelectionPage();
         gameState = MAP_SELECTION;
     } else if (name == "server") {
         openServerConnect();

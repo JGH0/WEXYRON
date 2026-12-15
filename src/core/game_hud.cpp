@@ -495,6 +495,10 @@ void Game::renderGameHUD() {
     panel(healthX + 19.0f, healthY + 17.0f, 4.0f, 13.0f, healthColor);
 
     renderer.drawTextColored("HEALTH", healthX + 34.0f, healthY + 8.0f, 0.34f, kLabel);
+    if (roleSelectionEnabled() && roles::valid(localRole_)) {
+        renderer.drawTextColored(roles::name(localRole_), healthX + 34.0f,
+                                 healthY + 23.0f, 0.24f, kGold);
+    }
     char healthBuf[24];
     snprintf(healthBuf, sizeof(healthBuf), "%d", static_cast<int>(std::ceil(playerHealth)));
     textRight(healthBuf, healthX + healthW - 12.0f, healthY + 2.0f, 0.62f, healthColor);

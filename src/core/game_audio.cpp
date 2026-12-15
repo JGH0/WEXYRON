@@ -166,7 +166,7 @@ void Game::updateMusicForState() {
         gameState == MAP_SELECTION || gameState == SERVER_CONNECT) {
         wanted = "menu";
     } else if (gameState == PLAYING || gameState == DEAD ||
-               gameState == BUY_MENU) {
+               gameState == BUY_MENU || gameState == CLASS_SELECT) {
         wanted = "game";
     }
 

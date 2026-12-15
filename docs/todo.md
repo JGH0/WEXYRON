@@ -38,6 +38,16 @@ Undead mode,
     Preetier shop menu
 Role based modes:
   All pvp modes will have the option so that the player can chose a role they want to have (simular to valorant with there agents but very different)
+  Status: the baseline is implemented — a timed pre-round class board, one unique
+  class per player per team, bots filling after the humans, and simple passives
+  (money / armour / health / free gear / default ammo) driven by the data table in
+  src/game/roles.hpp. Toggle it with the "CLASS SELECT" gameplay setting; individual
+  classes can be switched on/off in SETTINGS > ROLES. In non-round modes (deathmatch /
+  team deathmatch) the class can be changed mid-match with the CHANGE ROLE key; in
+  bomb defusal the switch is allowed during the buy phase. Each class has a
+  signature-ability entry on its own SETTINGS > CONTROLS > AGENT ABILITIES tab
+  (scout drone, airstrike, ...), ready for the abilities below.
+  The role-specific abilities and shop options below are still to do.
   Potencial Roles:
     Radio operator:
       Has a radio and can call a air strike and call for supply grates

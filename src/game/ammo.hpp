@@ -47,6 +47,13 @@ struct Spec {
     float velocityScale;       ///< projectile speed multiplier (subsonic / sabot)
     float spreadScale;         ///< pellet / gatling spread multiplier
     float suppression;         ///< extra weapon-control loss on hit
+    float fragmentation;       ///< 0..1 fraction of a cone hit's damage; 0 = none
+    float burnDps;             ///< damage per second applied on hit; 0 = none
+    float burnDuration;        ///< seconds the burn lasts
+    bool  tracer;              ///< bright tracer: firing reveals the shooter
+    float falloffStart;        ///< metres before range falloff begins
+    float falloffEnd;          ///< metres where the damage floor is reached
+    float falloffFloor;        ///< minimum damage multiplier at/after falloffEnd
 };
 
 /// Ammo profiles. These are intentionally simple and data-driven; adding a
@@ -54,21 +61,21 @@ struct Spec {
 /// network protocol, so new rounds are appended and never renumbered.
 inline const Spec& spec(Type type) {
     static constexpr Spec kSpecs[COUNT] = {
-        //  name          soft   pen   wall  speed  spread  suppress
-        {"FMJ",        1.00f, 0.50f, 1.00f, 1.00f, 1.00f, 0.00f},
-        {"AP",         0.85f, 0.90f, 1.80f, 1.05f, 1.00f, 0.00f},
-        {"JHP",        1.25f, 0.10f, 0.35f, 0.95f, 1.00f, 0.00f},
-        {"APHE",       1.15f, 0.75f, 1.45f, 1.05f, 1.00f, 0.00f},
-        {"HE",         1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f},
-        {"HEAT",       0.90f, 0.95f, 0.00f, 1.00f, 1.00f, 0.00f},
-        {"TANDEM",     1.10f, 0.98f, 0.00f, 1.00f, 1.00f, 0.00f},
-        {"SHRAPNEL",   1.10f, 0.25f, 0.60f, 0.95f, 1.35f, 0.00f},
-        {"FRANGIBLE",  1.20f, 0.02f, 0.10f, 1.00f, 1.00f, 0.00f},
-        {"RUBBER",     0.30f, 0.00f, 0.10f, 0.85f, 0.80f, 0.30f},
-        {"APCR",       0.75f, 0.98f, 2.20f, 1.15f, 1.00f, 0.00f},
-        {"SABOT",      0.80f, 0.92f, 2.60f, 1.40f, 0.35f, 0.00f},
-        {"SUBSONIC",   0.90f, 0.35f, 0.70f, 0.65f, 1.00f, 0.00f},
-        {"INCENDIARY", 1.05f, 0.40f, 0.80f, 1.00f, 1.00f, 0.05f},
+        //  name          soft   pen   wall  speed  spread  suppress  frag  dps   dur   tracer  fallStart fallEnd floor
+        {"FMJ",        1.00f, 0.50f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"AP",         0.85f, 0.90f, 1.80f, 1.05f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"JHP",        1.25f, 0.10f, 0.35f, 0.95f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false,  18.0f,  55.0f, 0.55f},
+        {"APHE",       1.15f, 0.75f, 1.45f, 1.05f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"HE",         1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"HEAT",       0.90f, 0.95f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"TANDEM",     1.10f, 0.98f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"SHRAPNEL",   1.10f, 0.25f, 0.60f, 0.95f, 1.35f, 0.00f, 0.60f, 0.0f, 0.0f, false,  25.0f,  70.0f, 0.60f},
+        {"FRANGIBLE",  1.20f, 0.02f, 0.10f, 1.00f, 1.00f, 0.00f, 0.35f, 0.0f, 0.0f, false,  15.0f,  40.0f, 0.50f},
+        {"RUBBER",     0.30f, 0.00f, 0.10f, 0.85f, 0.80f, 0.30f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"APCR",       0.75f, 0.98f, 2.20f, 1.15f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, true,  999.0f, 999.0f, 1.00f},
+        {"SABOT",      0.80f, 0.92f, 2.60f, 1.40f, 0.35f, 0.00f, 0.00f, 0.0f, 0.0f, true,  999.0f, 999.0f, 1.00f},
+        {"SUBSONIC",   0.90f, 0.35f, 0.70f, 0.65f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false,  8.0f,  42.0f, 0.35f},
+        {"INCENDIARY", 1.05f, 0.40f, 0.80f, 1.00f, 1.00f, 0.05f, 0.00f, 4.0f, 4.0f, true,  20.0f,  55.0f, 0.60f},
     };
     const int index = static_cast<int>(type);
     return kSpecs[(index >= 0 && index < COUNT) ? index : FMJ];
@@ -115,6 +122,30 @@ inline float velocityScale(Type type) { return spec(type).velocityScale; }
 inline float spreadScale(Type type) { return spec(type).spreadScale; }
 /// Extra suppression applied to a player hit by this round.
 inline float suppression(Type type) { return spec(type).suppression; }
+
+/// Fraction of the hit damage that sprays into a forward cone around the
+/// impact (SHRAPNEL / FRANGIBLE). 0 disables fragmentation.
+inline float fragmentation(Type type) { return spec(type).fragmentation; }
+
+/// Burning damage per second applied to a target hit by this round.
+inline float burnDps(Type type) { return spec(type).burnDps; }
+/// Seconds the burn lasts (0 when the round does not burn).
+inline float burnDuration(Type type) { return spec(type).burnDuration; }
+
+/// True for tracer rounds, whose bright trace reveals where the shot came
+/// from to the other team.
+inline bool tracer(Type type) { return spec(type).tracer; }
+
+/// Damage multiplier for a round that has travelled `distance` metres.
+/// Rounds keep full damage up to falloffStart, then lose energy linearly
+/// until falloffEnd, where the damage floor applies.
+inline float rangeScale(Type type, float distance) {
+    const Spec& s = spec(type);
+    if (s.falloffEnd <= s.falloffStart || distance <= s.falloffStart) return 1.0f;
+    if (distance >= s.falloffEnd) return s.falloffFloor;
+    const float t = (distance - s.falloffStart) / (s.falloffEnd - s.falloffStart);
+    return 1.0f + (s.falloffFloor - 1.0f) * t;
+}
 
 } // namespace ammo
 

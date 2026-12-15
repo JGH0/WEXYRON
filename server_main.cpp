@@ -22,6 +22,7 @@
 #include "../src/network/server_bots.hpp"
 #include "../src/game/economy.hpp"
 #include "../src/game/ammo.hpp"
+#include "../src/game/roles.hpp"
 #include "../src/game/weapon_defs.hpp"
 
 NetworkServer* g_server = nullptr;
@@ -1061,7 +1062,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_HE_GRENADE:
                 if (economic && player->hasHEGrenade) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasFlashbang) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasFlashbang) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= roles::grenadeTypeLimit(static_cast<roles::Role>(player->role))) return;
                 player->hasHEGrenade = true;
                 player->hePieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->hePieces + 1));
@@ -1069,7 +1070,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_FLASHBANG:
                 if (economic && player->hasFlashbang) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasHEGrenade) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasHEGrenade) + int(player->hasAPMine) + int(player->hasSmokeGrenade)) >= roles::grenadeTypeLimit(static_cast<roles::Role>(player->role))) return;
                 player->hasFlashbang = true;
                 player->flashbangPieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->flashbangPieces + 1));
@@ -1077,7 +1078,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_GRENADE_AP_MINE:
                 if (economic && player->hasAPMine) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasSmokeGrenade)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasSmokeGrenade)) >= roles::grenadeTypeLimit(static_cast<roles::Role>(player->role))) return;
                 player->hasAPMine = true;
                 player->apMinePieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->apMinePieces + 1));
@@ -1085,7 +1086,7 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_SMOKE_GRENADE:
                 if (economic && player->hasSmokeGrenade) return;
                 // Max grenade types total.
-                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasAPMine)) >= economy::kMaxGrenadeTypes) return;
+                if (economic && (int(player->hasHEGrenade) + int(player->hasFlashbang) + int(player->hasAPMine)) >= roles::grenadeTypeLimit(static_cast<roles::Role>(player->role))) return;
                 player->hasSmokeGrenade = true;
                 player->smokePieces = static_cast<uint8_t>(std::min<int>(
                     economy::kMaxGrenadePieces, player->smokePieces + 1));
@@ -1132,6 +1133,32 @@ int main(int argc, char* argv[]) {
     };
     server.onBombInteract = [&bombManager](uint32_t playerId, uint8_t action) {
         bombManager.onBombInteract(playerId, action);
+    };
+
+    // A client picked a PvP class. Reject a role already held by a teammate
+    // (no duplicates within a team) and relay the accepted pick to the map.
+    server.onRolePick = [&server](uint32_t playerId, const RolePickPacket& request) {
+        ServerPlayer* player = server.getPlayer(playerId);
+        if (!player || !player->active) return;
+        const int role = request.role;
+        if (!roles::valid(role)) return;
+        // Team modes keep one class per team; free-for-all deathmatch has no
+        // teams, so duplicates are allowed.
+        if (player->gameMode >= 1) {
+            for (ServerPlayer* other : server.getPlayers()) {
+                if (!other || other->id == playerId || !other->active) continue;
+                if (other->team != player->team) continue;
+                if (std::strcmp(other->mapName, player->mapName) != 0) continue;
+                if (other->role == role) return;   // teammate already holds it
+            }
+        }
+        player->role = static_cast<uint8_t>(role);
+        RoleStatePacket state{};
+        state.header.magic = PACKET_MAGIC;
+        state.header.type = PACKET_ROLE_STATE;
+        state.playerId = playerId;
+        state.role = static_cast<uint8_t>(role);
+        server.broadcastToMap(player->mapName, &state, sizeof(state), 0);
     };
 
     // ── Server bots ──────────────────────────────────────────────────────────

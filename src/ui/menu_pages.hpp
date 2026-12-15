@@ -50,14 +50,22 @@ Page buildVideoGroupPage(const std::vector<settings::SettingDef>& defs,
                          std::function<void()> onChanged = nullptr);
 
 /// Controls screen: one key-cap row per binding, grouped like the registry.
+/// `skipGroup` moves a group to its own sub-page (see buildAgentAbilitiesPage).
 Page buildControlsPage(const std::vector<settings::SettingDef>& defs,
-                       std::function<void()> onChanged = nullptr);
+                       std::function<void()> onChanged = nullptr,
+                       const std::string& skipGroup = std::string());
+
+/// AGENT ABILITIES sub-screen (opened from CONTROLS): one signature-ability
+/// key per class, named from the role table.
+Page buildAgentAbilitiesPage(const std::vector<settings::SettingDef>& defs,
+                             std::function<void()> onChanged = nullptr);
 
 /// Append one key-cap row per binding of `group` (empty = all groups),
 /// grouped like the registry. Used to place controls inside another page.
 void appendBindingRows(Page& page, const std::vector<settings::SettingDef>& defs,
                        const std::function<void()>& onChanged,
-                       const std::string& groupFilter = std::string());
+                       const std::string& groupFilter = std::string(),
+                       const std::string& skipGroup = std::string());
 
 /// Append one row per setting in `groupFilter` (empty = all groups).
 void appendSettingRows(Page& page, const std::vector<settings::SettingDef>& defs,

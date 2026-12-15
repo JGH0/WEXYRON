@@ -51,6 +51,26 @@ int main() {
         CHECK(okCount);
     }
 
+    // Per-frame props must never leak into the persistent map batch. Remote
+    // actors carry an ammo magazine drawn as an oriented box every frame; when
+    // that went to WORLD_OPAQUE it left one stale copy behind per frame, so a
+    // walking bot dragged a trail of magazines. Bots walking for 20 frames must
+    // leave the map batch exactly as large as the map itself.
+    if (game.debugStartMapWithModeForTest("team_arena.map", 1)) {
+        game.debugStartLocalBotsForTest("team_arena.map");
+        Map* m = game.debugCurrentMap();
+        const size_t blocks = m ? m->getBlocks().size() : 0;
+        bool ok = true;
+        for (int f = 0; f < 20; ++f) {
+            game.debugStepForTest(1, 1.0f / 60.0f);
+            game.render();
+            if (game.debugMapInstancesLastFrame() != blocks * 6) ok = false;
+        }
+        std::printf("%-16s blocks=%2zu withBots mapInstances=%zu\n",
+                    "team_arena.map", blocks, game.debugMapInstancesLastFrame());
+        CHECK(ok);
+    }
+
     std::printf(failures ? "RENDER TEST: %d FAILURES\n" : "RENDER TEST: ALL OK\n", failures);
     game.cleanup();
     return failures ? 1 : 0;

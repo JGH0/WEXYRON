@@ -74,7 +74,8 @@ int main() {
         std::vector<std::string> labels;
         if (page)
             for (const menu::Row& row : page->rows) labels.push_back(row.label);
-        const std::vector<std::string> expected = {"GAMEPLAY", "VIDEO", "AUDIO", "INTERFACE", "CONTROLS"};
+        const std::vector<std::string> expected = {"GAMEPLAY", "ROLES", "VIDEO", "AUDIO",
+                                                   "INTERFACE", "CONTROLS"};
         CHECK(labels == expected);
     }
 
@@ -123,6 +124,28 @@ int main() {
         if (rows[i].kind == menu::RowKind::Toggle) std::printf("  toggle row %zu: %s\n", i, rows[i].value.c_str());
     }
 
+    // ── ROLES page: one enable switch per class ────────────────────────────
+    game.debugOpenMenu("roles");
+    {
+        menu::Page* page = game.debugMenuPage();
+        CHECK(page != nullptr);
+        int toggles = 0;
+        if (page) {
+            for (const menu::Row& row : page->rows) {
+                if (row.kind == menu::RowKind::Toggle) ++toggles;
+            }
+        }
+        CHECK(toggles == 12);
+    }
+    CHECK(game.debugRoleAllowedForTest(roles::MARKSMAN));
+    CHECK(game.debugMenuSelect("MARKSMAN"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(GLFW_KEY_ENTER));
+    CHECK(!game.debugRoleAllowedForTest(roles::MARKSMAN));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugRoleAllowedForTest(roles::MARKSMAN));
+
     // ── Key capture: rebind with a synthetic key press ─────────────────────
     game.debugOpenMenu("settings");
     // Select the CONTROLS row and open it.
@@ -131,6 +154,56 @@ int main() {
     std::printf("--- controls page ---\n");
     game.debugMenuDump();
     CHECK(game.debugMenuDepth() == 2);
+
+    // CONTROLS has an AGENT ABILITIES tab: one signature-ability key per
+    // class. The agent keys stay off the main controls page.
+    {
+        menu::Page* controlsPage = game.debugMenuPage();
+        CHECK(controlsPage != nullptr);
+        if (controlsPage) {
+            CHECK(controlsPage->title == "CONTROLS");
+            bool sawAgentTab = false;
+            for (const menu::Row& row : controlsPage->rows) {
+                if (row.label == "AGENT ABILITIES") sawAgentTab = true;
+                CHECK(row.label != "SCOUT DRONE");
+            }
+            CHECK(sawAgentTab);
+        }
+    }
+    CHECK(game.debugMenuSelect("AGENT ABILITIES"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugMenuDepth() == 3);
+    {
+        menu::Page* agentPage = game.debugMenuPage();
+        CHECK(agentPage != nullptr);
+        int keybinds = 0;
+        bool sawScoutDrone = false;
+        if (agentPage) {
+            CHECK(agentPage->title == "AGENT ABILITIES");
+            for (const menu::Row& row : agentPage->rows) {
+                if (row.kind == menu::RowKind::Keybind) ++keybinds;
+                if (row.label == "SCOUT DRONE") sawScoutDrone = true;
+            }
+        }
+        CHECK(keybinds == roles::COUNT - 1);
+        CHECK(sawScoutDrone);
+    }
+    CHECK(game.debugMenuSelect("SCOUT DRONE"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(GLFW_KEY_ENTER));
+    CHECK(menu::isCapturing(*game.debugMenuView()));
+    const int oldDrone = game.gameSettings().bindAgentAbility[roles::DRONE_OPERATOR];
+    const int newDrone = (oldDrone == GLFW_KEY_F) ? GLFW_KEY_G : GLFW_KEY_F;
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(newDrone));
+    CHECK(!menu::isCapturing(*game.debugMenuView()));
+    CHECK(game.gameSettings().bindAgentAbility[roles::DRONE_OPERATOR] == newDrone);
+    // ESC pops the agent tab back to CONTROLS.
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                       oneKey(GLFW_KEY_ESCAPE));
+    CHECK(game.debugMenuDepth() == 2);
+
     CHECK(game.debugMenuSelect("JUMP"));
     menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ENTER));
     CHECK(menu::isCapturing(*game.debugMenuView()));
@@ -148,13 +221,51 @@ int main() {
     CHECK(game.debugMenuDepth() == 1);
     CHECK(game.debugMenuSelection() >= 0);
 
-    // ── Map page: cycle the mode with RIGHT ────────────────────────────────
+    // ── NEW GAME flow: game mode settings, then the map list ───────────────
     game.debugOpenMenu("maps");
+    {
+        // The mode screen is the first page of NEW GAME and holds the whole
+        // GAME MODE block: MODE, MATCH and the ROLES switch.
+        menu::Page* page = game.debugMenuPage();
+        CHECK(page != nullptr);
+        bool sawMode = false, sawMatch = false, sawRoles = false;
+        bool sawContinue = false;
+        if (page) {
+            for (const menu::Row& row : page->rows) {
+                if (row.label == "MODE") sawMode = true;
+                if (row.label == "MATCH") sawMatch = true;
+                if (row.label == "ROLES") sawRoles = true;
+                if (row.label == "CONTINUE TO MAP SELECTION") sawContinue = true;
+            }
+        }
+        CHECK(sawMode);
+        CHECK(sawMatch);
+        CHECK(sawRoles);
+        CHECK(sawContinue);
+    }
     CHECK(game.debugMenuSelect("MODE"));
     menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_RIGHT));
     CHECK(game.debugGameMode() == Game::TEAM_VS_TEAM);
     menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_LEFT));
     CHECK(game.debugGameMode() == Game::DEATHMATCH);
+
+    // Continue pushes the map list on top; ENTER on it starts a map.
+    CHECK(game.debugMenuSelect("CONTINUE TO MAP SELECTION"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugMenuDepth() == 2);
+    {
+        menu::Page* page = game.debugMenuPage();
+        CHECK(page != nullptr);
+        if (page) {
+            CHECK(page->title == "SELECT MAP");
+            const int sel = game.debugMenuSelection();
+            CHECK(sel >= 0 && sel < static_cast<int>(page->rows.size()));
+            CHECK(page->rows[sel].kind == menu::RowKind::Action);
+        }
+    }
+    // ESC returns to the mode screen instead of leaving NEW GAME.
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ESCAPE));
+    CHECK(game.debugMenuDepth() == 1);
 
     // ── Scrolling: a long page keeps the selection inside the window ───────
     menu::Page longPage("SCROLL", "TEST");

@@ -32,6 +32,7 @@ bool vulkanBackendCompiledIn() { return false; }
 #include "nvrhi_device.hpp"
 
 #include "engine/font_atlas.hpp"
+#include "engine/font_loader.hpp"
 #include "engine/gltf_model.hpp"
 
 #include <nvrhi/utils.h>
@@ -188,6 +189,7 @@ public:
     bool init() override;
     void shutdown() override;
     void setTextureArray(const TextureArrayDesc& desc) override;
+    void setFontAtlas(const FontAtlasDesc& desc) override;
     void renderFrame(const FramePacket& frame) override;
     void present() override {
         if (frameStarted_) manager_->present();
@@ -367,10 +369,12 @@ bool NvrhiRenderBackend::init() {
         .setAllAddressModes(nvrhi::SamplerAddressMode::Wrap));
 
     // Glyph atlas (native resolution, nearest) and a 1x1 white placeholder.
-    std::vector<unsigned char> glyphs(static_cast<size_t>(font_atlas::kAtlasW) * font_atlas::kAtlasH * 4);
-    font_atlas::buildAtlas(glyphs.data());
-    fontTexture_ = device_->createTexture(nvrhi::TextureDesc().setWidth(font_atlas::kAtlasW)
-        .setHeight(font_atlas::kAtlasH).setFormat(nvrhi::Format::RGBA8_UNORM)
+    font_loader::FontAtlas atlas = font_loader::loadFont(font_loader::getDefaultConfig());
+    if (!atlas.valid) {
+        atlas = font_loader::createFallbackFontAtlas();
+    }
+    fontTexture_ = device_->createTexture(nvrhi::TextureDesc().setWidth(atlas.width)
+        .setHeight(atlas.height).setFormat(nvrhi::Format::RGBA8_UNORM)
         .setInitialState(nvrhi::ResourceStates::ShaderResource).setKeepInitialState(true)
         .setDebugName("glyph atlas"));
     whiteTexture_ = device_->createTexture(nvrhi::TextureDesc().setWidth(1).setHeight(1)
@@ -380,7 +384,7 @@ bool NvrhiRenderBackend::init() {
 
     cl_->open();
     cl_->writeBuffer(quadBuffer_, kUnitQuad, sizeof(kUnitQuad));
-    cl_->writeTexture(fontTexture_, 0, 0, glyphs.data(), static_cast<size_t>(font_atlas::kAtlasW) * 4);
+    cl_->writeTexture(fontTexture_, 0, 0, atlas.pixels.data(), static_cast<size_t>(atlas.width) * 4);
     cl_->writeTexture(whiteTexture_, 0, 0, white, 4);
     cl_->close();
     device_->executeCommandList(cl_);
@@ -390,6 +394,22 @@ bool NvrhiRenderBackend::init() {
     empty.layers.assign(1, nullptr);
     setTextureArray(empty);
     return true;
+}
+
+void NvrhiRenderBackend::setFontAtlas(const FontAtlasDesc& desc) {
+    if (!device_ || !desc.pixels || desc.width <= 0 || desc.height <= 0) return;
+    
+    fontTexture_ = device_->createTexture(nvrhi::TextureDesc().setWidth(desc.width)
+        .setHeight(desc.height).setFormat(nvrhi::Format::RGBA8_UNORM)
+        .setInitialState(nvrhi::ResourceStates::ShaderResource).setKeepInitialState(true)
+        .setDebugName("glyph atlas"));
+    
+    cl_->open();
+    cl_->writeTexture(fontTexture_, 0, 0, desc.pixels, static_cast<size_t>(desc.width) * 4);
+    cl_->close();
+    device_->executeCommandList(cl_);
+    
+    rebuildBoxBindingSet();
 }
 
 void NvrhiRenderBackend::setTextureArray(const TextureArrayDesc& desc) {
@@ -753,14 +773,16 @@ void NvrhiRenderBackend::renderFrame(const FramePacket& frame) {
     drawBoxes(boxWorld_, sceneFramebuffer_, worldViewport, dynamicBoxes_.buffer, 0,
               static_cast<uint32_t>(frame.worldDynamic ? frame.worldDynamic->size() : 0));
 
+    // World models go down before the blended smoke: smoke keeps no depth, so
+    // drawing actors after it would always put them in front of the cloud.
+    drawModels(frame.worldModels, frame.worldViewProjection, prevWorld, worldViewport, cut);
+
     // Alpha-blended world (smoke, etc.): depth-tested, no depth write, blended
     const size_t alphaCount = frame.worldAlpha ? frame.worldAlpha->size() : 0;
     if (alphaCount > 0) {
         drawBoxes(boxUiBlend_, sceneFramebuffer_, worldViewport, alphaBoxes_.buffer, 0,
                   static_cast<uint32_t>(alphaCount));
     }
-
-    drawModels(frame.worldModels, frame.worldViewProjection, prevWorld, worldViewport, cut);
 
     // ── Scene: first-person weapon, own camera, in front of everything ──
     const size_t viewmodelCount = frame.viewmodelBoxes ? frame.viewmodelBoxes->size() : 0;

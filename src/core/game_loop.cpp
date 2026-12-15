@@ -17,6 +17,14 @@ void Game::update(float deltaTime) {
     // Swap in a background-loaded map as soon as it is ready (main thread).
     pollMapLoad();
 
+    // Match-start class board: once per map in role-enabled team modes. The
+    // round-based modes additionally reopen it before every later round.
+    if (roleSelectionEnabled() && gameInProgress_ && !roleSelectShownForMatch_ &&
+        gameState == PLAYING && currentMap) {
+        roleSelectShownForMatch_ = true;
+        openClassSelect();
+    }
+
     // Live settings: pick up edits to assets/settings.cfg without a restart.
     pollSettingsFile();
     refreshFrameGenStatus();
@@ -46,13 +54,22 @@ void Game::update(float deltaTime) {
     // Recover weapon control / suppression between frames.
     updateWeaponControl(deltaTime);
 
+    // Pre-round class selection: its countdown owns the freeze clock.
+    if (gameState == CLASS_SELECT) updateClassSelect(deltaTime);
+
     // Round age + buy window. The economic mode freezes movement for the
     // configured time; after that the menu stays available for the grace
-    // period unless the player moves (see processGameInput).
-    if (isEconomyMode() && roundActive) {
+    // period unless the player moves (see processGameInput). The clock is
+    // held while the class-selection overlay is open. Free-play bomb rounds
+    // still need the elapsed age for the between-rounds role switch, even
+    // though they do not run the economy (online rounds get it from packets).
+    const bool offlineBomb = bombDefusalMode &&
+        !(networkClient && networkClient->isConnected());
+    if (roundActive && gameState != CLASS_SELECT &&
+        (isEconomyMode() || offlineBomb)) {
         roundAge_ += deltaTime;
         buyTimeLeft_ = std::max(0.0f, freezeTime_ + economy::kBuyGraceSeconds - roundAge_);
-        if (gameState == BUY_MENU && buyTimeLeft_ <= 0.0f) {
+        if (isEconomyMode() && gameState == BUY_MENU && buyTimeLeft_ <= 0.0f) {
             closeBuyMenu();
         }
     }
@@ -132,6 +149,10 @@ void Game::update(float deltaTime) {
 
         // Smoke clouds: age out, drift after blast pushes, close bullet holes.
         updateSmokeClouds(deltaTime);
+
+        // Incendiary burns and tracer reveal markers.
+        updateBurns(deltaTime);
+        updateTracerReveals(deltaTime);
 
         // Placed anti-personnel mines: arm delay + proximity trigger.
         updatePlacedMines(deltaTime);
@@ -303,7 +324,8 @@ void Game::render() {
 
     renderer.beginFrame();
 
-    if (gameState == PLAYING || gameState == BUY_MENU) {
+    if (gameState == PLAYING || gameState == BUY_MENU ||
+        gameState == CLASS_SELECT) {
         // The far plane follows the loaded map: the large maps are wider than
         // the old fixed 100 units, and the opposite corner must stay visible
         // instead of being clipped away.
@@ -384,6 +406,9 @@ void Game::render() {
             }
         }
 
+        // Tracer reveals (bright columns where tracer rounds were fired).
+        renderTracerReveals();
+
         // Placed AP mines lying on the ground.
         renderPlacedMines();
 
@@ -402,6 +427,16 @@ void Game::render() {
             // is drawn as a translucent overlay on top of the live scene.
             UIHelpers::setProjection(renderer, window);
             renderBuyMenu();
+            if (showFps) {
+                char fpsBuf[32];
+                snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);
+                renderer.drawText(fpsBuf, 4.0f, 8.0f, 0.46f);
+            }
+        } else if (gameState == CLASS_SELECT) {
+            // Pre-round class board, drawn over the live world so teammates
+            // can be seen taking their positions.
+            UIHelpers::setProjection(renderer, window);
+            renderClassSelect();
             if (showFps) {
                 char fpsBuf[32];
                 snprintf(fpsBuf, sizeof(fpsBuf), "FPS: %d", fpsDisplayValue);

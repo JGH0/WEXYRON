@@ -11,6 +11,7 @@ add_library(cube_engine STATIC
     src/map.cpp
     src/map_loader.cpp
     src/renderer.cpp
+    src/font_loader.cpp
     src/render_window.cpp
     src/graphics_capabilities.cpp
     src/backends/gl/gl_backend.cpp

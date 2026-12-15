@@ -847,6 +847,7 @@ void Game::handleJump() {
 bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity,
                             float lifetime, uint32_t owner, int type,
                             ammo::Type ammoType) {
+    lastCreatedProjectile_ = -1;
     // Find an inactive projectile slot
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         if (!projectiles[i].active) {
@@ -862,6 +863,25 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
                 type, static_cast<int>(projectiles[i].ammoType));
             projectiles[i].damageScale = 1.0f;
             projectiles[i].wallsPenetrated = 0;
+            projectiles[i].distanceTravelled = 0.0f;
+            projectiles[i].isFragment = false;
+            projectiles[i].isMine = false;
+            projectiles[i].armTimer = 0.0f;
+
+            // Tracer rounds leave a bright reveal where the shot came from.
+            // Only other actors' tracers are revealed: the local player does
+            // not need a marker for their own muzzle.
+            if (ammo::tracer(projectiles[i].ammoType) && owner != 0) {
+                uint8_t tracerTeam = 0xFF;
+                for (const RemotePlayer& remote : remotePlayers) {
+                    if (remote.active && remote.id == owner) {
+                        tracerTeam = remote.team;
+                        break;
+                    }
+                }
+                addTracerReveal(position, owner, tracerTeam,
+                                1.8f * roleTracerRevealScale());
+            }
 
             // Weapon control / suppression: a suppressed or sprinting shooter
             // does not put the round exactly on the crosshair. Relayed shots
@@ -886,6 +906,7 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             }
 
             activeProjectiles++;
+            lastCreatedProjectile_ = i;
             // Reset swept-collision tracking state so stale prev positions
             // from a previous projectile in this slot don't cause false collisions.
             projectilePrevPosInitialized[i] = false;
@@ -1695,6 +1716,11 @@ void Game::updateProjectiles(float deltaTime) {
             // Simple position update
             projectiles[i].position += projectiles[i].velocity * deltaTime;
 
+            // Range falloff uses the distance the round has actually flown,
+            // not the shooter-to-target straight line (wall bounces count).
+            projectiles[i].distanceTravelled +=
+                glm::length(projectiles[i].position - prevPos);
+
             // Bullets punch a temporary tunnel through smoke. This uses the
             // frame's swept segment so fast rounds cannot skip the cloud.
             const int ptype = projectiles[i].type;
@@ -2430,6 +2456,22 @@ void Game::renderSmokeClouds() {
     }
 }
 
+void Game::renderTracerReveals() {
+    for (const TracerReveal& reveal : tracerReveals) {
+        if (!reveal.active) continue;
+        const float fade = reveal.maxLife > 0.0f
+                               ? glm::clamp(reveal.life / reveal.maxLife, 0.0f, 1.0f)
+                               : 1.0f;
+        // A thin glowing column marks the shooter's muzzle. It fades out
+        // over the marker's lifetime instead of popping off.
+        glm::mat4 model = glm::translate(
+            glm::mat4(1.0f), reveal.position + glm::vec3(0.0f, 0.65f, 0.0f));
+        model = glm::scale(model, glm::vec3(0.07f, 1.3f * fade + 0.1f, 0.07f));
+        renderer.drawCube(model, glm::vec3(1.0f, 0.55f + 0.35f * fade,
+                                           0.10f + 0.10f * fade));
+    }
+}
+
 float Game::wallThicknessBetween(const glm::vec3& from,
                                  const glm::vec3& to) const {
     if (!currentMap) return 0.0f;
@@ -2695,6 +2737,9 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].weaponId = static_cast<uint8_t>(PISTOL);
             enemies[i].deathTimer = 0.0f;
             enemies[i].anim = humanoid::Anim{};
+            enemies[i].burnTime = 0.0f;
+            enemies[i].burnDps = 0.0f;
+            lastSpawnedEnemy_ = i;
             activeEnemies++;
 
             std::cout << "Spawned enemy at: (" << enemies[i].x << ", " << enemies[i].y << ", " << enemies[i].z << ")" << std::endl;
@@ -2704,6 +2749,180 @@ void Game::spawnEnemy(const glm::vec3& position) {
 
     if (activeEnemies >= MAX_ENEMIES) {
         std::cout << "Max enemies reached!" << std::endl;
+    }
+}
+
+float Game::ammoDamage(const Projectile& projectile, float zoneMultiplier) const {
+    const float range = ammo::rangeScale(projectile.ammoType,
+                                         projectile.distanceTravelled);
+    return humanoid::projectileBaseDamage(projectile.type) *
+           ammo::spec(projectile.ammoType).unarmoredScale *
+           projectile.damageScale * range * zoneMultiplier;
+}
+
+void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impact,
+                                  const glm::vec3& direction) {
+    const float frag = ammo::fragmentation(projectile.ammoType);
+    if (frag <= 0.0f || projectile.isFragment) return;
+    if (glm::length(direction) < 0.0001f) return;
+    const glm::vec3 dir = glm::normalize(direction);
+    constexpr float kRange = 3.5f;
+    constexpr float kConeDot = 0.573576f; // cos(55 degrees)
+    const float baseDamage = ammoDamage(projectile, 1.0f) * frag;
+
+    auto inCone = [&](const glm::vec3& centre, float& factor) {
+        const glm::vec3 to = centre - impact;
+        const float distance = glm::length(to);
+        if (distance < 0.01f || distance > kRange) return false;
+        if (glm::dot(to / distance, dir) < kConeDot) return false;
+        factor = 0.35f + 0.65f * (1.0f - distance / kRange);
+        return true;
+    };
+
+    // Practice targets.
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        Enemy& enemy = enemies[i];
+        if (!enemy.active || !enemy.alive) continue;
+        float factor = 0.0f;
+        if (!inCone(glm::vec3(enemy.x, enemy.y + 0.9f, enemy.z), factor)) continue;
+        enemy.health -= baseDamage * factor;
+        enemy.anim.damage = 1.0f;
+        if (enemy.health <= 0.0f) killEnemy(enemy);
+    }
+
+    // Remote bodies this client owns (networked teammates/enemies or bots).
+    for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+        RemotePlayer& remote = remotePlayers[i];
+        if (!remote.active || remote.isDead) continue;
+        float factor = 0.0f;
+        if (!inCone(remote.position + glm::vec3(0.0f, 0.9f, 0.0f), factor)) continue;
+        const float damage = baseDamage * factor;
+        if (damage <= 0.5f) continue;
+        if (networkClient && networkClient->isConnected()) {
+            networkClient->sendPlayerDamage(remote.id,
+                                            static_cast<uint16_t>(damage),
+                                            static_cast<uint8_t>(projectile.type),
+                                            static_cast<uint8_t>(projectile.ammoType));
+        } else {
+            damageLocalBot(remote.id, damage);
+        }
+        remote.anim.damage = 1.0f;
+    }
+
+    // Visible fragment burst: small, short-lived shards flying out of the
+    // impact. They are cosmetic (isFragment + no damage in the hit paths) so
+    // one shrapnel round cannot cascade into more fragmentation.
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    glm::vec3 right = glm::cross(dir, up);
+    if (glm::length(right) < 0.0001f) right = glm::vec3(1.0f, 0.0f, 0.0f);
+    right = glm::normalize(right);
+    const glm::vec3 up2 = glm::normalize(glm::cross(right, dir));
+    const int shards = 5;
+    for (int s = 0; s < shards; ++s) {
+        const float a = static_cast<float>(std::rand()) / RAND_MAX;
+        const float b = static_cast<float>(std::rand()) / RAND_MAX;
+        const float spread = 0.55f;
+        glm::vec3 shardDir = glm::normalize(dir +
+            right * ((a * 2.0f - 1.0f) * spread) +
+            up2 * ((b * 2.0f - 1.0f) * spread));
+        const glm::vec3 velocity = shardDir * (14.0f + a * 10.0f);
+        if (createProjectile(impact, velocity, 0.22f, 0u, 3, ammo::FMJ)) {
+            const int slot = lastCreatedProjectile_;
+            if (slot >= 0) {
+                // Cosmetic shard: visible, but it cannot hurt or re-fragment.
+                projectiles[slot].isFragment = true;
+                projectiles[slot].damageScale = 0.0f;
+            }
+        }
+    }
+}
+
+void Game::applyBurnToEnemy(Enemy& enemy, float dps, float duration) {
+    enemy.burnTime = std::max(enemy.burnTime, duration);
+    enemy.burnDps = std::max(enemy.burnDps, dps);
+}
+
+void Game::applyBurnToPlayer(float dps, float duration) {
+    if (isDead || spawnProtectionTimer_ > 0.0f) return;
+    playerBurnTime_ = std::max(playerBurnTime_, duration);
+    playerBurnDps_ = std::max(playerBurnDps_, dps);
+}
+
+void Game::updateBurns(float deltaTime) {
+    // Practice targets.
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        Enemy& enemy = enemies[i];
+        if (!enemy.active || !enemy.alive || enemy.burnTime <= 0.0f) continue;
+        const float step = std::min(deltaTime, enemy.burnTime);
+        enemy.health -= enemy.burnDps * step;
+        enemy.burnTime = std::max(0.0f, enemy.burnTime - deltaTime);
+        if (enemy.burnTime <= 0.0f) enemy.burnDps = 0.0f;
+        if (enemy.health <= 0.0f) killEnemy(enemy);
+    }
+
+    // Remote bodies / offline bots owned by this client.
+    for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+        RemoteBurn& burn = remoteBurns_[i];
+        if (burn.time <= 0.0f) continue;
+        RemotePlayer& remote = remotePlayers[i];
+        if (!remote.active || remote.isDead) { burn = RemoteBurn{}; continue; }
+        burn.time -= deltaTime;
+        burn.tickAccum += deltaTime;
+        // Apply in 0.2 s ticks so a long burn does not send a packet per frame.
+        if (burn.tickAccum >= 0.2f) {
+            const float damage = burn.dps * burn.tickAccum;
+            burn.tickAccum = 0.0f;
+            if (networkClient && networkClient->isConnected()) {
+                // Server owns online health; the burn is client-visual only
+                // there (a damage packet per tick would be mistaken for hits).
+            } else {
+                damageLocalBot(remote.id, damage);
+            }
+            remote.anim.damage = 1.0f;
+        }
+        if (burn.time <= 0.0f) burn = RemoteBurn{};
+    }
+
+    // Local player.
+    if (playerBurnTime_ > 0.0f && !isDead) {
+        const float step = std::min(deltaTime, playerBurnTime_);
+        playerHealth -= playerBurnDps_ * step;
+        playerBurnTime_ = std::max(0.0f, playerBurnTime_ - deltaTime);
+        if (playerBurnTime_ <= 0.0f) playerBurnDps_ = 0.0f;
+        damageEffectTime = std::max(damageEffectTime, 0.25f);
+        if (playerHealth <= 0.0f) {
+            playerHealth = 0.0f;
+            dieLocally();
+        }
+    }
+}
+
+void Game::addTracerReveal(const glm::vec3& origin, uint32_t owner, uint8_t team,
+                           float lifetime) {
+    TracerReveal* slot = nullptr;
+    for (TracerReveal& reveal : tracerReveals) {
+        if (!reveal.active) { slot = &reveal; break; }
+    }
+    if (!slot) {
+        // Reuse the marker that is closest to expiring.
+        slot = &tracerReveals[0];
+        for (TracerReveal& reveal : tracerReveals) {
+            if (reveal.life < slot->life) slot = &reveal;
+        }
+    }
+    slot->position = origin;
+    slot->life = lifetime;
+    slot->maxLife = lifetime;
+    slot->owner = owner;
+    slot->team = team;
+    slot->active = true;
+}
+
+void Game::updateTracerReveals(float deltaTime) {
+    for (TracerReveal& reveal : tracerReveals) {
+        if (!reveal.active) continue;
+        reveal.life -= deltaTime;
+        if (reveal.life <= 0.0f) reveal.active = false;
     }
 }
 
@@ -2745,6 +2964,12 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
     if (projectile.type == 1 || projectile.type == 2) {
         return true;
     }
+    // A cosmetic shrapnel shard stops at the body but deals no damage.
+    if (projectile.isFragment) {
+        projectile.active = false;
+        activeProjectiles--;
+        return true;
+    }
 
     // Cover between the muzzle and the body: only a bullet with enough
     // remaining penetration power can reach the target.
@@ -2754,12 +2979,19 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
 
     const humanoid::HitZone zone =
         humanoid::hitZone(best.point, enemyFeet, target.yaw);
-    const float damage = humanoid::projectileBaseDamage(projectile.type) *
-                         ammo::spec(projectile.ammoType).unarmoredScale *
-                         projectile.damageScale *
-                         humanoid::damageMultiplier(zone);
+    const float damage = ammoDamage(projectile,
+                                    humanoid::damageMultiplier(zone));
     target.health -= damage;
     target.anim.damage = 1.0f;
+
+    // Incendiary rounds keep burning after the hit.
+    if (ammo::burnDps(projectile.ammoType) > 0.0f) {
+        applyBurnToEnemy(target, ammo::burnDps(projectile.ammoType),
+                         ammo::burnDuration(projectile.ammoType));
+    }
+    // Shrapnel / frangible rounds spray a forward cone around the impact.
+    applyFragmentationCone(projectile, best.point, projectile.velocity);
+
     playSoundEffect("hit_flesh", best.point, 0.8f);
     playUiSound("hitmarker");
     std::cout << "Enemy hit (" << humanoid::hitZoneName(zone) << ", x"
@@ -2863,6 +3095,10 @@ void Game::damagePlayer(float damage, ammo::Type ammoType) {
     if (damage <= 0.0f) return;
     registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f +
                                            ammo::suppression(ammoType)));
+    if (ammo::burnDps(ammoType) > 0.0f) {
+        applyBurnToPlayer(ammo::burnDps(ammoType),
+                          ammo::burnDuration(ammoType));
+    }
     playerHealth -= damage;
     if (playerHealth < 0.0f) playerHealth = 0.0f;
     
@@ -2928,6 +3164,11 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
         // the other clients.
         return true;
     }
+    if (projectile.isFragment) {
+        projectile.active = false;
+        activeProjectiles--;
+        return true;
+    }
 
     if (projectileWallBetween(projectile, from, best.point)) {
         return false;
@@ -2939,10 +3180,22 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
     const humanoid::HitZone zone =
         humanoid::hitZone(best.point, nearest->position, nearest->yaw,
                           nearest->stance);
-    const float damage = humanoid::projectileBaseDamage(projectile.type) *
-                         ammo::spec(projectile.ammoType).unarmoredScale *
-                         projectile.damageScale *
-                         humanoid::damageMultiplier(zone);
+    const float damage = ammoDamage(projectile,
+                                    humanoid::damageMultiplier(zone));
+
+    // Incendiary rounds start a burn on a remote body this client owns.
+    // The server never simulates burns, so online it stays a local visual.
+    if (ammo::burnDps(projectile.ammoType) > 0.0f) {
+        for (int b = 0; b < MAX_REMOTE_PLAYERS; ++b) {
+            if (&remotePlayers[b] != nearest) continue;
+            remoteBurns_[b].time = std::max(remoteBurns_[b].time,
+                                            ammo::burnDuration(projectile.ammoType));
+            remoteBurns_[b].dps = std::max(remoteBurns_[b].dps,
+                                           ammo::burnDps(projectile.ammoType));
+            break;
+        }
+    }
+    applyFragmentationCone(projectile, best.point, projectile.velocity);
 
     // A shotgun blast hits one target with several pellets per frame: the
     // pellets are separate damage, not a duplicate hit.
@@ -3595,6 +3848,9 @@ void Game::startRound() {
 
     playUiSound("round_start");
     std::cout << "NEW ROUND STARTED! Attacking Team: " << (attackingTeam == 0 ? "Team A (Red)" : "Team B (Blue)") << std::endl;
+
+    // Class-based matches reopen the pick board before every round.
+    if (roleSelectionEnabled() && !matchOver_) openClassSelect();
 }
 
 void Game::beginServerRound() {
@@ -3621,6 +3877,8 @@ void Game::beginServerRound() {
     playUiSound("round_start");
     std::cout << "NEW ROUND STARTED! Attacking Team: "
               << (attackingTeam == 0 ? "Team A (Red)" : "Team B (Blue)") << std::endl;
+
+    if (roleSelectionEnabled() && !matchOver_) openClassSelect();
 }
 
 void Game::updateSpectator(float deltaTime) {

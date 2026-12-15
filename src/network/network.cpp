@@ -578,6 +578,20 @@ void NetworkClient::sendMeleeUse(uint8_t weapon) {
     sendPacket(&packet, sizeof(packet));
 }
 
+void NetworkClient::sendRolePick(uint8_t role) {
+    if (!connected) return;
+
+    RolePickPacket packet{};
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_ROLE_PICK;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    packet.role = role;
+    sendPacket(&packet, sizeof(packet));
+}
+
 void NetworkClient::update() {
     if ((!connected && !connecting) || socketFd == SOCKET_INVALID) return;
 
@@ -730,6 +744,12 @@ void NetworkClient::update() {
             case PACKET_ECONOMY_STATE:
                 if (connected && received >= sizeof(EconomyStatePacket) && onEconomyState) {
                     onEconomyState(*(EconomyStatePacket*)buffer);
+                }
+                break;
+
+            case PACKET_ROLE_STATE:
+                if (connected && received >= sizeof(RoleStatePacket) && onRoleState) {
+                    onRoleState(*(RoleStatePacket*)buffer);
                 }
                 break;
 
@@ -1260,6 +1280,15 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             ServerPlayer* player = findPlayerByAddress(from);
             if (!player || !player->active) break;
             if (onMeleeUse) onMeleeUse(player->id, *request);
+            break;
+        }
+
+        case PACKET_ROLE_PICK: {
+            if (size < sizeof(RolePickPacket)) return;
+            const RolePickPacket* request = (const RolePickPacket*)data;
+            ServerPlayer* player = findPlayerByAddress(from);
+            if (!player || !player->active) break;
+            if (onRolePick) onRolePick(player->id, *request);
             break;
         }
 

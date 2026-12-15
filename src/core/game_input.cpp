@@ -133,6 +133,8 @@ void Game::processInput(float deltaTime) {
         processGameInput(deltaTime);
     } else if (gameState == BUY_MENU) {
         processBuyMenuInput(deltaTime);
+    } else if (gameState == CLASS_SELECT) {
+        processClassSelectInput(deltaTime);
     } else if (gameState == MENU || gameState == SETTINGS ||
                gameState == MAP_SELECTION || gameState == SERVER_CONNECT ||
                gameState == TEAM_SETUP) {
@@ -192,6 +194,7 @@ bool Game::isInMatchMenu() const {
         case SERVER_CONNECT:
         case TEAM_SETUP:
         case BUY_MENU:
+        case CLASS_SELECT:
             return true;
         default:
             return false;
@@ -445,6 +448,24 @@ void Game::processGameInput(float deltaTime) {
         inp.gameplayBuyPressed = false;
     }
 
+    // Change role (T by default, rebindable). Non-round modes allow it at any
+    // time; round-based modes only inside the buy window (see canChangeRoleNow).
+    if (roleSelectionEnabled()) {
+        if (bindingDown(keyBindings.role)) {
+            if (!inp.gameplayRolePressed) {
+                inp.gameplayRolePressed = true;
+                if (canChangeRoleNow()) {
+                    openClassSelectForSwitch();
+                    return;
+                }
+            }
+        } else {
+            inp.gameplayRolePressed = false;
+        }
+    } else {
+        inp.gameplayRolePressed = false;
+    }
+
     // Unstuck (U by default, rebindable) - move player to a safe centre spot.
     if (bindingDown(keyBindings.unstuck)) {
         renderer.markCameraCut();   // teleport: no motion history
@@ -609,6 +630,8 @@ void Game::processGameInput(float deltaTime) {
     // neutral, so only a heavy primary, vest, grenades or a melee upgrade
     // costs speed.
     moveSpeed *= loadoutMovementScale();
+    // PvP classes trade speed for utility or armour.
+    moveSpeed *= roleMovementScale();
 
     // Sprinting blooms the aim; it settles again shortly after slowing down.
     if (sprintHeld && moving) {

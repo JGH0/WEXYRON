@@ -68,7 +68,9 @@ enum PacketType : uint8_t {
     PACKET_LOBBY_START = 25,       // Server -> lobby players: match is starting
     PACKET_BUY_ACTION = 26,        // Client -> server buy-menu request (validated)
     PACKET_ECONOMY_STATE = 27,     // Server -> client authoritative money/loadout
-    PACKET_MELEE_USE = 28          // Client -> server: a one-use melee was spent
+    PACKET_MELEE_USE = 28,         // Client -> server: a one-use melee was spent
+    PACKET_ROLE_PICK = 29,         // Client -> server: chosen PvP class role
+    PACKET_ROLE_STATE = 30         // Server -> clients: one player's role
 };
 
 /// Client action in BombInteractPacket.
@@ -316,6 +318,19 @@ struct MeleeUsePacket {
     uint8_t weapon;            ///< economy::Item of the melee weapon used
 };
 
+/// Client tells the server which PvP class it picked for the coming round.
+struct RolePickPacket {
+    PacketHeader header;
+    uint8_t role;              ///< roles::Role id
+};
+
+/// Server relays one player's accepted role to everyone on the map.
+struct RoleStatePacket {
+    PacketHeader header;
+    uint32_t playerId;         ///< player who owns the role
+    uint8_t role;              ///< roles::Role id
+};
+
 /// Server-authoritative bomb state for a map. Broadcast on changes and a few
 /// times per second so joins and lost packets converge on the same state.
 struct BombStatePacket {
@@ -469,6 +484,8 @@ public:
     std::function<void(const MatchStatePacket&)> onMatchState;
     /// Authoritative money / armor / loadout for this client (bomb defusal).
     std::function<void(const EconomyStatePacket&)> onEconomyState;
+    /// A player's accepted PvP class (including this client's own echo).
+    std::function<void(const RoleStatePacket&)> onRoleState;
 
     // Send map change request to server
     void sendMapChange(const std::string& mapName);
@@ -505,6 +522,9 @@ public:
 
     /// Tell the server a one-use melee weapon was spent.
     void sendMeleeUse(uint8_t weapon);
+
+    /// Tell the server which PvP class this client picked for the coming round.
+    void sendRolePick(uint8_t role);
 
     // Send a keepalive PING (update() does this on its own every second)
     void sendPing();
@@ -619,6 +639,8 @@ struct ServerPlayer {
     /// The client is browsing a menu over a running match; keep it in the
     /// match and hold a pending respawn until it comes back.
     bool inMenu = false;
+    /// Accepted PvP class role (roles::Role; 0 = none).
+    uint8_t role = 0;
 
     // Pre-match lobby (separate from the map the player is currently in).
     char playerName[LOBBY_NAME_LENGTH] = {};
@@ -729,6 +751,8 @@ public:
     std::function<void(uint32_t, const BuyActionPacket&)> onBuyAction;
     /// A client reports a one-use melee (e.g. lunge mine) was spent.
     std::function<void(uint32_t, const MeleeUsePacket&)> onMeleeUse;
+    /// A client picked a PvP class for the coming round.
+    std::function<void(uint32_t, const RolePickPacket&)> onRolePick;
     /// A client sent its pre-match team / bot setup.
     std::function<void(uint32_t, const LobbySetupPacket&)> onLobbySetup;
     

@@ -11,7 +11,6 @@
 #include "../core/settings.hpp"
 #include <algorithm>
 #include <cstdlib>
-#include <memory>
 
 namespace menu {
 
@@ -177,30 +176,27 @@ Page buildVideoGroupPage(const std::vector<settings::SettingDef>& defs,
 
 void appendBindingRows(Page& page, const std::vector<settings::SettingDef>& defs,
                        const std::function<void()>& onChanged,
-                       const std::string& groupFilter) {
+                       const std::string& groupFilter,
+                       const std::string& skipGroup) {
     // `defs` may be a copy owned by the caller (gameSettingDefs() returns
     // one) and the page lives on after this function returns, so the callbacks
     // capture neither: they use the caller's `onChanged`, the registry's live
     // defs (stable addresses) and their own row index.
-    std::shared_ptr<std::vector<size_t>> rows = std::make_shared<std::vector<size_t>>();
-    std::shared_ptr<std::vector<size_t>> keys = std::make_shared<std::vector<size_t>>();
-
-    auto applyBinding = [onChanged, rows, keys](size_t row, size_t index, int code) {
+    auto applyBinding = [onChanged](size_t index, int code) {
         const std::vector<settings::SettingDef>& live = settings::gameSettingDefs();
 
         // One action per key (or mouse button): a key belongs to the most
         // recent binding, so binding G to JUMP frees G from GRENADE (before,
-        // both fired and G only threw a grenade - "cannot jump").
+        // both fired and G only threw a grenade - "cannot jump"). Scan every
+        // binding, not just the rows on this page: AGENT ABILITIES is its own
+        // tab, and a class key must still free a movement/combat key.
         if (code >= 0) {
-            for (size_t k = 0; k < keys->size(); ++k) {
-                const size_t other = (*keys)[k];
+            for (size_t other = 0; other < live.size(); ++other) {
                 if (other == index) continue;
                 const settings::SettingDef& def = live[other];
                 if (def.value->type != settings::ValueType::Key) continue;
                 if (def.value->i != code) continue;
 
-                // Show it on that row first, then change the value.
-                if ((*rows)[k] == row) continue;   // never the row being bound
                 settings::setKeyValue(*def.value, -1);
                 settings::applySettingDef(other);
             }
@@ -215,24 +211,32 @@ void appendBindingRows(Page& page, const std::vector<settings::SettingDef>& defs
     for (const settings::SettingDef& def : defs) {
         if (def.value->type != settings::ValueType::Key) continue;
         if (!groupFilter.empty() && def.group != groupFilter) continue;
+        if (!skipGroup.empty() && def.group == skipGroup) continue;
         if (def.group != group) {
             group = def.group;
-            page.add(separator(group));
+            // The page title already names a single-group screen (e.g. the
+            // AGENT ABILITIES tab); no duplicate section header.
+            if (groupFilter.empty()) page.add(separator(group));
         }
         const size_t index = static_cast<size_t>(&def - defs.data());
-        const size_t row = page.rows.size();
-        keys->push_back(index);
-        rows->push_back(row);
         page.add(keybind(def.label, def.value->i,
-                         [row, index, applyBinding](int code) { applyBinding(row, index, code); },
+                         [index, applyBinding](int code) { applyBinding(index, code); },
                          def.help));
     }
 }
 
 Page buildControlsPage(const std::vector<settings::SettingDef>& defs,
-                       std::function<void()> onChanged) {
+                       std::function<void()> onChanged,
+                       const std::string& skipGroup) {
     Page page("CONTROLS", "KEYBOARD AND MOUSE BINDINGS");
-    appendBindingRows(page, defs, onChanged);
+    appendBindingRows(page, defs, onChanged, std::string(), skipGroup);
+    return page;
+}
+
+Page buildAgentAbilitiesPage(const std::vector<settings::SettingDef>& defs,
+                             std::function<void()> onChanged) {
+    Page page("AGENT ABILITIES", "SIGNATURE ABILITY OF EACH CLASS");
+    appendBindingRows(page, defs, onChanged, settings::kAgentAbilityGroup);
     return page;
 }
 

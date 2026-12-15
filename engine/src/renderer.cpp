@@ -92,6 +92,22 @@ void Renderer::init(GLFWwindow* window) {
     backendInitialized_ = true;
     backend_->setVsync(vsync_);
     backend_->setFrameGeneration(frameGen_);
+    
+    // Load font atlas (custom or fallback)
+    fontAtlas_ = font_loader::loadFont(font_loader::getDefaultConfig());
+    if (!fontAtlas_.valid) {
+        fontAtlas_ = font_loader::createFallbackFontAtlas();
+    }
+    
+    // Upload font atlas to backend
+    if (fontAtlas_.valid) {
+        FontAtlasDesc desc;
+        desc.width = fontAtlas_.width;
+        desc.height = fontAtlas_.height;
+        desc.pixels = fontAtlas_.pixels.data();
+        backend_->setFontAtlas(desc);
+    }
+    
     refreshTextures(nullptr);
 }
 
@@ -496,8 +512,12 @@ void Renderer::submitOrientedBox(const glm::vec3& center,
                                  const glm::vec3& axisZ,
                                  const glm::vec3& color, BlendMode mode,
                                  float alpha) {
+    // Opaque boxes here are per-frame props (weapon magazines on remote
+    // actors, etc.), not map geometry: WORLD_OPAQUE is persistent and only
+    // rebuilt when the map changes, so appending to it left a stale copy of
+    // every box behind for each frame it moved.
     const BatchId id = inUi_ ? UI_SCRATCH
-        : (mode == BlendMode::Opaque ? WORLD_OPAQUE : WORLD_BLENDED);
+        : (mode == BlendMode::Opaque ? WORLD_DYNAMIC : WORLD_BLENDED);
     pushBoxFaces(id, center, axisX, axisY, axisZ, glm::vec4(color, alpha),
                  glm::vec4(0.0f, 0.0f, 1.0f, 1.0f), glm::vec4(1.0f),
                  glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -666,12 +686,19 @@ void Renderer::endFrame() {
 // ---------------------------------------------------------------------------
 
 float Renderer::getTextWidth(const std::string& text, float scale) const {
-    // Same metrics as the original per-pixel implementation.
-    const float pixelSize   = 8.0f * scale;
-    const float charWidth   = pixelSize * 4.0f;
-    const float charSpacing = pixelSize * 2.0f;
-    if (text.empty()) return 0.0f;
-    return static_cast<float>(text.size()) * (charWidth + charSpacing) - charSpacing;
+    if (text.empty() || !fontAtlas_.valid) return 0.0f;
+    
+    const float unit = fontAtlas_.metricsScale * scale;
+    float width = 0.0f;
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c < 32 || c > 127) c = '?';
+        int idx = c - 32;
+        if (idx >= 0 && idx < 96) {
+            width += fontAtlas_.metrics[idx].xadvance * unit;
+        }
+    }
+    return width;
 }
 
 void Renderer::drawText(const std::string& text, float x, float y, float scale) {
@@ -680,38 +707,61 @@ void Renderer::drawText(const std::string& text, float x, float y, float scale) 
 
 void Renderer::drawTextColored(const std::string& text, float x, float y, float scale,
                                const glm::vec3& color) {
-    if (text.empty()) return;
+    if (text.empty() || !fontAtlas_.valid) return;
 
-    // Original metrics: 8px glyph pixels, 4px advance, 2px spacing.
-    const float pixelSize   = 8.0f * scale;
-    const float charWidth   = pixelSize * 4.0f;
-    const float charSpacing = pixelSize * 2.0f;
+    // A custom font is baked at a small pixel height; metricsScale maps every
+    // metric (advance, offsets, glyph size, ascent) onto the built-in font's
+    // 48px-advance metrics so text keeps the size the UI was laid out for.
+    const float ms = fontAtlas_.metricsScale;
+    const float unit = ms * scale;
+
+    // Calculate text height for clearRect
+    const float textHeight = fontAtlas_.lineHeight * unit;
 
     // Blank whatever is behind this line first; the glyphs are emitted after it.
-    clearRect(x, y, getTextWidth(text, scale), pixelSize * static_cast<float>(font_atlas::kCellH));
+    clearRect(x, y, getTextWidth(text, scale), textHeight);
 
-    // Each lit pixel of the 3x5 glyph becomes one solid quad, like the original
-    // renderer. Pixels are laid out edge to edge (no gutter): shrinking them by
-    // a unit merged neighbouring columns into blobs at small scales.
+    float cursorX = x;
     for (size_t i = 0; i < text.size(); ++i) {
-        const char c = text[i];
-        if (c == ' ') continue;
-
-        const uint16_t pattern = font_atlas::glyphPattern(c);
-        const float charX = x + static_cast<float>(i) * (charWidth + charSpacing);
-
-        for (int row = 0; row < font_atlas::kCellH; ++row) {
-            for (int col = 0; col < font_atlas::kCellW; ++col) {
-                if (!(pattern & (1 << (14 - (row * font_atlas::kCellW + col))))) continue;
-                const float cx = charX + static_cast<float>(col) * pixelSize + pixelSize * 0.5f;
-                const float cy = y + static_cast<float>(row) * pixelSize + pixelSize * 0.5f;
-                pushUiFlat(UI_SCRATCH,
-                           glm::vec3(cx, cy, 0.0f),
-                           glm::vec3(pixelSize * 0.5f, 0.0f, 0.0f),
-                           glm::vec3(0.0f, pixelSize * 0.5f, 0.0f),
-                           glm::vec4(color, 1.0f), 0.0f);
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == ' ') {
+            // Space character - advance cursor
+            if (c >= 32 && c <= 127) {
+                int idx = c - 32;
+                if (idx >= 0 && idx < 96) {
+                    cursorX += fontAtlas_.metrics[idx].xadvance * unit;
+                }
             }
+            continue;
         }
+        
+        if (c < 32 || c > 127) c = '?';
+        int idx = c - 32;
+        if (idx < 0 || idx >= 96) continue;
+        
+        const font_loader::GlyphMetrics& gm = fontAtlas_.metrics[idx];
+        
+        // Calculate glyph position and size. Both the baked glyph size (atlas
+        // pixels) and the offsets scale by the same metricsScale as the advance.
+        float glyphWidth = (gm.x1 - gm.x0) * fontAtlas_.width * unit;
+        float glyphHeight = (gm.y1 - gm.y0) * fontAtlas_.height * unit;
+        
+        float cx = cursorX + gm.xoff * unit + glyphWidth * 0.5f;
+        float cy = y + gm.yoff * unit + glyphHeight * 0.5f + fontAtlas_.ascent * unit;
+        
+        // Only draw if glyph has visible pixels
+        if (glyphWidth > 0.0f && glyphHeight > 0.0f) {
+            // UV coordinates for this glyph in the font atlas
+            glm::vec4 uv(gm.x0, gm.y0, gm.x1, gm.y1);
+            pushUiFlat(UI_SCRATCH,
+                       glm::vec3(cx, cy, 0.0f),
+                       glm::vec3(glyphWidth * 0.5f, 0.0f, 0.0f),
+                       glm::vec3(0.0f, glyphHeight * 0.5f, 0.0f),
+                       glm::vec4(color, 1.0f), 0.0f,
+                       uv, 2.0f);  // mode 2 = font
+        }
+        
+        cursorX += gm.xadvance * unit;
     }
 }
 
@@ -792,7 +842,8 @@ void Renderer::drawCube(const glm::mat4& model, const glm::vec3& color) {
 }
 
 void Renderer::pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& right,
-                          const glm::vec3& up, const glm::vec4& color, float depth) {
+                          const glm::vec3& up, const glm::vec4& color, float depth,
+                          const glm::vec4& uv, float atlasMode) {
     // UI is composited in submission order by endFrame() (see UiItem): there is
     // no separate opaque/alpha batch to sort into, because paint order is what
     // makes boxes hide what is behind them and text sit on top of boxes.
@@ -805,9 +856,9 @@ void Renderer::pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& 
     inst.up     = up;
     inst.normal = glm::vec3(0.0f, 0.0f, 1.0f);
     inst.color  = color;
-    inst.uv     = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+    inst.uv     = uv;
     inst.tint   = glm::vec4(1.0f);                    // unlit
-    inst.atlas  = glm::vec4(0.0f);                    // flat colour (mode 0)
+    inst.atlas  = glm::vec4(0.0f, atlasMode, 0.0f, 0.0f);  // mode: 0=flat, 1=texture, 2=font
 
     UiItem item;
     item.inst = inst;
@@ -818,6 +869,13 @@ void Renderer::pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& 
     item.blended = uiBlendGroup_ || color.a < 0.998f;
     item.covered = false;
     uiItems_.push_back(item);
+}
+
+/// Convenience overload for flat color quads (backward compatible)
+void Renderer::pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& right,
+                          const glm::vec3& up, const glm::vec4& color, float depth) {
+    pushUiFlat(id, centre, right, up, color, depth,
+               glm::vec4(0.0f, 0.0f, 1.0f, 1.0f), 0.0f);
 }
 
 void Renderer::drawColoredQuad(const glm::mat4& model, const glm::vec3& color) {

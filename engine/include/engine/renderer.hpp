@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstddef>
 #include "font_atlas.hpp"
+#include "font_loader.hpp"
 #include "render_backend.hpp"
 
 class Map;
@@ -288,6 +289,10 @@ private:
     /// Flat, untextured UI quad (mode 0 in the fragment shader).
     void pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& right,
                     const glm::vec3& up, const glm::vec4& color, float depth = 0.0f);
+    /// Textured UI quad with custom UV and atlas mode (mode 1=texture, 2=font).
+    void pushUiFlat(BatchId id, const glm::vec3& centre, const glm::vec3& right,
+                    const glm::vec3& up, const glm::vec4& color, float depth,
+                    const glm::vec4& uv, float atlasMode);
 
     /// Append the six faces of an oriented box to a batch.
     void pushBoxFaces(BatchId id, const glm::vec3& centre,
@@ -348,6 +353,9 @@ private:
     int thermalLayerOffset_ = -1;
     /// World geometry is rendered luminance-only while a thermal scope is up.
     bool thermalWorld_ = false;
+
+    /// Font atlas for text rendering (custom or fallback)
+    font_loader::FontAtlas fontAtlas_;
 
     /// UI elements in submission order (see UiItem).
     std::vector<UiItem> uiItems_;

@@ -9,6 +9,7 @@
 
 #include "engine/render_backend.hpp"
 #include "engine/font_atlas.hpp"
+#include "engine/font_loader.hpp"
 #include "engine/gltf_model.hpp"
 #include "engine/shader.hpp"
 
@@ -177,6 +178,7 @@ public:
     bool init() override;
     void shutdown() override;
     void setTextureArray(const TextureArrayDesc& desc) override;
+    void setFontAtlas(const FontAtlasDesc& desc) override;
     void renderFrame(const FramePacket& frame) override;
     void present() override { if (window_) glfwSwapBuffers(window_); }
     void requestCapture() override { captureRequested_ = true; }
@@ -326,18 +328,35 @@ void GlRenderBackend::initBuffers() {
 // ---------------------------------------------------------------------------
 
 void GlRenderBackend::uploadFontAtlas() {
-    std::vector<unsigned char> glyphs(static_cast<size_t>(font_atlas::kAtlasW) *
-                                      font_atlas::kAtlasH * 4);
-    font_atlas::buildAtlas(glyphs.data());
+    // Load custom font with fallback to built-in font
+    font_loader::FontAtlas atlas = font_loader::loadFont(font_loader::getDefaultConfig());
+    if (!atlas.valid) {
+        atlas = font_loader::createFallbackFontAtlas();
+    }
 
     if (fontTexture_ == 0) glGenTextures(1, &fontTexture_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, fontTexture_);
-    // Native 1:1 resolution, no scaling or filtering: 3x5 glyph pixels stay
-    // square, exactly like the original per-pixel text renderer.
+    // Native 1:1 resolution, no scaling or filtering for crisp text
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, font_atlas::kAtlasW, font_atlas::kAtlasH,
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, glyphs.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atlas.width, atlas.height,
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, atlas.pixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void GlRenderBackend::setFontAtlas(const FontAtlasDesc& desc) {
+    if (!desc.pixels || desc.width <= 0 || desc.height <= 0) return;
+    
+    if (fontTexture_ == 0) glGenTextures(1, &fontTexture_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, fontTexture_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, desc.width, desc.height,
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, desc.pixels);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -574,6 +593,12 @@ void GlRenderBackend::renderFrame(const FramePacket& frame) {
     draw(WORLD_STATIC, staticCount);
     draw(WORLD_DYNAMIC, dynamicCount);
 
+    // glTF models: same view-projection and depth buffer as the boxes. They
+    // must be drawn BEFORE the alpha-blended world: smoke does not write
+    // depth, so drawing bodies afterwards made every actor show through it.
+    drawModels(frame.worldModels, frame.worldViewProjection);
+    bindBoxPipeline();
+
     // Alpha-blended world (smoke, etc.): depth-tested, no depth write, blended
     const size_t alphaCount = frame.worldAlpha ? frame.worldAlpha->size() : 0;
     if (alphaCount > 0) {
@@ -585,10 +610,6 @@ void GlRenderBackend::renderFrame(const FramePacket& frame) {
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }
-
-    // glTF models: same view-projection and depth buffer as the boxes.
-    drawModels(frame.worldModels, frame.worldViewProjection);
-    bindBoxPipeline();
 
     // ── First-person weapon ──
     // Its own camera space, drawn into a cleared depth buffer so the gun is
