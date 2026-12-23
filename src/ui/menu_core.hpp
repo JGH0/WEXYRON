@@ -44,6 +44,18 @@ struct Theme {
     glm::vec3 danger{0.95f, 0.40f, 0.35f};
 };
 
+/// Small pixel-art icons drawn inside card rows (see menu_draw.cpp).
+enum class Icon {
+    None,
+    Crosshair,   ///< Deathmatch
+    Team,        ///< Team Deathmatch
+    Bomb,        ///< Bomb Defusal
+    Skull,       ///< Undead
+    Infinity,    ///< Free Play
+    Bolt,        ///< Swift
+    Shield,      ///< Normal
+};
+
 /// How a row reacts to ENTER / LEFT / RIGHT / mouse.
 enum class RowKind {
     Action,     ///< runs `actionRow` (navigate, apply, quit...)
@@ -63,6 +75,12 @@ struct Row {
     bool enabled = true;        ///< disabled rows are dimmed and skipped
     bool destructive = false;   ///< drawn in the danger colour
     int  id = -1;               ///< caller-defined id for actionRow()
+
+    // Card presentation (drawn as a box in a grid instead of a menu row).
+    bool card = false;          ///< render as a large selectable box
+    Icon icon = Icon::None;     ///< little icon shown in the box
+    std::string detail;         ///< explanation text under the card title
+    bool active = false;        ///< marks the currently selected game mode/format
 
     // Toggle
     bool on = false;
@@ -135,6 +153,10 @@ struct Row {
 /// Factory functions keep menu construction terse and uniform.
 Row action(std::string label, std::function<void()> onActivate,
            std::string help = std::string(), int id = -1);
+/// A large selectable box with an icon and a short explanation.
+Row card(std::string label, Icon icon, std::string detail,
+         std::function<void()> onActivate, bool active = false,
+         std::string help = std::string());
 Row toggle(std::string label, bool value, std::function<void(bool)> onChanged,
            std::string help = std::string());
 Row cycle(std::string label, std::vector<std::string> options, int index,
@@ -149,11 +171,23 @@ struct Page {
     std::string title;
     std::string subtitle;
     std::vector<Row> rows;
+    /// Number of columns for card rows (0 = ordinary row list). Card rows
+    /// must come first on the page and are laid out in this grid.
+    int cardColumns = 0;
+    /// Map-selection page: translucent panels over the 3D map cover preview.
+    bool coverPreview = false;
 
     Page() = default;
     explicit Page(std::string title, std::string subtitle = std::string());
 
     Page& add(Row row);
+
+    /// Number of leading card rows on the page (0 for ordinary pages).
+    int cardRowCount() const {
+        int count = 0;
+        while (count < static_cast<int>(rows.size()) && rows[static_cast<size_t>(count)].card) ++count;
+        return count;
+    }
 
     /// First selectable row at or after `from`; -1 when there is none.
     int nextSelectable(int from, int step) const;

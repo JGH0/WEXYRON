@@ -166,6 +166,7 @@ void Game::menu() {
 void Game::openMainMenu() {
     inp.resetNavKeys();
     menuJustEntered = true;
+    clearMapPreview();
 
     menu::Page page(brand::kShortName, brand::kTagline);
     if (isConnectedToServer()) {
@@ -1477,46 +1478,65 @@ std::string Game::playerDisplayName() const {
 }
 
 void Game::openMapSelection() {
-    // NEW GAME starts with the mode settings; the map list is the next page.
-    // Leaving the setup screen ends our lobby membership; the map list then
-    // shows the setups other players are waiting in.
+    // NEW GAME starts with the mode cards; each card moves on to match length
+    // (skipped for Undead) and then the map list. Leaving the setup screen
+    // ends our lobby membership; the map list then shows the setups other
+    // players are waiting in.
     leaveLobby();
-    menu::Page page = buildGameModeSettingsPage();
+    clearMapPreview();
+    menu::Page page = buildGameModeSelectPage();
     openMenuView(mapMenu_, std::move(page));
-    mapMenu_.legend = {{"UP/DOWN", "SELECT"}, {"LEFT/RIGHT", "CHANGE"},
-                       {"ENTER", "CONTINUE"}, {"ESC", "LEAVE"}};
+    mapMenu_.legend = {{"ARROWS", "SELECT"}, {"ENTER", "CHOOSE"}, {"ESC", "LEAVE"}};
     mapMenu_.onClose = [this]() { closeMenuToGame(); };
 }
 
-menu::Page Game::buildGameModeSettingsPage() {
-    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH",
-                                             "BOMB DEFUSAL", "UNDEAD"};
-    static const char* const kFormatNames[] = {"FREE PLAY", "NORMAL", "SWIFT"};
+menu::Page Game::buildGameModeSelectPage() {
+    menu::Page page("NEW GAME", "CHOOSE A GAME MODE");
 
-    menu::Page page("NEW GAME", "CHOOSE THE GAME MODE");
-    page.add(menu::separator("GAME MODE"));
-    page.add(menu::cycle("MODE", {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3]},
-                         static_cast<int>(currentGameMode),
-                         [this](int index) {
-                             currentGameMode = static_cast<GameMode>(index);
-                             // Dropping out of a round mode must clear the
-                             // bomb sites/planted bomb immediately, even if
-                             // the current map is not reloaded.
-                             refreshBombSitesForMode();
-                         },
-                         "LEFT/RIGHT change the mode"));
-    page.add(menu::cycle("MATCH", {kFormatNames[0], kFormatNames[1], kFormatNames[2]},
-                         static_cast<int>(matchFormat_),
-                         [this](int index) {
-                             matchFormat_ = static_cast<MatchFormat>(index);
-                         },
-                         "FREE PLAY, NORMAL or SWIFT match length"));
-    page.add(menu::cycle("ROLES", {"OFF", "ON"}, gameSettings_.roleSelect ? 1 : 0,
-                         [this](int index) {
-                             gameSettings_.roleSelect = (index == 1);
-                             saveSettings();
-                         },
-                         "Class pick before rounds; unique per team in team modes"));
+    auto chooseMode = [this](GameMode mode) {
+        currentGameMode = mode;
+        // Dropping out of a round mode must clear the bomb sites/planted bomb
+        // immediately, even if the current map is not reloaded.
+        refreshBombSitesForMode();
+        if (mode == UNDEAD) {
+            // Undead has no FREE PLAY / SWIFT / NORMAL match-length step.
+            matchFormat_ = MATCH_FREE_PLAY;
+            pushMapSelectionPage();
+            return;
+        }
+        menu::push(mapMenu_, buildMatchFormatPage());
+        mapMenu_.legend = {{"ARROWS", "SELECT"}, {"ENTER", "CHOOSE"}, {"ESC", "BACK"}};
+    };
+
+    page.cardColumns = 2;
+    page.add(menu::card("DEATHMATCH", menu::Icon::Crosshair,
+                        "FREE-FOR-ALL. EVERY PLAYER FOR THEMSELVES.",
+                        [chooseMode]() { chooseMode(DEATHMATCH); },
+                        currentGameMode == DEATHMATCH,
+                        "Free-for-all deathmatch"));
+    page.add(menu::card("TEAM DEATHMATCH", menu::Icon::Team,
+                        "TWO TEAMS. HIGHEST TEAM SCORE WINS.",
+                        [chooseMode]() { chooseMode(TEAM_VS_TEAM); },
+                        currentGameMode == TEAM_VS_TEAM,
+                        "Two teams fight for the highest team score"));
+    page.add(menu::card("BOMB DEFUSAL", menu::Icon::Bomb,
+                        "PLANT THE BOMB OR DEFEND THE SITES.",
+                        [chooseMode]() { chooseMode(BOMB_DEFUSAL); },
+                        currentGameMode == BOMB_DEFUSAL,
+                        "Round-based bomb plant and defusal"));
+    page.add(menu::card("UNDEAD", menu::Icon::Skull,
+                        "SURVIVE ENDLESS WAVES OF THE UNDEAD.",
+                        [chooseMode]() { chooseMode(UNDEAD); },
+                        currentGameMode == UNDEAD,
+                        "Offline survival against endless undead waves"));
+
+    page.add(menu::separator("ROLES"));
+    page.add(menu::toggle("ROLES", gameSettings_.roleSelect,
+                          [this](bool on) {
+                              gameSettings_.roleSelect = on;
+                              saveSettings();
+                          },
+                          "Class pick before rounds; unique per team in team modes"));
 
     int enabledRoles = 0;
     for (int role = roles::RADIO_OPERATOR; role < roles::COUNT; ++role) {
@@ -1526,28 +1546,54 @@ menu::Page Game::buildGameModeSettingsPage() {
                         std::to_string(enabledRoles) + "/" +
                             std::to_string(roles::COUNT - 1),
                         "Turn individual classes on/off in SETTINGS > ROLES"));
+    return page;
+}
 
-    page.add(menu::separator("ACTIONS"));
-    page.add(menu::action("CONTINUE TO MAP SELECTION", [this]() {
+menu::Page Game::buildMatchFormatPage() {
+    menu::Page page("MATCH LENGTH", "CHOOSE HOW LONG MATCHES LAST");
+
+    auto chooseFormat = [this](MatchFormat format) {
+        matchFormat_ = format;
         pushMapSelectionPage();
-    }, "Choose the map for this game mode"));
+    };
+
+    page.cardColumns = 3;
+    page.add(menu::card("FREE PLAY", menu::Icon::Infinity,
+                        "ENDLESS SESSION. NO SCORE OR TIME LIMIT.",
+                        [chooseFormat]() { chooseFormat(MATCH_FREE_PLAY); },
+                        matchFormat_ == MATCH_FREE_PLAY,
+                        "Endless free play session"));
+    page.add(menu::card("SWIFT", menu::Icon::Bolt,
+                        "SHORT MATCH. FIRST TO 7 ROUNDS / 25 KILLS.",
+                        [chooseFormat]() { chooseFormat(MATCH_SWIFT); },
+                        matchFormat_ == MATCH_SWIFT,
+                        "Short match: first to 7 rounds or 25 kills"));
+    page.add(menu::card("NORMAL", menu::Icon::Shield,
+                        "FULL MATCH. FIRST TO 13 ROUNDS / 50 KILLS.",
+                        [chooseFormat]() { chooseFormat(MATCH_NORMAL); },
+                        matchFormat_ == MATCH_NORMAL,
+                        "Standard match: first to 13 rounds or 50 kills"));
     return page;
 }
 
 void Game::pushMapSelectionPage() {
     menu::push(mapMenu_, buildMapSelectionPage());
-    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"LEFT/RIGHT", "CHANGE"},
-                       {"ENTER", "PLAY"}, {"ESC", "BACK"}};
+    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"ENTER", "PLAY"}, {"ESC", "BACK"}};
 }
 
 void Game::openMapSelectionPage() {
-    // Reached from MATCH SETUP "BACK": the mode is already chosen, so show
-    // the map list directly instead of the NEW GAME mode screen again.
+    // Reached from MATCH SETUP "BACK" / "RETURN TO MAP SELECTION": rebuild
+    // the same NEW GAME stack so ESC walks back through match length and
+    // game mode before leaving the flow.
     leaveLobby();
-    menu::Page page = buildMapSelectionPage();
-    openMenuView(mapMenu_, std::move(page));
-    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"LEFT/RIGHT", "CHANGE"},
-                       {"ENTER", "PLAY"}, {"ESC", "LEAVE"}};
+    clearMapPreview();
+    menu::Page root = buildGameModeSelectPage();
+    openMenuView(mapMenu_, std::move(root));
+    if (currentGameMode != UNDEAD) {
+        menu::push(mapMenu_, buildMatchFormatPage());
+    }
+    menu::push(mapMenu_, buildMapSelectionPage());
+    mapMenu_.legend = {{"UP/DOWN", "MAP"}, {"ENTER", "PLAY"}, {"ESC", "BACK"}};
     mapMenu_.onClose = [this]() { closeMenuToGame(); };
 }
 
@@ -1556,6 +1602,7 @@ menu::Page Game::buildMapSelectionPage() {
                                              "BOMB DEFUSAL", "UNDEAD"};
 
     menu::Page page("SELECT MAP", "CHOOSE A MAP");
+    page.coverPreview = true;
     // Open match setups come first: they are the "join a friend" entries.
     page.add(menu::separator("OPEN MATCH SETUPS"));
     bool anyLobby = false;
@@ -1579,7 +1626,7 @@ menu::Page Game::buildMapSelectionPage() {
             botSetupBots_ = botsA + botsB;
             mapSelection = static_cast<int>(i);
             startSelectedMap(mapFile);
-        }, "Join this open match setup"));
+        }, "Join this open match setup", static_cast<int>(i)));
         page.rows.back().value = std::string(kModeNames[mode]) + "   " +
                                  std::to_string(ready) + "/" + std::to_string(total) +
                                  " READY";
@@ -1631,7 +1678,7 @@ menu::Page Game::buildMapSelectionPage() {
             mapSelection = static_cast<int>(i);
             startSelectedMap(mapFile);
         }, hasLobby ? "Join the open setup on this map"
-                    : "Create a match setup on this map"));
+                    : "Create a match setup on this map", static_cast<int>(i)));
         if (hasLobby) {
             page.rows.back().value = "SETUP " + std::to_string(lobby->readyCount) + "/" +
                                      std::to_string(lobby->players.size()) + " READY";
@@ -1657,6 +1704,87 @@ void Game::refreshMapSelectionRows() {
 }
 
 // ---------------------------------------------------------------------------
+// Map-selection cover preview
+// ---------------------------------------------------------------------------
+
+void Game::restoreWorldAfterPreview() {
+    if (!previewWorldInstalled_) return;
+    previewWorldInstalled_ = false;
+    if (!currentMap) return;
+    renderer.setThermalWorld(thermalWorldActive_);
+    renderer.refreshTextures(currentMap);
+    renderer.buildWorld(currentMap);
+}
+
+void Game::clearMapPreview() {
+    previewMapLoader_.cancel();
+    previewRequestedFile_.clear();
+    restoreWorldAfterPreview();
+    previewMap_.reset();
+    previewLoadedFile_.clear();
+}
+
+void Game::updateMapPreview() {
+    // Collect a finished preview load first (MapLoader::pollFinished clears
+    // the loading flag, so it must run while isLoading() is still true).
+    if (previewMapLoader_.isLoading()) {
+        std::unique_ptr<Map> loaded = previewMapLoader_.pollFinished();
+        if (loaded) {
+            previewMap_ = std::move(loaded);
+            previewLoadedFile_ = previewRequestedFile_;
+        }
+    }
+
+    const menu::Page* page = (gameState == MAP_SELECTION)
+                                 ? mapMenu_.stack.current()
+                                 : nullptr;
+    const bool want = page && page->coverPreview;
+
+    if (!want) {
+        if (!previewRequestedFile_.empty()) {
+            previewMapLoader_.cancel();
+            previewRequestedFile_.clear();
+        }
+        restoreWorldAfterPreview();
+        return;
+    }
+
+    int mapIndex = -1;
+    const int selected = mapMenu_.stack.selection();
+    if (page && selected >= 0 && selected < static_cast<int>(page->rows.size())) {
+        const menu::Row& row = page->rows[static_cast<size_t>(selected)];
+        if (row.id >= 0 && row.id < static_cast<int>(mapFiles.size())) mapIndex = row.id;
+    }
+    if (mapIndex < 0) {
+        if (!previewRequestedFile_.empty()) {
+            previewMapLoader_.cancel();
+            previewRequestedFile_.clear();
+        }
+        restoreWorldAfterPreview();
+        return;
+    }
+
+    const std::string& file = mapFiles[static_cast<size_t>(mapIndex)];
+    if (file != previewRequestedFile_) {
+        previewMapLoader_.start(file);
+        previewRequestedFile_ = file;
+        // While the new preview loads, put the real map back rather than
+        // leaving the previous map's cover behind the list.
+        restoreWorldAfterPreview();
+    }
+
+    if (previewMap_ && previewLoadedFile_ == file) {
+        if (!previewWorldInstalled_) {
+            renderer.setThermalWorld(false);
+            renderer.refreshTextures(previewMap_.get());
+            renderer.buildWorld(previewMap_.get());
+            renderer.markCameraCut();
+            previewWorldInstalled_ = true;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Starting a map
 // ---------------------------------------------------------------------------
 
@@ -1670,6 +1798,7 @@ void Game::startSelectedMap(const std::string& mapFile) {
 }
 
 void Game::startMatchNow(const std::string& mapFile) {
+    clearMapPreview();
     static const char* const kModeNames[] = {"Deathmatch", "Team Deathmatch",
                                              "Bomb Defusal", "Undead"};
     // Co-op / network undead is not implemented yet: never send the local

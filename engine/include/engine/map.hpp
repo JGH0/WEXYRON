@@ -453,6 +453,26 @@ public:
      */
     const std::vector<BombSiteData>& getBombSites() const;
 
+    // ── Cover camera ───────────────────────────────────────────────────────
+    /// The map-selection preview renders the map from this camera. It is
+    /// authored in the editor and stored in the map file as `cover x y z yaw pitch`.
+    bool hasCoverCamera() const { return hasCover_; }
+    const glm::vec3& getCoverPosition() const { return coverPosition_; }
+    float getCoverYaw() const { return coverYaw_; }
+    float getCoverPitch() const { return coverPitch_; }
+    void setCoverCamera(const glm::vec3& position, float yaw, float pitch) {
+        hasCover_ = true;
+        coverPosition_ = position;
+        coverYaw_ = yaw;
+        coverPitch_ = pitch;
+    }
+    void clearCoverCamera() {
+        hasCover_ = false;
+        coverPosition_ = glm::vec3(0.0f);
+        coverYaw_ = 0.0f;
+        coverPitch_ = 0.0f;
+    }
+
 private:
     /// All blocks in the map
     std::vector<MapBlock> blocks;
@@ -501,6 +521,11 @@ private:
     std::vector<TeamSpawn> teamSpawns;
     /// Bomb sites for Bomb Defusal mode
     std::vector<BombSiteData> bombSites;
+    /// Optional cover-image camera (map selection preview).
+    bool hasCover_ = false;
+    glm::vec3 coverPosition_{0.0f};
+    float coverYaw_ = 0.0f;
+    float coverPitch_ = 0.0f;
     
     /**
      * @brief Parse map data from string

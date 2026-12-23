@@ -159,6 +159,7 @@ struct EditorLayout {
     Rect spawn[5];
     Rect gridBtn, spawnsBtn, snapBtn;
     Rect speedMinus, speedPlus;
+    Rect coverSetBtn, coverPreviewBtn;
 };
 
 EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel) {
@@ -202,6 +203,10 @@ EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel) {
         l.tool[i] = {toolX, y, toolW, 36.0f};
         y += 42.0f;
     }
+
+    // Cover-image camera controls (used by map selection).
+    l.coverSetBtn = {toolX, y + 22.0f, toolW, 28.0f};
+    l.coverPreviewBtn = {toolX, y + 56.0f, toolW, 28.0f};
 
     // Undo / redo at the bottom of the rail.
     const float undoY = l.left.y + l.left.h - 40.0f;
@@ -672,6 +677,10 @@ Game::EditorSnapshot Game::editorCaptureState() const {
     s.teamSpawns = currentMap->getTeamSpawns();
     s.bombSites = currentMap->getBombSites();
     s.dimensions = currentMap->getDimensions();
+    s.hasCover = currentMap->hasCoverCamera();
+    s.coverPosition = currentMap->getCoverPosition();
+    s.coverYaw = currentMap->getCoverYaw();
+    s.coverPitch = currentMap->getCoverPitch();
     return s;
 }
 
@@ -682,6 +691,8 @@ void Game::editorRestoreState(const EditorSnapshot& s) {
     currentMap->setTeamSpawns(s.teamSpawns);
     currentMap->setBombSites(s.bombSites);
     currentMap->setDimensions(s.dimensions);
+    if (s.hasCover) currentMap->setCoverCamera(s.coverPosition, s.coverYaw, s.coverPitch);
+    else currentMap->clearCoverCamera();
     editorDirty = true;
     editorRebuildWorld();
 }
@@ -1394,6 +1405,27 @@ void Game::processEditorInput(float deltaTime) {
                             break;
                     }
                 }
+                if (layout.coverSetBtn.contains(mx, my)) {
+                    if (currentMap) {
+                        editorPushUndo();
+                        currentMap->setCoverCamera(camera.Position, camera.Yaw, camera.Pitch);
+                        editorDirty = true;
+                        editorShowToast("COVER CAMERA SET - SAVE TO KEEP", 2.5);
+                    }
+                    hit = true;
+                }
+                if (layout.coverPreviewBtn.contains(mx, my)) {
+                    if (currentMap && currentMap->hasCoverCamera()) {
+                        camera.Position = currentMap->getCoverPosition();
+                        camera.Yaw = currentMap->getCoverYaw();
+                        camera.Pitch = currentMap->getCoverPitch();
+                        camera.updateCameraVectors();
+                        editorShowToast("PREVIEWING COVER CAMERA", 2.0);
+                    } else if (currentMap) {
+                        editorShowToast("NO COVER CAMERA SET", 2.0);
+                    }
+                    hit = true;
+                }
                 if (layout.undoBtn.contains(mx, my)) { editorUndo(); hit = true; }
                 if (layout.redoBtn.contains(mx, my)) { editorRedo(); hit = true; }
                 handled = hit;
@@ -1542,7 +1574,13 @@ bool Game::saveMap(const std::string& filename, const std::string& mapName) {
 
     file << "# Map created in the WEXYRON editor\n";
     file << "name " << token << "\n";
-    file << "dimensions " << dims.x << " " << dims.y << " " << dims.z << "\n\n";
+    file << "dimensions " << dims.x << " " << dims.y << " " << dims.z << "\n";
+    if (currentMap->hasCoverCamera()) {
+        const glm::vec3& cover = currentMap->getCoverPosition();
+        file << "cover " << cover.x << " " << cover.y << " " << cover.z << " "
+             << currentMap->getCoverYaw() << " " << currentMap->getCoverPitch() << "\n";
+    }
+    file << "\n";
 
     const auto& blocks = currentMap->getBlocks();
     for (const auto& block : blocks) {
@@ -1753,6 +1791,15 @@ void Game::renderEditor() {
         const bool active = static_cast<int>(editorTool) == i;
         button(renderer, layout.tool[i], kToolLabels[i], active, hover(layout.tool[i]));
     }
+    sectionHeader(renderer, "COVER IMAGE", layout.left.x + 12.0f,
+                  layout.coverSetBtn.y - 24.0f, layout.left.w - 24.0f, kAccentSoft);
+    button(renderer, layout.coverSetBtn, "SET COVER", false, hover(layout.coverSetBtn));
+    button(renderer, layout.coverPreviewBtn, "PREVIEW", false, hover(layout.coverPreviewBtn),
+           false, currentMap && currentMap->hasCoverCamera());
+    renderer.drawTextFit(currentMap && currentMap->hasCoverCamera()
+                             ? "COVER: SET" : "COVER: NOT SET",
+                         layout.left.x + 12.0f, layout.coverPreviewBtn.y + 32.0f,
+                         layout.left.w - 24.0f, 0.28f);
     button(renderer, layout.undoBtn, "UNDO",
            false, hover(layout.undoBtn), false, !editorUndo_.empty());
     button(renderer, layout.redoBtn, "REDO",
@@ -2007,7 +2054,7 @@ void Game::renderEditor() {
             "LMB           USE THE ACTIVE TOOL",
             "WHEEL         PLACEMENT DISTANCE",
             "CTRL + WHEEL  CYCLE TEXTURE",
-            "",
+            "SET COVER / PREVIEW  MAP SELECTION CAMERA",
             "B / P / X / I / M   BUILD / PAINT / ERASE / PICK / SPAWN",
             "1 - 8         SELECT TEXTURE",
             "[ / ]         BRUSH SIZE",

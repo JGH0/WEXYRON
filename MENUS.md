@@ -12,7 +12,7 @@ a screen, a value or a key binding does not mean touching layout code.
 | `src/ui/menu_input.cpp` | Keyboard / mouse handling and key-binding capture |
 | `src/ui/menu_pages.cpp` | Pages generated from the settings registry |
 | `src/core/settings.hpp/.cpp` | All settings, defaults, the settings file |
-| `src/core/game_menus.cpp` | The game's screens: main menu, settings, maps |
+| `src/core/game_menus.cpp` | The game's screens: main menu, settings, NEW GAME flow, maps |
 | `src/core/game_server_menu.cpp` | "Connect to server" screen (IP/port, LAN list) |
 
 ## Using the framework
@@ -46,6 +46,24 @@ ESC pops one page; ESC on the bottom page calls `MenuView::onClose` (the game
 uses this to go back to the match). `MenuView::legend` sets the controls
 legend at the bottom, `MenuView::returnTo` (set automatically) puts the
 selection back on the row that opened a sub-page.
+
+## NEW GAME flow
+
+NEW GAME walks through three screens before the existing MATCH SETUP screen:
+
+1. **Game mode** – four card boxes (Deathmatch, Team Deathmatch, Bomb Defusal,
+   Undead) with pixel icons, plus the ROLES toggle in the same menu.
+2. **Match length** – three card boxes (Free Play, Swift, Normal) with a short
+   explanation on each. Undead skips this step.
+3. **Map selection** – the selected map is rendered as a still cover image
+   from a camera stored in its `.map` file (`cover x y z yaw pitch`). Maps
+   without one use a default overview camera. The editor sets it with
+   **SET COVER** (uses the current editor camera) and **PREVIEW** in the left
+   rail; saving writes the location and orientation to the map file.
+
+Card pages set `Page::cardColumns` and use `menu::card(...)` rows for the
+leading boxes; cover pages set `Page::coverPreview` so the menu panels are
+drawn translucent over the 3D preview.
 
 Rows:
 

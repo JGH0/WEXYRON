@@ -1203,15 +1203,19 @@ private:
     void refreshServerRows();
     /// Poll LAN discovery and type into the IP/port row (SERVER_CONNECT).
     void processServerConnectTextInput();
-    /// Open the NEW GAME flow: game mode settings first, then the map list.
+    /// Open the NEW GAME flow: game mode boxes first, then match length
+    /// (skipped for Undead), then the map list.
     void openMapSelection();
-    /// Build the NEW GAME mode-settings page (ROLES switch, class summary).
-    menu::Page buildGameModeSettingsPage();
+    /// Build the NEW GAME mode card page (mode boxes + ROLES toggle).
+    menu::Page buildGameModeSelectPage();
+    /// Build the match-length card page (FREE PLAY / SWIFT / NORMAL).
+    menu::Page buildMatchFormatPage();
     /// Build the map list page (open lobbies + maps), without mode settings.
     menu::Page buildMapSelectionPage();
-    /// Show the map list directly (used when returning from MATCH SETUP).
+    /// Rebuild the NEW GAME flow with the map list on top (used when
+    /// returning from MATCH SETUP).
     void openMapSelectionPage();
-    /// Push the map list over the open NEW GAME mode page (ESC returns).
+    /// Push the map list over the open NEW GAME pages (ESC returns).
     void pushMapSelectionPage();
     /// Rebuild the map selection rows without resetting the menu selection.
     void refreshMapSelectionRows();
@@ -1732,6 +1736,22 @@ private:
     MapLoader mapLoader_;
     ThreadPool threadPool_;
 
+    // ── Map selection cover preview ───────────────────────────────────────
+    // A separate map instance is loaded for the selected map so the cover
+    // camera stored in its .map file can be rendered behind the map list.
+    MapLoader previewMapLoader_;
+    std::unique_ptr<Map> previewMap_;
+    std::string previewRequestedFile_;
+    std::string previewLoadedFile_;
+    bool previewWorldInstalled_ = false;
+    /// Poll the preview loader and swap the renderer world for the selected
+    /// map's cover view (called once per frame while in the menus).
+    void updateMapPreview();
+    /// Put the game's own map back into the renderer after a cover preview.
+    void restoreWorldAfterPreview();
+    /// Cancel/drop the map preview when leaving the map-selection flow.
+    void clearMapPreview();
+
     /// Performance profile. 0 = Low (minimal GPU/CPU work), 1 = Balanced
     /// (default), 2 = High (prepared on load, smaller CPU spikes).
     int perfLevel = 1;
@@ -2040,6 +2060,10 @@ private:
         std::vector<TeamSpawn> teamSpawns;
         std::vector<BombSiteData> bombSites;
         glm::vec3 dimensions{20.0f, 5.0f, 20.0f};
+        bool hasCover = false;
+        glm::vec3 coverPosition{0.0f};
+        float coverYaw = 0.0f;
+        float coverPitch = 0.0f;
     };
     std::vector<EditorSnapshot> editorUndo_;
     std::vector<EditorSnapshot> editorRedo_;

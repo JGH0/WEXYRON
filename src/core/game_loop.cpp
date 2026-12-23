@@ -16,6 +16,8 @@ void Game::update(float deltaTime) {
 
     // Swap in a background-loaded map as soon as it is ready (main thread).
     pollMapLoad();
+    // Load/show the selected map's cover camera behind the map list.
+    updateMapPreview();
 
     // Match-start class board: once per map in role-enabled team modes. The
     // round-based modes additionally reopen it before every later round.
@@ -521,6 +523,37 @@ void Game::render() {
     } else if (gameState == MENU || gameState == SETTINGS ||
                gameState == MAP_SELECTION || gameState == SERVER_CONNECT ||
                gameState == TEAM_SETUP) {
+        // Map selection renders the selected map from its authored cover
+        // camera behind the translucent menu panels.
+        if (gameState == MAP_SELECTION && previewWorldInstalled_ && previewMap_) {
+            Map* preview = previewMap_.get();
+            glm::vec3 coverPos(0.0f);
+            float coverYaw = -90.0f;
+            float coverPitch = -22.0f;
+            if (preview->hasCoverCamera()) {
+                coverPos = preview->getCoverPosition();
+                coverYaw = preview->getCoverYaw();
+                coverPitch = preview->getCoverPitch();
+            } else {
+                const glm::vec3 dims = preview->getDimensions();
+                const float span = std::max(dims.x, dims.z);
+                coverPos = glm::vec3(0.0f,
+                                     std::max(5.0f, dims.y * 0.6f + 4.0f),
+                                     std::max(10.0f, span * 0.45f));
+            }
+            Camera coverCam(coverPos, glm::vec3(0.0f, 1.0f, 0.0f),
+                            coverYaw, coverPitch);
+            coverCam.Zoom = 55.0f;
+            coverCam.updateCameraVectors();
+            const float farPlane =
+                std::max(100.0f, glm::length(preview->getDimensions()) * 1.5f);
+            const glm::mat4 view = coverCam.GetViewMatrix();
+            const glm::mat4 projection = glm::perspective(
+                glm::radians(coverCam.Zoom), static_cast<float>(fbW) / static_cast<float>(fbH),
+                0.05f, farPlane);
+            renderer.setCamera(view, projection);
+        }
+
         // All menu screens are drawn by the menu framework (ui/menu.hpp);
         // the view decides title, rows and footer.
         UIHelpers::setProjection(renderer, window);

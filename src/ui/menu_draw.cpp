@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <sstream>
 
 namespace menu {
 
@@ -70,6 +71,88 @@ void textRight(Renderer& r, const std::string& text, float right, float y,
     const float needed = r.getTextWidth(text, s);
     if (maxWidth > 0.0f && needed > maxWidth) s *= maxWidth / needed;
     r.drawTextColored(text, right - r.getTextWidth(text, s), y, s, color);
+}
+
+/// One-pixel frame around a rectangle.
+void frame(Renderer& r, float x0, float y0, float x1, float y1,
+           const glm::vec3& color, float thickness = 1.5f) {
+    quad(r, x0, y0, x1, y0 + thickness, color);
+    quad(r, x0, y1 - thickness, x1, y1, color);
+    quad(r, x0, y0, x0 + thickness, y1, color);
+    quad(r, x1 - thickness, y0, x1, y1, color);
+}
+
+/// Wrap `text` into lines that fit `maxWidth` at `scale`.
+std::vector<std::string> wrapLines(Renderer& r, const std::string& text,
+                                   float maxWidth, float scale) {
+    std::vector<std::string> lines;
+    std::istringstream words(text);
+    std::string word;
+    std::string line;
+    while (words >> word) {
+        std::string candidate = line.empty() ? word : line + " " + word;
+        if (!line.empty() && r.getTextWidth(candidate, scale) > maxWidth) {
+            lines.push_back(line);
+            line = word;
+        } else {
+            line = candidate;
+        }
+    }
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+/// Little 8x8 pixel-art icons for the game-mode / match-format cards.
+void drawPixelIcon(Renderer& r, Icon icon, float cx, float top,
+                   float pixel, const glm::vec3& color) {
+    static const char* const kCrosshair[8] = {
+        "...#....", "...#....", "...#....", "########",
+        "########", "...#....", "...#....", "...#...."
+    };
+    static const char* const kTeam[8] = {
+        ".##..##.", ".##..##.", "........", ".##..##.",
+        "########", "########", ".##..##.", ".##..##."
+    };
+    static const char* const kBomb[8] = {
+        "......##", ".....##.", "...####.", "..######",
+        ".########", ".########", "..######", "...####."
+    };
+    static const char* const kSkull[8] = {
+        ".######.", "########", "#.##.##.", "#.##.##.",
+        "########", ".##..##.", ".######.", "........"
+    };
+    static const char* const kInfinity[8] = {
+        "........", ".##..##.", "#..##..#", "#..##..#",
+        "#..##..#", ".##..##.", "........", "........"
+    };
+    static const char* const kBolt[8] = {
+        "....###.", "...###..", "..###...", ".######.",
+        "...###..", "..###...", ".###....", ".##....."
+    };
+    static const char* const kShield[8] = {
+        "########", "########", "##....##", "###..###",
+        "########", ".######.", "..####..", "...##..."
+    };
+    const char* const* rows = nullptr;
+    switch (icon) {
+        case Icon::Crosshair: rows = kCrosshair; break;
+        case Icon::Team:      rows = kTeam; break;
+        case Icon::Bomb:      rows = kBomb; break;
+        case Icon::Skull:     rows = kSkull; break;
+        case Icon::Infinity:  rows = kInfinity; break;
+        case Icon::Bolt:      rows = kBolt; break;
+        case Icon::Shield:    rows = kShield; break;
+        default: return;
+    }
+    const float size = pixel * 8.0f;
+    const float x0 = cx - size * 0.5f;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            if (rows[y][x] != '#') continue;
+            quad(r, x0 + x * pixel, top + y * pixel,
+                 x0 + (x + 1) * pixel, top + (y + 1) * pixel, color);
+        }
+    }
 }
 
 /// Top of a text line so that it is vertically centred in [top, bottom].
@@ -279,9 +362,202 @@ void tick(MenuView& view, float deltaTime) {
 // Drawing
 // ---------------------------------------------------------------------------
 
+namespace {
+
+/// Card-grid page: large selectable boxes with an icon and explanation text,
+/// followed by ordinary menu rows (e.g. the ROLES toggle).
+void drawCardPage(MenuView& view, Renderer& r, GLFWwindow* window,
+                  const Page* page) {
+    if (view.lastTime < 0.0f) view.lastTime = nowSeconds();
+    view.lastTime = nowSeconds();
+
+    const Theme& t = view.theme;
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+    const float viewW = b.width();
+    const float viewH = b.height();
+    const float cx = b.centerX();
+    const Metrics m = Metrics::compute(viewH);
+
+    quad(r, b.left, b.top, b.right, b.bottom, t.background);
+    quad(r, b.left, b.top, b.right, b.top + kHeaderBandH, t.shade);
+    r.drawTextCenteredColored(page->title, cx, 34.0f, 0.92f, glm::vec3(1.0f),
+                              viewW - 2.0f * kSideMargin);
+    if (!page->subtitle.empty()) {
+        r.drawTextCenteredColored(page->subtitle, cx, 78.0f, m.hintScale, t.muted,
+                                  viewW - 2.0f * kSideMargin);
+    }
+    quad(r, b.left + kSideMargin, kAccentY, b.right - kSideMargin,
+         kAccentY + 2.0f, t.selection);
+
+    const int cardCount = page->cardRowCount();
+    const int cols = std::max(1, page->cardColumns);
+    const int gridRows = (cardCount + cols - 1) / cols;
+    const float gap = 14.0f;
+    const float contentW = std::min(viewW - 2.0f * kSideMargin, 700.0f);
+    const float contentX0 = cx - contentW * 0.5f;
+    const float contentX1 = contentX0 + contentW;
+    const float cardW = (contentW - gap * static_cast<float>(cols - 1)) /
+                        static_cast<float>(cols);
+    const float cardH = cols >= 3 ? 166.0f : 112.0f;
+    const float gridTop = kCardTop + 2.0f;
+    const int selected = view.stack.selection();
+
+    view.hits.assign(page->rows.size(), RowHit());
+
+    for (int i = 0; i < cardCount; ++i) {
+        const Row& row = page->rows[static_cast<size_t>(i)];
+        const int col = i % cols;
+        const int gridRow = i / cols;
+        const float x0 = contentX0 + static_cast<float>(col) * (cardW + gap);
+        const float y0 = gridTop + static_cast<float>(gridRow) * (cardH + gap);
+        const float x1 = x0 + cardW;
+        const float y1 = y0 + cardH;
+        const bool isSelected = i == selected && row.selectable();
+        const bool isHovered = i == view.hoverIndex && row.selectable() && !isSelected;
+
+        glm::vec3 fill = t.row;
+        if (isSelected) fill = t.selection;
+        else if (isHovered) fill = t.rowHover;
+        quad(r, x0, y0, x1, y1, fill);
+        frame(r, x0, y0, x1, y1,
+              isSelected ? glm::vec3(1.0f)
+                         : (row.active ? t.accent : glm::vec3(0.28f, 0.33f, 0.42f)),
+              isSelected || row.active ? 2.0f : 1.0f);
+        if (row.active && !isSelected) {
+            quad(r, x0, y0, x1, y0 + 3.0f, t.accent);
+        }
+        if (isSelected) {
+            quad(r, x0 + 4.0f, y0 + 4.0f, x0 + 8.0f, y1 - 4.0f, glm::vec3(1.0f));
+        }
+
+        const glm::vec3 ink = isSelected ? t.selectionInk : t.label;
+        const glm::vec3 subInk = isSelected ? t.selectionInk : t.muted;
+        const float pixel = cols >= 3 ? 4.0f : 3.0f;
+        const float iconTop = y0 + (cols >= 3 ? 14.0f : 11.0f);
+        drawPixelIcon(r, row.icon, (x0 + x1) * 0.5f, iconTop, pixel,
+                      isSelected ? t.selectionInk : t.accent);
+        const float titleY = iconTop + 8.0f * pixel + (cols >= 3 ? 8.0f : 5.0f);
+        r.drawTextCenteredColored(row.label, (x0 + x1) * 0.5f, titleY,
+                                  cols >= 3 ? 0.48f : 0.40f, ink, cardW - 14.0f);
+        const float detailScale = cols >= 3 ? 0.32f : 0.27f;
+        const float lineH = cols >= 3 ? 14.0f : 12.0f;
+        const std::vector<std::string> lines =
+            wrapLines(r, row.detail, cardW - 22.0f, detailScale);
+        float dy = titleY + (cols >= 3 ? 24.0f : 18.0f);
+        for (const std::string& line : lines) {
+            if (dy + lineH > y1 - 4.0f) break;
+            r.drawTextCenteredColored(line, (x0 + x1) * 0.5f, dy,
+                                      detailScale, subInk, cardW - 16.0f);
+            dy += lineH;
+        }
+        if (row.active) {
+            r.drawTextCenteredColored("CURRENT", (x0 + x1) * 0.5f, y1 - 15.0f,
+                                      0.22f,
+                                      isSelected ? t.selectionInk : t.accent,
+                                      cardW - 12.0f);
+        }
+
+        RowHit& hit = view.hits[static_cast<size_t>(i)];
+        hit.rowIndex = i;
+        hit.x0 = x0; hit.y0 = y0; hit.x1 = x1; hit.y1 = y1;
+    }
+
+    // Ordinary rows below the card grid.
+    float rowY = gridTop + static_cast<float>(gridRows) * (cardH + gap) + 2.0f;
+    const float rowX0 = contentX0;
+    const float rowX1 = contentX1;
+    for (int i = cardCount; i < static_cast<int>(page->rows.size()); ++i) {
+        const Row& row = page->rows[static_cast<size_t>(i)];
+        if (row.kind == RowKind::Separator) {
+            r.drawTextColored(row.label, rowX0 + 2.0f, rowY + 6.0f,
+                              m.hintScale, t.accent);
+            rowY += m.headerHeight;
+            continue;
+        }
+        const float y0 = rowY;
+        const float y1 = y0 + m.rowHeight;
+        const bool isSelected = i == selected && row.selectable();
+        const bool isHovered = i == view.hoverIndex && row.selectable() && !isSelected;
+        glm::vec3 fill = t.row;
+        if (isSelected) fill = row.destructive ? t.danger : t.selection;
+        else if (isHovered) fill = t.rowHover;
+        quad(r, rowX0, y0, rowX1, y1, fill);
+        if (isSelected) {
+            quad(r, rowX0 + 3.0f, y0 + 1.0f, rowX0 + 8.0f, y1 - 1.0f,
+                 glm::vec3(1.0f));
+        }
+        const bool rowSupported = row.enabled && row.currentOptionEnabled();
+        const glm::vec3 labelInk = isSelected ? t.selectionInk
+                                              : (rowSupported ? t.label : t.off);
+        const float textY = centredTextY(y0, y1, m.textScale);
+        float valueLeft = rowX1 - 14.0f;
+        if (!row.value.empty()) {
+            glm::vec3 valueInk = t.value;
+            if (row.kind == RowKind::Toggle) valueInk = row.on ? t.on : t.off;
+            if (row.kind == RowKind::Info) valueInk = t.label;
+            if (isSelected) valueInk = t.selectionInk;
+            if (!rowSupported) valueInk = t.off;
+            textRight(r, row.value, rowX1 - 14.0f, textY, m.valueScale, valueInk,
+                      rowX1 - rowX0 - 40.0f);
+            valueLeft = rowX1 - 14.0f - r.getTextWidth(row.value, m.valueScale) - 10.0f;
+        }
+        const float labelX = rowX0 + 18.0f;
+        textFit(r, row.label, labelX, textY, valueLeft - labelX,
+                m.textScale, labelInk);
+
+        RowHit& hit = view.hits[static_cast<size_t>(i)];
+        hit.rowIndex = i;
+        hit.x0 = rowX0; hit.y0 = y0; hit.x1 = rowX1; hit.y1 = y1;
+        rowY += m.rowHeight + m.rowGap;
+    }
+
+    // Footer help + controls legend.
+    const std::string help = (selected >= 0 &&
+                              selected < static_cast<int>(page->rows.size()))
+                                 ? page->rows[selected].help : std::string();
+    if (!isCapturing(view) && !help.empty()) {
+        quad(r, contentX0, kHelpY, contentX1, kHelpY + kFooterLineH, t.shade);
+        r.drawTextCenteredColored(help, cx,
+                                  centredTextY(kHelpY, kHelpY + kFooterLineH, m.hintScale),
+                                  m.hintScale, t.accent, contentW - 20.0f);
+    }
+    if (!view.legend.empty() && !isCapturing(view)) {
+        const float gapX = 26.0f;
+        float total = 0.0f;
+        for (const KeyHint& hint : view.legend) {
+            total += r.getTextWidth(hint.key, m.hintScale) +
+                     r.getTextWidth(" " + hint.text, m.hintScale);
+        }
+        total += gapX * static_cast<float>(view.legend.size() - 1);
+        const float maxWidth = viewW - 2.0f * kSideMargin;
+        float scale = m.hintScale;
+        if (total > maxWidth) scale = std::max(0.18f, m.hintScale * maxWidth / total);
+        float scaledTotal = 0.0f;
+        for (const KeyHint& hint : view.legend) {
+            scaledTotal += r.getTextWidth(hint.key, scale) +
+                           r.getTextWidth(" " + hint.text, scale);
+        }
+        const float scaledGap = gapX * scale / m.hintScale;
+        scaledTotal += scaledGap * static_cast<float>(view.legend.size() - 1);
+        float x = cx - scaledTotal * 0.5f;
+        for (const KeyHint& hint : view.legend) {
+            r.drawTextColored(hint.key, x, kLegendY, scale, t.label);
+            x += r.getTextWidth(hint.key, scale);
+            r.drawTextColored(" " + hint.text, x, kLegendY, scale, t.selection);
+            x += r.getTextWidth(" " + hint.text, scale) + scaledGap;
+        }
+    }
+}
+
+} // namespace
+
 void draw(MenuView& view, Renderer& r, GLFWwindow* window) {
     const Page* page = view.stack.current();
     if (!page) return;
+    if (page->cardColumns > 0 && page->cardRowCount() > 0) {
+        drawCardPage(view, r, window, page);
+        return;
+    }
 
     if (view.lastTime < 0.0f) view.lastTime = nowSeconds();
     const float now = nowSeconds();
@@ -295,10 +571,22 @@ void draw(MenuView& view, Renderer& r, GLFWwindow* window) {
     const float viewH = b.height();
     const float cx = b.centerX();
     const Metrics m = Metrics::compute(viewH);
+    // Map selection draws the 3D map cover behind the UI: use translucent
+    // panels and keep every UI element in submission order so the world
+    // stays visible through the gaps.
+    const bool cover = page->coverPreview;
+    if (cover) r.beginUiBlendGroup();
 
     // ── Background + header band ──────────────────────────────────────────
-    quad(r, b.left, b.top, b.right, b.bottom, t.background);
-    quad(r, b.left, b.top, b.right, b.top + kHeaderBandH, t.shade);
+    if (cover) {
+        r.submitQuad(glm::vec2(cx, b.centerY()), glm::vec2(viewW, viewH),
+                     glm::vec3(0.02f, 0.03f, 0.05f), 0.22f);
+        r.submitQuad(glm::vec2(cx, b.top + kHeaderBandH * 0.5f),
+                     glm::vec2(viewW, kHeaderBandH), t.shade, 0.70f);
+    } else {
+        quad(r, b.left, b.top, b.right, b.bottom, t.background);
+        quad(r, b.left, b.top, b.right, b.top + kHeaderBandH, t.shade);
+    }
 
     // Title + optional subtitle, centred above the card with a gold rule.
     r.drawTextCenteredColored(page->title, cx, 34.0f, 0.92f, glm::vec3(1.0f),
@@ -330,13 +618,19 @@ void draw(MenuView& view, Renderer& r, GLFWwindow* window) {
     const float cardHeight = std::min(contentH + 2.0f * m.pad, areaBottom - areaTop);
     const float cardTop = areaTop + ((areaBottom - areaTop) - cardHeight) * 0.5f;
     const float cardBottom = cardTop + cardHeight;
-    const float cardW = std::max(kMinCardWidth, std::min(viewW - 2.0f * kSideMargin, kMaxCardWidth));
-    const float cardX0 = cx - cardW * 0.5f;
-    const float cardX1 = cx + cardW * 0.5f;
+    float cardW = std::max(kMinCardWidth, std::min(viewW - 2.0f * kSideMargin, kMaxCardWidth));
+    if (cover) cardW = std::min(360.0f, viewW - 2.0f * kSideMargin);
+    const float cardX0 = cover ? (b.left + 42.0f) : (cx - cardW * 0.5f);
+    const float cardX1 = cardX0 + cardW;
     const float rowX0 = cardX0 + m.pad;
     const float rowX1 = cardX1 - m.pad;
 
-    quad(r, cardX0, cardTop, cardX1, cardBottom, t.card);
+    if (cover) {
+        r.submitQuad(glm::vec2((cardX0 + cardX1) * 0.5f, (cardTop + cardBottom) * 0.5f),
+                     glm::vec2(cardW, cardBottom - cardTop), t.card, 0.88f);
+    } else {
+        quad(r, cardX0, cardTop, cardX1, cardBottom, t.card);
+    }
     quad(r, cardX0, cardTop, cardX1, cardTop + 2.0f, glm::vec3(0.28f, 0.33f, 0.42f));
 
     view.hits.assign(page->rows.size(), RowHit());
@@ -485,6 +779,7 @@ void draw(MenuView& view, Renderer& r, GLFWwindow* window) {
             x += r.getTextWidth(" " + hint.text, scale) + scaledGap;
         }
     }
+    if (cover) r.endUiBlendGroup();
 }
 
 // ---------------------------------------------------------------------------

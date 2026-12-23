@@ -221,49 +221,100 @@ int main() {
     CHECK(game.debugMenuDepth() == 1);
     CHECK(game.debugMenuSelection() >= 0);
 
-    // ── NEW GAME flow: game mode settings, then the map list ───────────────
+    // ── NEW GAME flow: mode cards -> match length cards -> map list ───────
     game.debugOpenMenu("maps");
     {
-        // The mode screen is the first page of NEW GAME and holds the whole
-        // GAME MODE block: MODE, MATCH and the ROLES switch.
+        // The first page of NEW GAME holds the four game-mode boxes and the
+        // ROLES switch in the same menu.
         menu::Page* page = game.debugMenuPage();
         CHECK(page != nullptr);
-        bool sawMode = false, sawMatch = false, sawRoles = false;
-        bool sawContinue = false;
+        bool sawDeathmatch = false, sawTeam = false, sawBomb = false, sawUndead = false;
+        bool sawRoles = false;
         if (page) {
+            CHECK(page->cardColumns == 2);
             for (const menu::Row& row : page->rows) {
-                if (row.label == "MODE") sawMode = true;
-                if (row.label == "MATCH") sawMatch = true;
-                if (row.label == "ROLES") sawRoles = true;
-                if (row.label == "CONTINUE TO MAP SELECTION") sawContinue = true;
+                if (row.card && row.label == "DEATHMATCH") sawDeathmatch = true;
+                if (row.card && row.label == "TEAM DEATHMATCH") sawTeam = true;
+                if (row.card && row.label == "BOMB DEFUSAL") sawBomb = true;
+                if (row.card && row.label == "UNDEAD") sawUndead = true;
+                if (row.kind == menu::RowKind::Toggle && row.label == "ROLES") sawRoles = true;
             }
         }
-        CHECK(sawMode);
-        CHECK(sawMatch);
+        CHECK(sawDeathmatch);
+        CHECK(sawTeam);
+        CHECK(sawBomb);
+        CHECK(sawUndead);
         CHECK(sawRoles);
-        CHECK(sawContinue);
     }
-    CHECK(game.debugMenuSelect("MODE"));
-    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_RIGHT));
-    CHECK(game.debugGameMode() == Game::TEAM_VS_TEAM);
-    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_LEFT));
-    CHECK(game.debugGameMode() == Game::DEATHMATCH);
+    // Roles toggles on/off in the same menu.
+    {
+        const bool before = game.gameSettings().roleSelect;
+        CHECK(game.debugMenuSelect("ROLES"));
+        menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                           oneKey(GLFW_KEY_ENTER));
+        CHECK(game.gameSettings().roleSelect != before);
+        menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse,
+                           oneKey(GLFW_KEY_ENTER));
+        CHECK(game.gameSettings().roleSelect == before);
+    }
 
-    // Continue pushes the map list on top; ENTER on it starts a map.
-    CHECK(game.debugMenuSelect("CONTINUE TO MAP SELECTION"));
+    // Choosing a mode opens the match-length boxes (FREE PLAY / SWIFT / NORMAL).
+    CHECK(game.debugMenuSelect("DEATHMATCH"));
     menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugGameMode() == Game::DEATHMATCH);
     CHECK(game.debugMenuDepth() == 2);
     {
         menu::Page* page = game.debugMenuPage();
         CHECK(page != nullptr);
         if (page) {
+            CHECK(page->title == "MATCH LENGTH");
+            int cards = 0;
+            bool sawFree = false, sawSwift = false, sawNormal = false;
+            for (const menu::Row& row : page->rows) {
+                if (!row.card) continue;
+                ++cards;
+                if (row.label == "FREE PLAY") sawFree = true;
+                if (row.label == "SWIFT") sawSwift = true;
+                if (row.label == "NORMAL") sawNormal = true;
+                CHECK(!row.detail.empty());
+            }
+            CHECK(cards == 3);
+            CHECK(sawFree);
+            CHECK(sawSwift);
+            CHECK(sawNormal);
+        }
+    }
+    // Picking a match length pushes the map list on top.
+    CHECK(game.debugMenuSelect("SWIFT"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugMenuDepth() == 3);
+    {
+        menu::Page* page = game.debugMenuPage();
+        CHECK(page != nullptr);
+        if (page) {
             CHECK(page->title == "SELECT MAP");
+            CHECK(page->coverPreview);
             const int sel = game.debugMenuSelection();
             CHECK(sel >= 0 && sel < static_cast<int>(page->rows.size()));
             CHECK(page->rows[sel].kind == menu::RowKind::Action);
         }
     }
-    // ESC returns to the mode screen instead of leaving NEW GAME.
+    // ESC walks back: map list -> match length -> mode cards.
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ESCAPE));
+    CHECK(game.debugMenuDepth() == 2);
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ESCAPE));
+    CHECK(game.debugMenuDepth() == 1);
+
+    // Undead skips the match-length step and goes straight to map selection.
+    CHECK(game.debugMenuSelect("UNDEAD"));
+    menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ENTER));
+    CHECK(game.debugGameMode() == Game::UNDEAD);
+    CHECK(game.debugMenuDepth() == 2);
+    {
+        menu::Page* page = game.debugMenuPage();
+        CHECK(page != nullptr);
+        if (page) CHECK(page->title == "SELECT MAP");
+    }
     menu::processInput(*game.debugMenuView(), game.windowHandle(), mouse, oneKey(GLFW_KEY_ESCAPE));
     CHECK(game.debugMenuDepth() == 1);
 

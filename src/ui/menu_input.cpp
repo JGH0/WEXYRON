@@ -87,6 +87,47 @@ void adjust(MenuView& view, int index, int direction) {
     }
 }
 
+/// Grid navigation for card pages (selected row is one of the leading cards).
+void moveCardSelection(MenuView& view, const Page& page, int dx, int dy) {
+    const int cardCount = page.cardRowCount();
+    const int cols = std::max(1, page.cardColumns);
+    const int sel = view.stack.selection();
+    if (sel < 0 || sel >= cardCount) return;
+
+    if (dx != 0) {
+        const int col = sel % cols;
+        const int row = sel / cols;
+        const int nextCol = col + dx;
+        if (nextCol < 0 || nextCol >= cols) return;
+        const int next = row * cols + nextCol;
+        if (next < cardCount && page.rows[static_cast<size_t>(next)].selectable()) {
+            view.stack.setSelection(next);
+        }
+        return;
+    }
+    if (dy == 0) return;
+
+    const int row = sel / cols;
+    const int col = sel % cols;
+    const int nextRow = row + dy;
+    if (nextRow >= 0) {
+        const int next = nextRow * cols + col;
+        if (next < cardCount && page.rows[static_cast<size_t>(next)].selectable()) {
+            view.stack.setSelection(next);
+            return;
+        }
+        if (nextRow * cols >= cardCount) {
+            // Leave the grid downwards into the ordinary rows (ROLES, ...).
+            const int below = page.nextSelectable(cardCount, 1);
+            if (below >= 0) view.stack.setSelection(below);
+        }
+    } else {
+        // Above the first card row: wrap to the last selectable row.
+        const int last = page.nextSelectable(static_cast<int>(page.rows.size()) - 1, -1);
+        if (last >= 0) view.stack.setSelection(last);
+    }
+}
+
 } // namespace
 
 bool processInput(MenuView& view, GLFWwindow* window,
@@ -167,20 +208,35 @@ bool processInput(MenuView& view, GLFWwindow* window,
     page = view.stack.current();
     if (!page) return activated;
 
+    const int cardCount = page->cardRowCount();
+    const bool cardPage = page->cardColumns > 0 && cardCount > 0;
+    const int curSel = view.stack.selection();
     if (input.pressed(GLFW_KEY_UP)) {
-        view.stack.moveSelection(-1);
+        if (cardPage && curSel >= 0 && curSel < cardCount)
+            moveCardSelection(view, *page, 0, -1);
+        else
+            view.stack.moveSelection(-1);
         activated = true;
     }
     if (input.pressed(GLFW_KEY_DOWN)) {
-        view.stack.moveSelection(+1);
+        if (cardPage && curSel >= 0 && curSel < cardCount)
+            moveCardSelection(view, *page, 0, +1);
+        else
+            view.stack.moveSelection(+1);
         activated = true;
     }
     if (input.pressed(GLFW_KEY_LEFT)) {
-        adjust(view, view.stack.selection(), -1);
+        if (cardPage && curSel >= 0 && curSel < cardCount)
+            moveCardSelection(view, *page, -1, 0);
+        else
+            adjust(view, view.stack.selection(), -1);
         activated = true;
     }
     if (input.pressed(GLFW_KEY_RIGHT)) {
-        adjust(view, view.stack.selection(), +1);
+        if (cardPage && curSel >= 0 && curSel < cardCount)
+            moveCardSelection(view, *page, +1, 0);
+        else
+            adjust(view, view.stack.selection(), +1);
         activated = true;
     }
     if (input.pressed(GLFW_KEY_ENTER) || input.pressed(GLFW_KEY_KP_ENTER) ||

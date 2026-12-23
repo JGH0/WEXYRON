@@ -23,6 +23,20 @@ Row action(std::string label, std::function<void()> onActivate, std::string help
     return r;
 }
 
+Row card(std::string label, Icon icon, std::string detail,
+         std::function<void()> onActivate, bool active, std::string help) {
+    Row r;
+    r.kind = RowKind::Action;
+    r.card = true;
+    r.icon = icon;
+    r.label = std::move(label);
+    r.detail = std::move(detail);
+    r.active = active;
+    r.help = std::move(help);
+    r.onActivate = std::move(onActivate);
+    return r;
+}
+
 Row toggle(std::string label, bool value, std::function<void(bool)> onChanged, std::string help) {
     Row r;
     r.kind = RowKind::Toggle;

@@ -140,6 +140,13 @@ bool Map::parseMapData(const std::string& data) {
             if (label != 'A' && label != 'B') label = 'A';
             addBombSite(BombSiteData(glm::vec3(x, y, z), label));
         }
+        else if (command == "cover" || command == "cover_image") {
+            // Map-selection cover image camera: cover x y z yaw pitch
+            float x, y, z, yaw, pitch;
+            if (lineStream >> x >> y >> z >> yaw >> pitch) {
+                setCoverCamera(glm::vec3(x, y, z), yaw, pitch);
+            }
+        }
     }
 
     std::cout << "Loaded map: " << mapName << " with " << blocks.size() << " blocks, "
@@ -367,6 +374,7 @@ void Map::clear() {
     spawnPoints.clear();
     teamSpawns.clear();
     bombSites.clear();
+    clearCoverCamera();
 
     // Clean up textures
     for (auto* texture : textures) {
