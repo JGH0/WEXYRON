@@ -1254,6 +1254,11 @@ void Game::resetGame() {
         enemies[i].navPath.clear();
         enemies[i].navIndex = 0;
         enemies[i].verticalVelocity = 0.0f;
+        enemies[i].stuckTimer = 0.0f;
+        enemies[i].revealStationaryTime = 0.0f;
+        enemies[i].revealBlinkTime = -1.0f;
+        enemies[i].wanderTimer = 0.0f;
+        enemies[i].wanderSide = 1.0f;
     }
     for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
     supplyPlane_ = SupplyPlane{};

@@ -465,6 +465,10 @@ void Game::render() {
             // pass is reused for the white X-ray enemy silhouettes.
             if (!spectatorMode && !isDead && !sniperScoped_) renderWeaponViewmodel();
             if (thermalScope) renderThermalEnemies(view, projection);
+            // Stationary-undead reveal blips (white thermal-style silhouettes
+            // visible through all walls). Submitted before HUD so panels and
+            // scope masks stay on top.
+            renderUndeadReveals(view, projection);
 
             // Render crosshair, or the scope overlay while aiming the sniper.
             if (!spectatorMode) {

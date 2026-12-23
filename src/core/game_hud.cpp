@@ -225,6 +225,85 @@ void Game::renderEnemies() {
     }
 }
 
+void Game::renderUndeadReveals(const glm::mat4& view,
+                               const glm::mat4& projection) {
+    if (!window || !isUndeadMode()) return;
+
+    bool anyVisible = false;
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        const Enemy& enemy = enemies[i];
+        if (enemy.active && enemy.alive &&
+            undead::revealVisible(enemy.revealBlinkTime)) {
+            anyVisible = true;
+            break;
+        }
+    }
+    if (!anyVisible) return;
+
+    UIHelpers::setProjection(renderer, window);
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+
+    auto project = [&](const glm::vec3& world, glm::vec2& out) {
+        const glm::vec4 clip = projection * view * glm::vec4(world, 1.0f);
+        if (clip.w <= 0.05f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        if (ndc.z < -1.0f || ndc.z > 1.05f) return false;
+        out.x = b.centerX() + ndc.x * b.width() * 0.5f;
+        out.y = b.centerY() - ndc.y * b.height() * 0.5f;
+        return true;
+    };
+
+    // A white thermal-style humanoid silhouette, drawn in screen space so it
+    // is always visible through walls. Proportions match the blocky body: head
+    // + torso + arms + two legs, scaled by the projected head-to-feet height.
+    const glm::vec3 silhouetteColor(0.97f, 1.0f, 0.98f);
+    auto quad = [&](float cx, float cy, float w, float h) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        renderer.submitQuad(glm::vec2(cx, cy), glm::vec2(w, h),
+                            silhouetteColor, 1.0f, BlendMode::Opaque);
+    };
+
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        const Enemy& enemy = enemies[i];
+        if (!enemy.active || !enemy.alive) continue;
+        if (!undead::revealVisible(enemy.revealBlinkTime)) continue;
+
+        const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
+                                      ? enemy.undeadKind
+                                      : undead::WALKER;
+        const float scale = undead::def(kind).scale;
+        const glm::vec3 feetPos(enemy.x, enemy.y, enemy.z);
+        const glm::vec3 headPos = feetPos + glm::vec3(0.0f, 1.78f * scale, 0.0f);
+        glm::vec2 feet, head;
+        if (!project(feetPos, feet) || !project(headPos, head)) continue;
+
+        const float height = feet.y - head.y;
+        if (height < 4.0f || height > 2400.0f) continue;
+        const float width = height * 0.50f;
+        const float cx = (feet.x + head.x) * 0.5f;
+        const float top = head.y;
+
+        const float headW = width * 0.36f;
+        const float headH = height * 0.16f;
+        const float torsoTop = top + headH;
+        const float torsoH = height * 0.36f;
+        const float torsoW = width * 0.62f;
+        const float armW = width * 0.19f;
+        const float armH = height * 0.34f;
+        const float armTop = torsoTop + height * 0.02f;
+        const float legTop = torsoTop + torsoH;
+        const float legH = height * 0.48f;
+        const float legW = width * 0.24f;
+
+        quad(cx, top + headH * 0.5f, headW, headH);
+        quad(cx, torsoTop + torsoH * 0.5f, torsoW, torsoH);
+        quad(cx - width * 0.5f + armW * 0.5f, armTop + armH * 0.5f, armW, armH);
+        quad(cx + width * 0.5f - armW * 0.5f, armTop + armH * 0.5f, armW, armH);
+        quad(cx - legW * 0.55f, legTop + legH * 0.5f, legW, legH);
+        quad(cx + legW * 0.55f, legTop + legH * 0.5f, legW, legH);
+    }
+}
+
 void Game::renderCrosshair() {
     UIHelpers::setProjection(renderer, window);
     

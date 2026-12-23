@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <queue>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -57,6 +58,7 @@ void Game::resetUndeadRun() {
     undeadSpawnTimer_ = 0.0f;
     undeadIntermission_ = undead::firstWaveDelaySeconds();
     undeadWaveActive_ = false;
+    undeadPathSearches_ = 0;
 
     for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
     supplyPlane_ = SupplyPlane{};
@@ -97,7 +99,8 @@ glm::vec3 Game::pickUndeadSpawnPosition() const {
             // retries accept any authored point so small maps still spawn.
             if (dist < 6.5f && attempt < 16) continue;
             glm::vec3 feet = spawn.position;
-            if (placeAtSafePosition(feet, 2.0f)) return feet;
+            if (placeAtSafePosition(feet, 2.0f) && undeadSameAreaAsPlayer(feet))
+                return feet;
         }
     }
 
@@ -107,9 +110,18 @@ glm::vec3 Game::pickUndeadSpawnPosition() const {
         const float radius = 9.0f + random01() * 7.0f;
         glm::vec3 feet = playerPos + glm::vec3(std::cos(angle) * radius, 0.0f,
                                                std::sin(angle) * radius);
-        if (placeAtSafePosition(feet, 2.5f)) return feet;
+        if (placeAtSafePosition(feet, 2.5f) && undeadSameAreaAsPlayer(feet))
+            return feet;
     }
 
+    // Last resort: a nearby ring around the player.
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const float angle = random01() * 6.2831853f;
+        const float radius = 4.0f + random01() * 4.0f;
+        glm::vec3 feet = playerPos + glm::vec3(std::cos(angle) * radius, 0.0f,
+                                               std::sin(angle) * radius);
+        if (placeAtSafePosition(feet, 2.0f)) return feet;
+    }
     SpawnPoint fallback = currentMap->getRandomSpawnPoint();
     glm::vec3 feet = fallback.position;
     placeAtSafePosition(feet, 2.0f);
@@ -145,9 +157,58 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].navGoal = feet;
         enemies[i].navRepathTimer = 0.0f;
         enemies[i].verticalVelocity = 0.0f;
+        enemies[i].stuckTimer = 0.0f;
+        enemies[i].revealAnchor = feet;
+        enemies[i].revealStationaryTime = 0.0f;
+        enemies[i].revealBlinkTime = -1.0f;
+        enemies[i].wanderTimer = 0.0f;
+        enemies[i].wanderSide = random01() < 0.5f ? -1.0f : 1.0f;
         lastSpawnedEnemy_ = i;
         activeEnemies++;
         break;
+    }
+}
+
+void Game::updateUndeadReveals(float deltaTime) {
+    if (!isUndeadMode() || deltaTime <= 0.0f) return;
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        Enemy& enemy = enemies[i];
+        if (!enemy.active || !enemy.alive) {
+            enemy.revealStationaryTime = 0.0f;
+            enemy.revealBlinkTime = -1.0f;
+            continue;
+        }
+        const glm::vec3 position(enemy.x, enemy.y, enemy.z);
+        const float moved = glm::length(position - enemy.revealAnchor);
+
+        if (enemy.revealBlinkTime >= 0.0f) {
+            // Moving cancels a reveal; just standing still lets the 3 blinks
+            // finish, then the 5-second wait starts again.
+            if (moved > 0.45f) {
+                enemy.revealBlinkTime = -1.0f;
+                enemy.revealStationaryTime = 0.0f;
+                enemy.revealAnchor = position;
+                continue;
+            }
+            enemy.revealBlinkTime += deltaTime;
+            if (enemy.revealBlinkTime >= undead::kRevealBlinkDuration) {
+                enemy.revealBlinkTime = -1.0f;
+                enemy.revealStationaryTime = 0.0f;
+                enemy.revealAnchor = position;
+            }
+            continue;
+        }
+
+        if (moved > 0.45f) {
+            enemy.revealAnchor = position;
+            enemy.revealStationaryTime = 0.0f;
+        } else {
+            enemy.revealStationaryTime += deltaTime;
+            if (enemy.revealStationaryTime >= undead::kRevealStationarySeconds) {
+                enemy.revealStationaryTime = 0.0f;
+                enemy.revealBlinkTime = 0.0f;
+            }
+        }
     }
 }
 
@@ -155,6 +216,7 @@ void Game::updateUndeadMode(float deltaTime) {
     if (!isUndeadMode() || !currentMap) return;
 
     updateSupplyDrops(deltaTime);
+    updateUndeadReveals(deltaTime);
 
     if (isDead || matchOver_) return;
 
@@ -367,11 +429,41 @@ void Game::buildUndeadNavigation() {
         }
     }
 
+    // Undirected connected components (for spawn / recovery filtering).
+    const size_t nodeCount = nav.nodes.size();
+    std::vector<int> parent(nodeCount);
+    std::iota(parent.begin(), parent.end(), 0);
+    auto findRoot = [&](int value) {
+        int root = value;
+        while (parent[static_cast<size_t>(root)] != root)
+            root = parent[static_cast<size_t>(root)];
+        while (parent[static_cast<size_t>(value)] != value) {
+            const int next = parent[static_cast<size_t>(value)];
+            parent[static_cast<size_t>(value)] = root;
+            value = next;
+        }
+        return root;
+    };
+    auto unite = [&](int a, int b) {
+        const int ra = findRoot(a);
+        const int rb = findRoot(b);
+        if (ra != rb) parent[static_cast<size_t>(rb)] = ra;
+    };
+    for (size_t i = 0; i < nodeCount; ++i) {
+        for (int other : nav.nodes[i].neighbors) {
+            if (other >= 0 && static_cast<size_t>(other) < nodeCount)
+                unite(static_cast<int>(i), other);
+        }
+    }
+    for (size_t i = 0; i < nodeCount; ++i) {
+        nav.nodes[i].component = findRoot(static_cast<int>(i));
+    }
+
     nav.ready = true;
     std::size_t links = 0;
     for (const UndeadNavNode& node : nav.nodes) links += node.neighbors.size();
     std::cout << "[Undead] nav: " << nav.nodes.size() << " nodes, "
-              << links << " links" << std::endl;
+              << links << " links, " << nodeCount << " levels" << std::endl;
 }
 
 int Game::nearestUndeadNavNode(const glm::vec3& position, float maxHorizontal,
@@ -415,6 +507,7 @@ int Game::nearestUndeadNavNode(const glm::vec3& position, float maxHorizontal,
 bool Game::findUndeadPath(const glm::vec3& from, const glm::vec3& to,
                           std::vector<glm::vec3>& outPath) const {
     outPath.clear();
+    ++undeadPathSearches_;
     if (!undeadNav_ || !undeadNav_->ready) return false;
     const UndeadNav& nav = *undeadNav_;
     const int start = nearestUndeadNavNode(from);
@@ -423,6 +516,13 @@ bool Game::findUndeadPath(const glm::vec3& from, const glm::vec3& to,
     if (start == goal) {
         outPath.push_back(nav.nodes[static_cast<size_t>(goal)].feet);
         return true;
+    }
+    // Different connected walkable areas can never produce a route. Returning
+    // before allocating/expanding the A* buffers keeps unreachable players
+    // essentially free for every enemy.
+    if (nav.nodes[static_cast<size_t>(start)].component !=
+        nav.nodes[static_cast<size_t>(goal)].component) {
+        return false;
     }
 
     const size_t count = nav.nodes.size();
@@ -475,6 +575,16 @@ bool Game::findUndeadPath(const glm::vec3& from, const glm::vec3& to,
     }
     if (outPath.empty()) outPath.push_back(nav.nodes[static_cast<size_t>(goal)].feet);
     return true;
+}
+
+bool Game::undeadSameAreaAsPlayer(const glm::vec3& feet) const {
+    if (!undeadNav_ || !undeadNav_->ready || undeadNav_->nodes.empty()) return true;
+    const int node = nearestUndeadNavNode(feet, 2.5f, 2.5f);
+    if (node < 0) return false;
+    const int playerNode = nearestUndeadNavNode(playerPos, 2.5f, 2.5f);
+    if (playerNode < 0) return true;
+    return undeadNav_->nodes[static_cast<size_t>(node)].component ==
+           undeadNav_->nodes[static_cast<size_t>(playerNode)].component;
 }
 
 void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) {
@@ -584,6 +694,9 @@ void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) 
 
 void Game::updateUndeadEnemies(float deltaTime) {
     ensureUndeadNavigation();
+    // Spread A* work: at most two route searches per frame even when many
+    // enemies need a fresh path at the same moment.
+    undeadPathBudget_ = 2;
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         Enemy& enemy = enemies[i];
         if (!enemy.active) continue;
@@ -623,6 +736,7 @@ void Game::updateUndeadEnemies(float deltaTime) {
             const bool inMelee = dist <= def.attackRange &&
                                  verticalGap <= kUndeadAttackVerticalReach;
             if (inMelee) {
+                enemy.stuckTimer = 0.0f;
                 if (enemy.attackCooldown <= 0.0f) {
                     enemy.attackCooldown = def.attackCooldown;
                     enemy.anim.shoot = 1.0f;
@@ -635,26 +749,32 @@ void Game::updateUndeadEnemies(float deltaTime) {
                     }
                 }
             } else if (dist > 0.001f || verticalGap > kUndeadAttackVerticalReach) {
-                // Update the shared geometry-aware path when the goal moved or
-                // the cached path expired.
+                // Update the geometry-aware path on a timer. A failed search
+                // must also back off (never retry every frame: an unreachable
+                // player would otherwise run a full-graph A* per enemy per
+                // frame and tank the frame rate).
                 enemy.navRepathTimer -= deltaTime;
-                const bool goalMoved = horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
-                const bool pathInvalid = enemy.navPath.empty() ||
-                    enemy.navIndex >= static_cast<int>(enemy.navPath.size());
-                if (pathInvalid || enemy.navRepathTimer <= 0.0f || goalMoved) {
-                    enemy.navRepathTimer = 0.55f + random01() * 0.35f;
+                const bool hadPath = !enemy.navPath.empty();
+                const bool goalMoved = hadPath &&
+                    horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
+                if ((enemy.navRepathTimer <= 0.0f || goalMoved) &&
+                    undeadPathBudget_ > 0) {
+                    --undeadPathBudget_;
                     enemy.navGoal = playerPos;
                     std::vector<glm::vec3> path;
                     if (findUndeadPath(feet, playerPos, path)) {
                         enemy.navPath = std::move(path);
                         enemy.navIndex = 0;
+                        enemy.navRepathTimer = 0.90f + random01() * 0.45f;
                     } else {
                         enemy.navPath.clear();
                         enemy.navIndex = 0;
+                        enemy.navRepathTimer = 2.0f + random01() * 1.5f;
                     }
                 }
 
                 glm::vec3 moveDir(0.0f);
+                bool followingPath = false;
                 if (!enemy.navPath.empty()) {
                     while (enemy.navIndex < static_cast<int>(enemy.navPath.size())) {
                         const glm::vec3& waypoint =
@@ -675,11 +795,30 @@ void Game::updateUndeadEnemies(float deltaTime) {
                         glm::vec3 dir(waypoint.x - enemy.x, 0.0f,
                                       waypoint.z - enemy.z);
                         const float len = glm::length(dir);
-                        if (len > 0.001f) moveDir = dir / len;
+                        if (len > 0.001f) {
+                            moveDir = dir / len;
+                            followingPath = true;
+                        }
+                    } else {
+                        // Reached the end of the route: drop it so the next
+                        // timer retry can find a fresh one and wander meanwhile.
+                        enemy.navPath.clear();
+                        enemy.navIndex = 0;
                     }
                 }
-                if (glm::length(moveDir) < 0.5f && dist > 0.001f) {
-                    moveDir = toPlayer / dist;
+                if (!followingPath && dist > 0.001f) {
+                    // No usable route (or the player is on an unreachable
+                    // island): meander generally toward the player with a
+                    // periodically flipping sideways angle. Local steering in
+                    // moveUndeadBody still slides around walls and corners.
+                    enemy.wanderTimer -= deltaTime;
+                    if (enemy.wanderTimer <= 0.0f) {
+                        enemy.wanderTimer = 0.9f + random01() * 1.4f;
+                        enemy.wanderSide = random01() < 0.5f ? -1.0f : 1.0f;
+                    }
+                    const glm::vec3 direct = toPlayer / dist;
+                    const glm::vec3 side(-direct.z, 0.0f, direct.x);
+                    moveDir = glm::normalize(direct + side * (0.55f * enemy.wanderSide));
                 }
 
                 // Simple separation keeps packs from occupying one point.
@@ -703,7 +842,59 @@ void Game::updateUndeadEnemies(float deltaTime) {
 
                 const float speed = def.speed *
                     (1.0f + std::min(0.25f, undeadWave_ * 0.005f));
-                moveUndeadBody(enemy, moveDir * (speed * deltaTime), deltaTime);
+                const glm::vec3 desiredStep = moveDir * (speed * deltaTime);
+                moveUndeadBody(enemy, desiredStep, deltaTime);
+
+                // Local corner/wall steering: when the direct waypoint step is
+                // blocked, fan out to alternate headings (like sliding around
+                // a stair corner or wall edge) before ever considering the
+                // enemy stuck.
+                if (enemy.active && glm::length(moveDir) > 0.5f) {
+                    float movedX = enemy.x - before.x;
+                    float movedZ = enemy.z - before.z;
+                    float moved = std::sqrt(movedX * movedX + movedZ * movedZ);
+                    const float expected = speed * deltaTime;
+                    if (moved < expected * 0.25f) {
+                        static constexpr float kSteerAngles[] = {55.0f, -55.0f,
+                                                                  90.0f, -90.0f};
+                        for (float angleDeg : kSteerAngles) {
+                            const float angle = glm::radians(angleDeg);
+                            const float cs = std::cos(angle);
+                            const float sn = std::sin(angle);
+                            const glm::vec3 steer(
+                                (moveDir.x * cs - moveDir.z * sn) * speed *
+                                    deltaTime * 0.85f,
+                                0.0f,
+                                (moveDir.x * sn + moveDir.z * cs) * speed *
+                                    deltaTime * 0.85f);
+                            moveUndeadBody(enemy, steer, deltaTime);
+                            movedX = enemy.x - before.x;
+                            movedZ = enemy.z - before.z;
+                            moved = std::sqrt(movedX * movedX + movedZ * movedZ);
+                            if (moved >= expected * 0.25f) break;
+                        }
+                    }
+                }
+
+                // No teleporting: if movement stalls at a corner/stair, keep
+                // the body in the world and refresh its route instead.
+                if (enemy.active) {
+                    const float movedX = enemy.x - before.x;
+                    const float movedZ = enemy.z - before.z;
+                    const float moved = std::sqrt(movedX * movedX + movedZ * movedZ);
+                    const float expected = speed * deltaTime;
+                    if (moved < std::max(0.0015f, expected * 0.12f)) {
+                        enemy.stuckTimer += deltaTime;
+                    } else {
+                        enemy.stuckTimer = std::max(0.0f, enemy.stuckTimer - deltaTime * 1.5f);
+                    }
+                    if (enemy.stuckTimer >= 1.0f && !enemy.navPath.empty() &&
+                        enemy.navRepathTimer <= 0.0f) {
+                        enemy.navPath.clear();
+                        enemy.navIndex = 0;
+                        enemy.navRepathTimer = 0.0f;
+                    }
+                }
             }
 
             // Face / aim at the player from the updated position.

@@ -99,6 +99,26 @@ inline float intermissionSeconds() { return 5.5f; }
 /// Initial countdown before wave 1.
 inline float firstWaveDelaySeconds() { return 3.5f; }
 
+// Stationary-enemy reveal (through-wall telemetry blip).
+/// Time an enemy must stay near one spot before it is revealed.
+inline constexpr float kRevealStationarySeconds = 5.0f;
+/// Duration of one visible blink and the gap between blinks.
+inline constexpr float kRevealBlinkOnSeconds  = 0.22f;
+inline constexpr float kRevealBlinkOffSeconds = 0.18f;
+inline constexpr int   kRevealBlinkCount      = 3;
+inline constexpr float kRevealBlinkCycle =
+    kRevealBlinkOnSeconds + kRevealBlinkOffSeconds;
+inline constexpr float kRevealBlinkDuration =
+    kRevealBlinkCycle * static_cast<float>(kRevealBlinkCount);
+/// True while the reveal silhouette is in one of its "on" phases.
+inline bool revealVisible(float blinkTime) {
+    if (blinkTime < 0.0f || blinkTime >= kRevealBlinkDuration) return false;
+    const int cycle = static_cast<int>(blinkTime / kRevealBlinkCycle);
+    if (cycle < 0 || cycle >= kRevealBlinkCount) return false;
+    const float phase = blinkTime - static_cast<float>(cycle) * kRevealBlinkCycle;
+    return phase < kRevealBlinkOnSeconds;
+}
+
 } // namespace undead
 
 #endif // UNDEAD_HPP

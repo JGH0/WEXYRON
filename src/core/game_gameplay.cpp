@@ -219,6 +219,32 @@ bool Game::bodyBlockedAt(const glm::vec3& feet) const {
     return currentMap->boxOverlapsBlock(mn, mx);
 }
 
+bool Game::resolveBodyPenetration(glm::vec3& feet) const {
+    if (!currentMap) return false;
+    if (!bodyBlockedAt(feet)) return true;
+
+    // A body can end up marginally inside a low side wall after descending
+    // stairs while overhanging it. Lifting onto the wall top leaves the same
+    // corner overlap on the next step, so search a small horizontal ring for
+    // the closest clear position instead. Height is kept, then the normal
+    // ground step settles the feet on the surface below.
+    const glm::vec3 origin = feet;
+    for (int ring = 1; ring <= 24; ++ring) {
+        const float radius = static_cast<float>(ring) * 0.04f;
+        for (int i = 0; i < 16; ++i) {
+            const float angle = static_cast<float>(i) * glm::pi<float>() / 8.0f;
+            const glm::vec3 candidate = origin +
+                glm::vec3(std::cos(angle) * radius, 0.0f,
+                          std::sin(angle) * radius);
+            if (!bodyBlockedAt(candidate)) {
+                feet = candidate;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool Game::isWalkableSlope(const glm::vec3& normal) {
     return normal.y >= kMaxWalkableSlopeCos;
 }
@@ -617,6 +643,11 @@ void Game::clearBots() {
         enemies[i].navPath.clear();
         enemies[i].navIndex = 0;
         enemies[i].verticalVelocity = 0.0f;
+        enemies[i].stuckTimer = 0.0f;
+        enemies[i].revealStationaryTime = 0.0f;
+        enemies[i].revealBlinkTime = -1.0f;
+        enemies[i].wanderTimer = 0.0f;
+        enemies[i].wanderSide = 1.0f;
     }
     activeEnemies = 0;
 }
@@ -628,7 +659,9 @@ void Game::updatePlayerPhysics(float deltaTime) {
     // floor does not (see bodyBlockedAt).
     if (!isDead && bodyBlockedAt(playerPos)) {
         const glm::vec3 before = playerPos;
-        if (placeAtSafePosition(playerPos)) {
+        bool resolved = resolveBodyPenetration(playerPos);
+        if (!resolved) resolved = placeAtSafePosition(playerPos);
+        if (resolved) {
             std::cout << "UNSTUCK: moved from (" << before.x << ", " << before.y << ", "
                       << before.z << ") to (" << playerPos.x << ", " << playerPos.y << ", "
                       << playerPos.z << ")" << std::endl;
@@ -721,6 +754,15 @@ void Game::updatePlayerPhysics(float deltaTime) {
             if (glm::length(slopeSlideVelocity_) < 0.03f) {
                 slopeSlideVelocity_ = glm::vec3(0.0f);
             }
+        }
+    }
+
+    // Descending onto stairs next to a low side wall can lower the body into
+    // the wall's side. Resolve horizontally immediately instead of letting
+    // the next frame's UNSTUCK lift it onto the wall top (which used to loop).
+    if (!isDead && bodyBlockedAt(playerPos)) {
+        if (!resolveBodyPenetration(playerPos)) {
+            placeAtSafePosition(playerPos);
         }
     }
 
@@ -3282,6 +3324,12 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].navPath.clear();
             enemies[i].navIndex = 0;
             enemies[i].verticalVelocity = 0.0f;
+            enemies[i].stuckTimer = 0.0f;
+            enemies[i].revealAnchor = feet;
+            enemies[i].revealStationaryTime = 0.0f;
+            enemies[i].revealBlinkTime = -1.0f;
+            enemies[i].wanderTimer = 0.0f;
+            enemies[i].wanderSide = 1.0f;
             lastSpawnedEnemy_ = i;
             activeEnemies++;
 

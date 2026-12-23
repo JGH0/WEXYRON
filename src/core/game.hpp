@@ -570,6 +570,21 @@ public:
     bool debugEnemyHasNavPathForTest(int index) const {
         return index >= 0 && index < MAX_ENEMIES && !enemies[index].navPath.empty();
     }
+    bool debugEnemyRevealBlinkingForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
+               enemies[index].alive && enemies[index].revealBlinkTime >= 0.0f;
+    }
+    bool debugEnemyRevealVisibleForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
+               enemies[index].alive &&
+               undead::revealVisible(enemies[index].revealBlinkTime);
+    }
+    float debugEnemyStationaryTimeForTest(int index) const {
+        return (index >= 0 && index < MAX_ENEMIES)
+                   ? enemies[index].revealStationaryTime
+                   : 0.0f;
+    }
+    int debugUndeadPathSearchesForTest() const { return undeadPathSearches_; }
     void debugDamagePlayerWithAmmoForTest(float damage, int ammoType) {
         damagePlayer(damage, static_cast<ammo::Type>(ammoType));
     }
@@ -1325,6 +1340,15 @@ private:
         glm::vec3 navGoal{0.0f};
         float navRepathTimer = 0.0f;
         float verticalVelocity = 0.0f;
+        float stuckTimer = 0.0f;
+        /// Stationary reveal tracker: position anchor, time spent near it and
+        /// active blink clock (-1 when not blinking).
+        glm::vec3 revealAnchor{0.0f};
+        float revealStationaryTime = 0.0f;
+        float revealBlinkTime = -1.0f;
+        /// Pathless wander toward the player (when no route exists).
+        float wanderTimer = 0.0f;
+        float wanderSide = 1.0f;
     };
 
     /// One node of the undead navigation grid. Nodes exist per walkable
@@ -1332,6 +1356,7 @@ private:
     /// buildings are connected by real geometry tests.
     struct UndeadNavNode {
         glm::vec3 feet{0.0f};
+        int component = -1;
         std::vector<int> neighbors;
     };
     struct UndeadNav {
@@ -1518,6 +1543,8 @@ private:
     float undeadSpawnTimer_ = 0.0f;
     float undeadIntermission_ = undead::firstWaveDelaySeconds();
     bool undeadWaveActive_ = false;
+    mutable int undeadPathSearches_ = 0;
+    int undeadPathBudget_ = 2;   ///< A* searches allowed per frame
     /// Array of bomb sites
     BombSite bombSites[MAX_BOMB_SITES];
     /// Bomb for bomb defusal mode
@@ -1832,6 +1859,9 @@ private:
     void bodyBounds(const glm::vec3& feet, glm::vec3& mn, glm::vec3& mx) const;
     /// True when the body standing at `feet` overlaps solid geometry.
     bool bodyBlockedAt(const glm::vec3& feet) const;
+    /// Nudge a body horizontally out of a small wall/side overlap. Keeps the
+    /// current height and returns false when no nearby horizontal spot clears.
+    bool resolveBodyPenetration(glm::vec3& feet) const;
     /// Move the body for one frame: `horizontalSpeed` * dt along X/Z, and
     /// playerVelocity.y * dt vertically, colliding as a rigid box.
     void movePlayerBody(float dt, const glm::vec3& horizontalSpeed);
@@ -2600,6 +2630,9 @@ private:
     /// Draw the actual enemy / remote-player models as white heat silhouettes
     /// through the scope; their brightness fades with wall thickness.
     void renderThermalEnemies(const glm::mat4& view, const glm::mat4& projection);
+    /// Draw screen-space thermal-style silhouettes for stationary undead while
+    /// their 3-flash reveal blip is active (visible through all geometry).
+    void renderUndeadReveals(const glm::mat4& view, const glm::mat4& projection);
     
     /**
      * @brief Create a bullet hole on a wall
@@ -2631,6 +2664,8 @@ private:
     void startUndeadWave();
     /// Advance wave spawning / intermission / rewards and supply drops.
     void updateUndeadMode(float deltaTime);
+    /// Track stationary undead and drive the 3-blink reveal timer.
+    void updateUndeadReveals(float deltaTime);
     /// Undead movement + melee AI (called instead of practice-target movement).
     void updateUndeadEnemies(float deltaTime);
     /// Build / refresh the navigation graph when the map changes.
@@ -2642,6 +2677,8 @@ private:
     /// A* path on the undead navigation graph. Output excludes the start node.
     bool findUndeadPath(const glm::vec3& from, const glm::vec3& to,
                         std::vector<glm::vec3>& outPath) const;
+    /// True when `feet` is on the same connected walkable area as the player.
+    bool undeadSameAreaAsPlayer(const glm::vec3& feet) const;
     /// Move one undead body with oriented-map collision, step-up and slope follow.
     void moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime);
     /// True when the cargo drop can accept another order.
