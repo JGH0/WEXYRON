@@ -4,6 +4,7 @@
  */
 
 #include "network.hpp"
+#include "../game/weapon_defs.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -1177,7 +1178,7 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             // sender, or a client could spawn projectiles as someone else.
             spawn->header.clientId = owner->id;
             spawn->ownerId = owner->id;
-            if (spawn->projectileType > 4) break;
+            if (spawn->projectileType > 9) break;
             if (spawn->lifetime <= 0.0f || spawn->lifetime > 10.0f) break;
 
             if (onProjectileSpawned) {
@@ -1373,7 +1374,10 @@ void NetworkServer::broadcastPlayerState(uint32_t playerId, const glm::vec3& pos
     auto stateIt = players.find(playerId);
     packet.team = (stateIt != players.end()) ? stateIt->second.team : 0;
     packet.stance = (stateIt != players.end()) ? stateIt->second.stance : 0;
-    packet.weaponId = (stateIt != players.end()) ? (stateIt->second.weaponId % 10) : 0;
+    packet.weaponId = (stateIt != players.end() &&
+                       stateIt->second.weaponId < weapon_defs::kWeaponCount)
+                          ? stateIt->second.weaponId
+                          : 0;
     if (stateIt != players.end()) {
         packet.header.sequence = ++stateIt->second.stateSequence;
     }
@@ -1521,7 +1525,10 @@ void NetworkServer::broadcastPlayerStateToMap(uint32_t playerId, const std::stri
     auto stateIt = players.find(playerId);
     packet.team = (stateIt != players.end()) ? stateIt->second.team : 0;
     packet.stance = (stateIt != players.end()) ? stateIt->second.stance : 0;
-    packet.weaponId = (stateIt != players.end()) ? (stateIt->second.weaponId % 10) : 0;
+    packet.weaponId = (stateIt != players.end() &&
+                       stateIt->second.weaponId < weapon_defs::kWeaponCount)
+                          ? stateIt->second.weaponId
+                          : 0;
     if (stateIt != players.end()) {
         packet.header.sequence = ++stateIt->second.stateSequence;
     }

@@ -28,7 +28,8 @@ public:
         RPG,             ///< primary: rocket launcher, explodes on impact
         GATLING_GUN,     ///< primary: rapid-fire minigun
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
-        SMOKE_GRENADE    ///< grenade slot: smoke screen (vision denial)
+        SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
+        FLAMETHROWER     ///< primary: continuous burning fuel jet
     };
 
     /// Weapon categories. The player carries at most one PRIMARY, one SIDEARM,
@@ -60,6 +61,7 @@ public:
             case SNIPER:
             case RPG:
             case GATLING_GUN:
+            case FLAMETHROWER:
             default:           return SLOT_PRIMARY;
         }
     }
@@ -122,7 +124,8 @@ public:
     bool isReloading() const { return reloading; }
     bool isFirearm() const {
         return type == PISTOL || type == PRO_PISTOL || type == PUMP_SHOTGUN ||
-               type == SNIPER || type == RPG || type == GATLING_GUN;
+               type == SNIPER || type == RPG || type == GATLING_GUN ||
+               type == FLAMETHROWER;
     }
     float reloadSeconds() const {
         return weapon_defs::reloadSeconds(static_cast<int>(type));
@@ -387,6 +390,19 @@ public:
     bool canShoot() const override;
     void shoot(Game* game) override;
     void altAttack(Game* game) override;
+};
+
+/**
+ * @brief Primary flamethrower: continuous pressurized fuel jet.
+ *
+ * Holding the trigger emits short-lived burning fuel puffs (physics and
+ * damage live in Game, see src/game/flamethrower.hpp). Fuel drains one unit
+ * per emission and the stream burns targets and leaves fire on surfaces.
+ */
+class Flamethrower : public Weapon {
+public:
+    Flamethrower(bool infiniteAmmo = false);
+    void shoot(Game* game) override;
 };
 
 #endif

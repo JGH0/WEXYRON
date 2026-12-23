@@ -19,6 +19,7 @@
 #include <cstdint>
 #include "ammo.hpp"
 #include "economy.hpp"
+#include "flamethrower.hpp"
 
 namespace weapon_defs {
 
@@ -26,12 +27,13 @@ namespace weapon_defs {
 constexpr uint8_t kDeathmatch = 1u << 0;
 constexpr uint8_t kTeamVsTeam = 1u << 1;
 constexpr uint8_t kBombDefusal = 1u << 2;
-constexpr uint8_t kAllModes = kDeathmatch | kTeamVsTeam | kBombDefusal;
-/// Competitive modes restrict a few sandbox weapons (see the table below).
-constexpr uint8_t kCasualModes = kDeathmatch | kTeamVsTeam;
+constexpr uint8_t kUndead = 1u << 3;
+constexpr uint8_t kAllModes = kDeathmatch | kTeamVsTeam | kBombDefusal | kUndead;
+/// Non-bomb / non-competitive-restricted modes (undead has the full arsenal).
+constexpr uint8_t kCasualModes = kDeathmatch | kTeamVsTeam | kUndead;
 
 /// Weapon ids match Game::WeaponType / systems/weapon.hpp.
-constexpr int kWeaponCount = 14;
+constexpr int kWeaponCount = 15;
 
 /// Buyable weapon upgrades. Stored as a bitmask per carried weapon.
 enum Upgrade : uint8_t {
@@ -67,12 +69,13 @@ inline const Def& def(int weaponId) {
         {"GATLING GUN", 7.0f, kCasualModes},   ///< competitive mode restriction
         {"AP MINE",     0.6f, kAllModes},
         {"SMOKE GRENADE", 0.4f, kAllModes},
+        {"FLAMETHROWER", 7.5f, kAllModes},      ///< continuous fuel jet + ground fire
     };
     return kDefs[(weaponId >= 0 && weaponId < kWeaponCount) ? weaponId : 0];
 }
 
 inline bool allowedInMode(int weaponId, int gameMode) {
-    if (gameMode < 0 || gameMode > 2) return true;
+    if (gameMode < 0 || gameMode > 3) return true;
     return (def(weaponId).modes & (1u << gameMode)) != 0;
 }
 
@@ -93,6 +96,7 @@ inline int magazineSize(int weaponId) {
         case 2:           return 5;    // sniper rifle
         case 10:          return 1;    // RPG
         case 11:          return 100;  // gatling belt
+        case 14:          return flamethrower::kFuelPerTank; // fuel tank
         default:          return 0;
     }
 }
@@ -111,6 +115,7 @@ inline float reloadSeconds(int weaponId) {
         case 2:           return 2.8f;
         case 10:          return 2.2f;
         case 11:          return 3.2f;
+        case 14:          return 3.2f;  // swap the fuel tank
         default:          return 0.0f;
     }
 }
@@ -136,6 +141,7 @@ inline int itemWeaponId(int item) {
         case economy::ITEM_FLASHBANG:            return 4;
         case economy::ITEM_GRENADE_AP_MINE:      return 12;
         case economy::ITEM_SMOKE_GRENADE:        return 13;
+        case economy::ITEM_PRIMARY_FLAMETHROWER: return 14;
         case economy::ITEM_MELEE_KNIFE:          return 5;
         case economy::ITEM_MELEE_AXE:            return 6;
         case economy::ITEM_MELEE_MACE:           return 7;
@@ -315,6 +321,8 @@ inline uint8_t upgradeMaskForWeapon(int weaponId) {
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_LASER;
         case 11:                   // gatling gun
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_LASER | UPG_SCOPE;
+        case 14:                   // flamethrower: bigger tank, faster flow, stock
+            return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_SCOPE;
         default:
             return UPG_NONE;
     }

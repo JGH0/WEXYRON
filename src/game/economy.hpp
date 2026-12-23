@@ -46,7 +46,9 @@ enum Item : uint8_t {
     ITEM_AMMO_SABOT = 27,       ///< flechette / sabot, very fast armour round
     ITEM_AMMO_SUBSONIC = 28,    ///< reduced velocity and report
     ITEM_AMMO_INCENDIARY = 29,  ///< incendiary tracer round
-    ITEM_SMOKE_GRENADE = 30     ///< smoke grenade in the grenade slot
+    ITEM_SMOKE_GRENADE = 30,    ///< smoke grenade in the grenade slot
+    /// Buy-menu item id appended for the flamethrower (network protocol).
+    ITEM_PRIMARY_FLAMETHROWER = 31 ///< fuel-stream flamethrower in the primary slot
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -114,6 +116,7 @@ inline int price(Item item) {
         case ITEM_AMMO_SUBSONIC:   return 300;
         case ITEM_AMMO_INCENDIARY: return 450;
         case ITEM_SMOKE_GRENADE:   return 300;
+        case ITEM_PRIMARY_FLAMETHROWER: return 3500;
         default:                   return 0;
     }
 }

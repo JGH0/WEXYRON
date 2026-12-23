@@ -146,7 +146,9 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                     remotePlayers[i].active   = true;
                     remotePlayers[i].team     = packet.team;
                     remotePlayers[i].stance   = packet.stance <= 2 ? packet.stance : 0;
-                    remotePlayers[i].weaponId = packet.weaponId < 10 ? packet.weaponId : 0;
+                    remotePlayers[i].weaponId = packet.weaponId < weapon_defs::kWeaponCount
+                                                    ? packet.weaponId
+                                                    : 0;
                     remotePlayers[i].stateSequence = packet.header.sequence;
                     // A health drop caused by anyone's shot flinches the body.
                     if (!isNew && packet.health < oldHealth - 0.5f) {
@@ -250,9 +252,11 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                 remotePlayers[i].anim.shoot = 1.0f;
                 if (newShot && (packet.projectileType == 0 ||
                                 packet.projectileType == 3 ||
-                                packet.projectileType == 4)) {
+                                packet.projectileType == 4 ||
+                                packet.projectileType == 9)) {
                     const char* sound = packet.projectileType == 3 ? "shotgun_fire"
                                       : packet.projectileType == 4 ? "sniper_fire"
+                                      : packet.projectileType == 9 ? "flame_jet"
                                                                    : "pistol_fire";
                     playSoundEffect(
                         sound,
@@ -296,10 +300,12 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             hasPrimarySniper_ = packet.primary == 2;
             hasPrimaryRpg_ = packet.primary == 3;
             hasPrimaryGatling_ = packet.primary == 4;
+            hasPrimaryFlamethrower_ = packet.primary == 5;
             if (hasPrimarySniper_) lastPrimary_ = SNIPER;
             else if (hasPrimaryShotgun_) lastPrimary_ = PUMP_SHOTGUN;
             else if (hasPrimaryRpg_) lastPrimary_ = RPG;
             else if (hasPrimaryGatling_) lastPrimary_ = GATLING_GUN;
+            else if (hasPrimaryFlamethrower_) lastPrimary_ = FLAMETHROWER;
             const bool hadProPistol = hasProPistol_;
             hasProPistol_ = packet.sidearm == 1;
             // A freshly accepted pro-pistol purchase equips it, like the
@@ -584,7 +590,7 @@ void Game::handleLobbyState(const LobbyStatePacket& packet) {
 
     LobbyView view;
     view.mapName = mapName;
-    view.gameMode = std::min<int>(2, packet.gameMode);
+    view.gameMode = std::min<int>(3, packet.gameMode);
     view.matchFormat = std::min<int>(2, packet.matchFormat);
     view.botPool = packet.botPool;
     view.botsTeamA = packet.botsTeamA;
@@ -645,7 +651,7 @@ void Game::handleLobbyStart(const LobbyStartPacket& packet) {
         }
     }
 
-    currentGameMode = static_cast<GameMode>(std::min<int>(2, packet.gameMode));
+    currentGameMode = static_cast<GameMode>(std::min<int>(3, packet.gameMode));
     matchFormat_ = static_cast<MatchFormat>(std::min<int>(2, packet.matchFormat));
     botSetupTeamA_ = packet.botsTeamA;
     botSetupTeamB_ = packet.botsTeamB;

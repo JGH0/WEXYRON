@@ -95,7 +95,7 @@ TARGET = $(BIN_DIR)/game
 SERVER_TARGET = $(BIN_DIR)/server
 
 # Source files
-CORE_SOURCES = $(CORE_DIR)/game.cpp $(CORE_DIR)/game_input.cpp $(CORE_DIR)/game_loop.cpp $(CORE_DIR)/game_gameplay.cpp $(CORE_DIR)/game_hud.cpp $(CORE_DIR)/game_menus.cpp $(CORE_DIR)/game_roles.cpp $(CORE_DIR)/game_server.cpp $(CORE_DIR)/game_server_menu.cpp $(CORE_DIR)/game_audio.cpp $(CORE_DIR)/game_editor.cpp $(CORE_DIR)/discord_presence.cpp $(CORE_DIR)/settings.cpp
+CORE_SOURCES = $(CORE_DIR)/game.cpp $(CORE_DIR)/game_input.cpp $(CORE_DIR)/game_loop.cpp $(CORE_DIR)/game_gameplay.cpp $(CORE_DIR)/game_undead.cpp $(CORE_DIR)/game_hud.cpp $(CORE_DIR)/game_menus.cpp $(CORE_DIR)/game_roles.cpp $(CORE_DIR)/game_server.cpp $(CORE_DIR)/game_server_menu.cpp $(CORE_DIR)/game_audio.cpp $(CORE_DIR)/game_editor.cpp $(CORE_DIR)/discord_presence.cpp $(CORE_DIR)/settings.cpp
 SYSTEMS_SOURCES = $(SYSTEMS_DIR)/input.cpp $(SYSTEMS_DIR)/weapon.cpp $(SYSTEMS_DIR)/physics.cpp $(SYSTEMS_DIR)/physics_props.cpp $(SYSTEMS_DIR)/enemy.cpp $(SYSTEMS_DIR)/projectile.cpp $(SYSTEMS_DIR)/player.cpp $(SYSTEMS_DIR)/game_state.cpp
 NETWORK_SOURCES = $(NETWORK_DIR)/network.cpp $(NETWORK_DIR)/server_config.cpp
 GAME_BOT_SOURCES = $(GAME_DIR)/bot.cpp
@@ -162,7 +162,7 @@ $(BIN_DIR)/swept_hit_test: tests/swept_hit_test.cpp | $(BIN_DIR)
 # Tests that drive the real Game (need a window; run from the project root so
 # assets/ resolves). render_capture_test captures/compares frames for renderer
 # parity (CUBE_RENDER_API=opengl|vulkan picks the backend).
-GAME_TESTS = render_test render_capture_test hud_test menu_smoke_test map_loader_test phase1_regression_test wall_bang_test
+GAME_TESTS = render_test render_capture_test hud_test menu_smoke_test map_loader_test phase1_regression_test wall_bang_test flamethrower_test undead_test
 GAME_TEST_OBJECTS = $(filter-out $(MAIN_OBJECT),$(ALL_OBJECTS))
 render-tests: $(addprefix $(BIN_DIR)/,$(GAME_TESTS))
 

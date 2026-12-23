@@ -909,6 +909,7 @@ int main(int argc, char* argv[]) {
                 case 9:  return player->sidearm == 1;      // pro pistol
                 case 10: return player->primary == 3;      // RPG
                 case 11: return player->primary == 4;      // gatling
+                case 14: return player->primary == 5;      // flamethrower
                 default: return false;
             }
         };
@@ -982,6 +983,9 @@ int main(int argc, char* argv[]) {
                 case economy::ITEM_PRIMARY_GATLING:
                     if (player->primary != 4) return;
                     refund = economy::price(item); player->primary = 0; break;
+                case economy::ITEM_PRIMARY_FLAMETHROWER:
+                    if (player->primary != 5) return;
+                    refund = economy::price(item); player->primary = 0; break;
                 case economy::ITEM_SIDEARM_PRO_PISTOL:
                     if (player->sidearm != 1) return;
                     refund = economy::price(item); player->sidearm = 0; break;
@@ -1051,6 +1055,10 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_PRIMARY_GATLING:
                 if (economic && player->primary == 4) return;
                 player->primary = 4;
+                break;
+            case economy::ITEM_PRIMARY_FLAMETHROWER:
+                if (economic && player->primary == 5) return;
+                player->primary = 5;
                 break;
             case economy::ITEM_SIDEARM_PISTOL:
                 player->sidearm = 0;

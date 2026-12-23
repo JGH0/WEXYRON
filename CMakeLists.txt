@@ -144,8 +144,10 @@ set(CORE_SOURCES
     src/core/game_input.cpp
     src/core/game_loop.cpp
     src/core/game_gameplay.cpp
+    src/core/game_undead.cpp
     src/core/game_hud.cpp
     src/core/game_menus.cpp
+    src/core/game_roles.cpp
     src/core/game_server.cpp
     src/core/game_server_menu.cpp
     src/core/game_audio.cpp

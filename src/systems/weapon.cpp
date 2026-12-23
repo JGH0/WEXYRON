@@ -1,5 +1,6 @@
 #include "weapon.hpp"
 #include "../core/game.hpp"
+#include "../game/flamethrower.hpp"
 #include <iostream>
 #include <cstdlib>
 
@@ -454,4 +455,32 @@ void AntiPersonnelMine::altAttack(Game* game) {
     // but for now we'll just do nothing
     // game->placeApMine(game->getCamera().Position);
     // game->playSoundEffect("ap_mine_plant", game->getCamera().Position);
+}
+
+// Flamethrower: continuous stream of burning fuel.
+Flamethrower::Flamethrower(bool infiniteAmmo)
+    : Weapon(FLAMETHROWER, flamethrower::kEmissionInterval,
+             flamethrower::kFuelPerTank, infiniteAmmo) {}
+
+void Flamethrower::shoot(Game* game) {
+    // Waiting for the next emission tick is silent (holding the trigger is
+    // meant to feel continuous). Only an empty tank / reload clicks.
+    if (reloading || cooldownTimer > 0.0f) return;
+    if (!infiniteAmmo && ammo <= 0) {
+        game->playDryFire();
+        return;
+    }
+
+    // One fuel unit produces the main jet plus a smaller burning wisp. The
+    // spread tightens with the weapon's spread upgrades; the jet itself is
+    // affected by the player's weapon control in Game.
+    if (!game->emitFlamethrowerJet(spreadScale())) return;
+
+    if (!infiniteAmmo) ammo--;
+    cooldownTimer = effectiveCooldown();
+
+    // Short hiss per emission: overlapping puffs read as a continuous roar.
+    const glm::vec3 ear = game->getCamera().Position;
+    const float pitch = 0.94f + static_cast<float>(std::rand() % 120) / 1000.0f;
+    game->playSoundEffect("flame_jet", ear, 0.50f, pitch);
 }

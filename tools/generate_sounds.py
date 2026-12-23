@@ -313,6 +313,23 @@ def synth_sniper_fire_thunder():
     return normalize(out)
 
 
+def synth_flame_jet(duration=0.28):
+    """Pressurized fuel jet: bright nozzle hiss over a low combustion roar."""
+    out = np.zeros(int(RATE * duration))
+    # High-pressure hiss from the nozzle, slightly fluttering.
+    hiss = bandpass(noise(duration), 1100.0, 7000.0)
+    flutter = 0.82 + 0.18 * np.sin(2.0 * np.pi * 31.0 * t(duration))
+    out += hiss * flutter * exp_env(duration, 0.012, 0.11, 1.2) * 0.85
+    # Low roaring flame body.
+    roar = bandpass(noise(duration), 70.0, 420.0)
+    out += saturate(roar * 2.0, 2.0) * exp_env(duration, 0.018, 0.13, 1.1) * 1.15
+    # A few crackles as droplets ignite.
+    crackle = highpass(noise(duration), 2500.0)
+    crackle *= exp_env(duration, 0.0, 0.035, 1.5)
+    out += crackle * 0.22
+    return saturate(out, 1.4)
+
+
 def synth_bomb_explosion_echo():
     # Deeper blast with several decaying reflections: every player on the map
     # hears the same round-ending detonation.
@@ -626,6 +643,7 @@ EFFECTS = {
     "sniper_bolt":        synth_sniper_bolt,
     "sniper_fire_thunder": synth_sniper_fire_thunder,
     "bomb_explode_echo":  synth_bomb_explosion_echo,
+    "flame_jet":          synth_flame_jet,
 }
 
 

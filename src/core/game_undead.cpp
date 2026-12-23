@@ -1,0 +1,973 @@
+/**
+ * @file game_undead.cpp
+ * @brief Undead survival mode: wave director, enemy AI and cargo drops.
+ *
+ * The mode is intentionally offline-only for this first slice. It reuses the
+ * existing Enemy slots (so shooting, melee, explosions, fire and the HUD keep
+ * working) and the normal player damage / economy helpers.
+ */
+
+#include "game.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <queue>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace {
+
+float horizontalDistance(const glm::vec3& a, const glm::vec3& b) {
+    const float dx = a.x - b.x;
+    const float dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+float random01() {
+    return static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX);
+}
+
+constexpr float kUndeadNavCell = 1.0f;
+constexpr float kUndeadNavHalf = 0.42f;
+constexpr float kUndeadNavHeight = 1.80f;
+constexpr float kUndeadNavDrop = 2.40f;
+constexpr float kUndeadAttackVerticalReach = 1.0f;
+
+bool undeadBoxBlocked(const Map& map, float x, float feetY, float z,
+                      float half, float height) {
+    const glm::vec3 mn(x - half, feetY + 0.05f, z - half);
+    const glm::vec3 mx(x + half, feetY + height, z + half);
+    return map.boxOverlapsBlock(mn, mx);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Wave director
+// ---------------------------------------------------------------------------
+
+void Game::resetUndeadRun() {
+    undeadWave_ = 0;
+    for (int& count : undeadSpawnQueue_) count = 0;
+    undeadSpawnsRemaining_ = 0;
+    undeadWaveTotal_ = 0;
+    undeadWaveKilled_ = 0;
+    undeadSpawnTimer_ = 0.0f;
+    undeadIntermission_ = undead::firstWaveDelaySeconds();
+    undeadWaveActive_ = false;
+
+    for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
+    supplyPlane_ = SupplyPlane{};
+}
+
+void Game::startUndeadWave() {
+    if (!isUndeadMode() || !currentMap) return;
+
+    ++undeadWave_;
+    const undead::WaveComposition plan = undead::composition(undeadWave_);
+    undeadSpawnQueue_[undead::WALKER] = plan.walkers;
+    undeadSpawnQueue_[undead::RUNNER] = plan.runners;
+    undeadSpawnQueue_[undead::BRUTE]  = plan.brutes;
+    undeadSpawnQueue_[undead::BOSS]   = plan.bosses;
+    undeadSpawnsRemaining_ = plan.total();
+    undeadWaveTotal_ = plan.total();
+    undeadWaveKilled_ = 0;
+    undeadSpawnTimer_ = 0.35f;
+    undeadWaveActive_ = true;
+
+    std::cout << "[Undead] Wave " << undeadWave_ << " incoming: "
+              << plan.walkers << " walkers, " << plan.runners << " runners, "
+              << plan.brutes << " brutes, " << plan.bosses << " boss(es)"
+              << std::endl;
+    playUiSound("round_start");
+}
+
+glm::vec3 Game::pickUndeadSpawnPosition() const {
+    if (!currentMap) return playerPos + glm::vec3(10.0f, 0.0f, 0.0f);
+
+    const auto& spawns = currentMap->getSpawnPoints();
+    if (!spawns.empty()) {
+        for (int attempt = 0; attempt < 24; ++attempt) {
+            const SpawnPoint& spawn = spawns[static_cast<size_t>(
+                std::rand() % static_cast<int>(spawns.size()))];
+            const float dist = horizontalDistance(spawn.position, playerPos);
+            // Prefer points out of immediate sight; near the end of the
+            // retries accept any authored point so small maps still spawn.
+            if (dist < 6.5f && attempt < 16) continue;
+            glm::vec3 feet = spawn.position;
+            if (placeAtSafePosition(feet, 2.0f)) return feet;
+        }
+    }
+
+    // Maps without authored spawns: pick a ring around the player.
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const float angle = random01() * 6.2831853f;
+        const float radius = 9.0f + random01() * 7.0f;
+        glm::vec3 feet = playerPos + glm::vec3(std::cos(angle) * radius, 0.0f,
+                                               std::sin(angle) * radius);
+        if (placeAtSafePosition(feet, 2.5f)) return feet;
+    }
+
+    SpawnPoint fallback = currentMap->getRandomSpawnPoint();
+    glm::vec3 feet = fallback.position;
+    placeAtSafePosition(feet, 2.0f);
+    return feet;
+}
+
+void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (enemies[i].active) continue;
+
+        const undead::Def& def = undead::def(kind);
+        glm::vec3 feet = position;
+        placeAtSafePosition(feet, 2.0f);
+
+        enemies[i].x = feet.x;
+        enemies[i].y = feet.y;
+        enemies[i].z = feet.z;
+        enemies[i].maxHealth = def.health * undead::healthScale(undeadWave_);
+        enemies[i].health = enemies[i].maxHealth;
+        enemies[i].active = true;
+        enemies[i].alive = true;
+        enemies[i].yaw = 0.0f;
+        enemies[i].pitch = 0.0f;
+        enemies[i].weaponId = static_cast<uint8_t>(KNIFE);
+        enemies[i].deathTimer = 0.0f;
+        enemies[i].anim = humanoid::Anim{};
+        enemies[i].burnTime = 0.0f;
+        enemies[i].burnDps = 0.0f;
+        enemies[i].undeadKind = kind;
+        enemies[i].attackCooldown = 0.4f + random01() * 0.6f;
+        enemies[i].navPath.clear();
+        enemies[i].navIndex = 0;
+        enemies[i].navGoal = feet;
+        enemies[i].navRepathTimer = 0.0f;
+        enemies[i].verticalVelocity = 0.0f;
+        lastSpawnedEnemy_ = i;
+        activeEnemies++;
+        break;
+    }
+}
+
+void Game::updateUndeadMode(float deltaTime) {
+    if (!isUndeadMode() || !currentMap) return;
+
+    updateSupplyDrops(deltaTime);
+
+    if (isDead || matchOver_) return;
+
+    if (!undeadWaveActive_) {
+        undeadIntermission_ = std::max(0.0f, undeadIntermission_ - deltaTime);
+        if (undeadIntermission_ <= 0.0f) startUndeadWave();
+        return;
+    }
+
+    int activeBodies = 0;
+    for (int i = 0; i < MAX_ENEMIES; ++i)
+        if (enemies[i].active) ++activeBodies;
+
+    undeadSpawnTimer_ = std::max(0.0f, undeadSpawnTimer_ - deltaTime);
+    if (undeadSpawnsRemaining_ > 0 && undeadSpawnTimer_ <= 0.0f &&
+        activeBodies < MAX_ENEMIES) {
+        // Bosses and heavies arrive first so the wave ramps up around them.
+        undead::Kind kind = undead::WALKER;
+        for (int k = undead::KIND_COUNT - 1; k >= 0; --k) {
+            if (undeadSpawnQueue_[k] <= 0) continue;
+            kind = static_cast<undead::Kind>(k);
+            --undeadSpawnQueue_[k];
+            break;
+        }
+        spawnUndead(kind, pickUndeadSpawnPosition());
+        --undeadSpawnsRemaining_;
+        undeadSpawnTimer_ = kind == undead::BOSS ? 1.3f : 0.55f;
+    }
+
+    // Re-count after spawning: the last queued enemy may have arrived this
+    // frame, so the wave is not clear until the live count really reaches 0.
+    if (undeadSpawnsRemaining_ <= 0) {
+        int aliveNow = 0;
+        for (int i = 0; i < MAX_ENEMIES; ++i)
+            if (enemies[i].active && enemies[i].alive) ++aliveNow;
+        if (aliveNow == 0) {
+            undeadWaveActive_ = false;
+            const int bonus = undead::waveClearReward(undeadWave_);
+            money_ = std::min(economy::kMaxMoney, money_ + bonus);
+            playerHealth = std::min(playerMaxHealth, playerHealth + 20.0f);
+            undeadIntermission_ = undead::intermissionSeconds();
+            std::cout << "[Undead] Wave " << undeadWave_ << " cleared (+$"
+                      << bonus << ")" << std::endl;
+            playUiSound("round_end");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Undead AI
+// ---------------------------------------------------------------------------
+
+void Game::ensureUndeadNavigation() {
+    if (!isUndeadMode() || !currentMap) return;
+    if (undeadNav_ && undeadNav_->map == currentMap && undeadNav_->ready) return;
+    buildUndeadNavigation();
+}
+
+void Game::buildUndeadNavigation() {
+    undeadNav_ = std::make_unique<UndeadNav>();
+    UndeadNav& nav = *undeadNav_;
+    nav.map = currentMap;
+    if (!currentMap) return;
+
+    const glm::vec3 dims = currentMap->getDimensions();
+    const float cell = kUndeadNavCell;
+    nav.cellSize = cell;
+    nav.cellsX = std::max(1, static_cast<int>(std::ceil(dims.x / cell)));
+    nav.cellsZ = std::max(1, static_cast<int>(std::ceil(dims.z / cell)));
+    nav.origin = glm::vec3(-dims.x * 0.5f, 0.0f, -dims.z * 0.5f);
+    const int cellCount = nav.cellsX * nav.cellsZ;
+    nav.cellNodes.assign(static_cast<size_t>(cellCount), {});
+    if (dims.x <= 0.0f || dims.z <= 0.0f) {
+        nav.ready = true;
+        return;
+    }
+
+    auto cellIndex = [&](int cx, int cz) { return cz * nav.cellsX + cx; };
+    std::vector<std::vector<float>> candidates(static_cast<size_t>(cellCount));
+
+    // Collect candidate surface heights from every solid block whose world
+    // bounds cover a cell. The actual height is then resolved with the map's
+    // oriented raycast, so yawed and pitched blocks produce their real surface
+    // instead of a conservative AABB.
+    for (const MapBlock& block : currentMap->getBlocks()) {
+        if (!block.solid) continue;
+        glm::vec3 bmn, bmx;
+        block.worldBounds(bmn, bmx);
+
+        const int x0 = std::max(0, static_cast<int>(std::ceil(
+            (bmn.x - nav.origin.x) / cell - 0.5f)));
+        const int x1 = std::min(nav.cellsX - 1, static_cast<int>(std::floor(
+            (bmx.x - nav.origin.x) / cell - 0.5f)));
+        const int z0 = std::max(0, static_cast<int>(std::ceil(
+            (bmn.z - nav.origin.z) / cell - 0.5f)));
+        const int z1 = std::min(nav.cellsZ - 1, static_cast<int>(std::floor(
+            (bmx.z - nav.origin.z) / cell - 0.5f)));
+        if (x0 > x1 || z0 > z1) continue;
+
+        const float top = bmx.y + 0.15f;
+        for (int cz = z0; cz <= z1; ++cz) {
+            for (int cx = x0; cx <= x1; ++cx) {
+                candidates[static_cast<size_t>(cellIndex(cx, cz))].push_back(top);
+            }
+        }
+    }
+
+    for (int cz = 0; cz < nav.cellsZ; ++cz) {
+        for (int cx = 0; cx < nav.cellsX; ++cx) {
+            const int ci = cellIndex(cx, cz);
+            std::vector<float>& heights = candidates[static_cast<size_t>(ci)];
+            if (heights.empty()) continue;
+            std::sort(heights.begin(), heights.end(), std::greater<float>());
+
+            const float x = nav.origin.x + (static_cast<float>(cx) + 0.5f) * cell;
+            const float z = nav.origin.z + (static_cast<float>(cz) + 0.5f) * cell;
+            for (float candidate : heights) {
+                const Map::GroundHit hit = currentMap->groundSurfaceAt(
+                    x, z, candidate, 2.6f);
+                if (!hit.hit) continue;
+                if (hit.normal.y < kMaxWalkableSlopeCos) continue;
+
+                // Resolve support over the whole body footprint: this also
+                // puts the feet on the high side of a ramp so the collision
+                // box clears the sloped surface.
+                float support = hit.height;
+                glm::vec3 supportNormal = hit.normal;
+                const glm::vec3 smn(x - kUndeadNavHalf, hit.height, z - kUndeadNavHalf);
+                const glm::vec3 smx(x + kUndeadNavHalf,
+                                    hit.height + kUndeadNavHeight,
+                                    z + kUndeadNavHalf);
+                if (!groundSurfaceUnderBox(smn, smx, 0.55f, 0.55f,
+                                           support, supportNormal)) {
+                    continue;
+                }
+                if (!isWalkableSlope(supportNormal)) continue;
+                if (std::abs(support - hit.height) > 0.65f) continue;
+
+                // A body must fit standing at this node.
+                if (undeadBoxBlocked(*currentMap, x, support + 0.02f, z,
+                                     kUndeadNavHalf, kUndeadNavHeight)) {
+                    continue;
+                }
+
+                bool duplicate = false;
+                for (int existing : nav.cellNodes[static_cast<size_t>(ci)]) {
+                    if (std::abs(nav.nodes[static_cast<size_t>(existing)].feet.y -
+                                 support) < 0.08f) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate) continue;
+
+                UndeadNavNode node;
+                node.feet = glm::vec3(x, support, z);
+                const int index = static_cast<int>(nav.nodes.size());
+                nav.nodes.push_back(std::move(node));
+                nav.cellNodes[static_cast<size_t>(ci)].push_back(index);
+            }
+        }
+    }
+
+    // Link 8-neighbour cells when the body can traverse the segment and the
+    // height change is a walkable step / drop.
+    for (size_t i = 0; i < nav.nodes.size(); ++i) {
+        UndeadNavNode& node = nav.nodes[i];
+        const int cx = glm::clamp(static_cast<int>(
+            std::floor((node.feet.x - nav.origin.x) / cell)), 0, nav.cellsX - 1);
+        const int cz = glm::clamp(static_cast<int>(
+            std::floor((node.feet.z - nav.origin.z) / cell)), 0, nav.cellsZ - 1);
+
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dz == 0) continue;
+                const int nx = cx + dx;
+                const int nz = cz + dz;
+                if (nx < 0 || nx >= nav.cellsX || nz < 0 || nz >= nav.cellsZ) continue;
+                for (int otherIndex : nav.cellNodes[static_cast<size_t>(cellIndex(nx, nz))]) {
+                    if (otherIndex == static_cast<int>(i)) continue;
+                    const UndeadNavNode& other =
+                        nav.nodes[static_cast<size_t>(otherIndex)];
+                    const float dy = other.feet.y - node.feet.y;
+                    if (dy > kStepHeight + 0.02f || dy < -kUndeadNavDrop) continue;
+
+                    // Sweep the body along the segment at the higher endpoint
+                    // height. Exact oriented-box collision routes paths around
+                    // rotated blocks and rejects wall corners.
+                    const glm::vec3 delta = other.feet - node.feet;
+                    const float horizontal = std::sqrt(delta.x * delta.x +
+                                                       delta.z * delta.z);
+                    const float sampleY = std::max(node.feet.y, other.feet.y);
+                    const int samples = std::max(
+                        2, static_cast<int>(std::ceil(horizontal / 0.30f)));
+                    bool blocked = false;
+                    for (int stepIndex = 1; stepIndex < samples; ++stepIndex) {
+                        const float t = static_cast<float>(stepIndex) /
+                                        static_cast<float>(samples);
+                        const glm::vec3 p = node.feet + delta * t;
+                        if (undeadBoxBlocked(*currentMap, p.x, sampleY, p.z,
+                                             kUndeadNavHalf, kUndeadNavHeight)) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                    if (blocked) continue;
+                    node.neighbors.push_back(otherIndex);
+                }
+            }
+        }
+    }
+
+    nav.ready = true;
+    std::size_t links = 0;
+    for (const UndeadNavNode& node : nav.nodes) links += node.neighbors.size();
+    std::cout << "[Undead] nav: " << nav.nodes.size() << " nodes, "
+              << links << " links" << std::endl;
+}
+
+int Game::nearestUndeadNavNode(const glm::vec3& position, float maxHorizontal,
+                               float maxVertical) const {
+    if (!undeadNav_ || !undeadNav_->ready) return -1;
+    const UndeadNav& nav = *undeadNav_;
+    if (nav.cellsX <= 0 || nav.cellsZ <= 0) return -1;
+    const int cx = static_cast<int>(std::floor(
+        (position.x - nav.origin.x) / nav.cellSize));
+    const int cz = static_cast<int>(std::floor(
+        (position.z - nav.origin.z) / nav.cellSize));
+
+    int best = -1;
+    float bestScore = std::numeric_limits<float>::max();
+    constexpr int kSearchRadius = 2;
+    for (int dz = -kSearchRadius; dz <= kSearchRadius; ++dz) {
+        for (int dx = -kSearchRadius; dx <= kSearchRadius; ++dx) {
+            const int nx = cx + dx;
+            const int nz = cz + dz;
+            if (nx < 0 || nx >= nav.cellsX || nz < 0 || nz >= nav.cellsZ) continue;
+            const size_t cell = static_cast<size_t>(nz * nav.cellsX + nx);
+            for (int index : nav.cellNodes[cell]) {
+                const UndeadNavNode& node = nav.nodes[static_cast<size_t>(index)];
+                const float hx = node.feet.x - position.x;
+                const float hz = node.feet.z - position.z;
+                const float horizontal = std::sqrt(hx * hx + hz * hz);
+                if (horizontal > maxHorizontal) continue;
+                const float vertical = std::abs(node.feet.y - position.y);
+                if (vertical > maxVertical) continue;
+                const float score = horizontal + vertical * 0.75f;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = index;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+bool Game::findUndeadPath(const glm::vec3& from, const glm::vec3& to,
+                          std::vector<glm::vec3>& outPath) const {
+    outPath.clear();
+    if (!undeadNav_ || !undeadNav_->ready) return false;
+    const UndeadNav& nav = *undeadNav_;
+    const int start = nearestUndeadNavNode(from);
+    const int goal = nearestUndeadNavNode(to);
+    if (start < 0 || goal < 0) return false;
+    if (start == goal) {
+        outPath.push_back(nav.nodes[static_cast<size_t>(goal)].feet);
+        return true;
+    }
+
+    const size_t count = nav.nodes.size();
+    std::vector<float> gScore(count, std::numeric_limits<float>::max());
+    std::vector<int> cameFrom(count, -1);
+    std::vector<uint8_t> closed(count, 0);
+    using QueueItem = std::pair<float, int>;
+    std::priority_queue<QueueItem, std::vector<QueueItem>, std::greater<QueueItem>> open;
+
+    gScore[static_cast<size_t>(start)] = 0.0f;
+    open.push({glm::length(nav.nodes[static_cast<size_t>(start)].feet -
+                           nav.nodes[static_cast<size_t>(goal)].feet), start});
+
+    while (!open.empty()) {
+        const QueueItem item = open.top();
+        open.pop();
+        const int current = item.second;
+        if (closed[static_cast<size_t>(current)]) continue;
+        closed[static_cast<size_t>(current)] = 1;
+        if (current == goal) break;
+
+        const UndeadNavNode& node = nav.nodes[static_cast<size_t>(current)];
+        for (int next : node.neighbors) {
+            if (closed[static_cast<size_t>(next)]) continue;
+            const float stepCost = glm::length(
+                nav.nodes[static_cast<size_t>(next)].feet - node.feet);
+            const float tentative =
+                gScore[static_cast<size_t>(current)] + stepCost;
+            if (tentative < gScore[static_cast<size_t>(next)]) {
+                gScore[static_cast<size_t>(next)] = tentative;
+                cameFrom[static_cast<size_t>(next)] = current;
+                const float heuristic = glm::length(
+                    nav.nodes[static_cast<size_t>(next)].feet -
+                    nav.nodes[static_cast<size_t>(goal)].feet);
+                open.push({tentative + heuristic, next});
+            }
+        }
+    }
+
+    if (cameFrom[static_cast<size_t>(goal)] < 0) return false;
+    std::vector<int> reversePath;
+    for (int at = goal; at >= 0; at = cameFrom[static_cast<size_t>(at)]) {
+        reversePath.push_back(at);
+        if (at == start) break;
+    }
+    if (reversePath.empty() || reversePath.back() != start) return false;
+    std::reverse(reversePath.begin(), reversePath.end());
+    for (size_t i = 1; i < reversePath.size(); ++i) {
+        outPath.push_back(nav.nodes[static_cast<size_t>(reversePath[i])].feet);
+    }
+    if (outPath.empty()) outPath.push_back(nav.nodes[static_cast<size_t>(goal)].feet);
+    return true;
+}
+
+void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) {
+    const undead::Def& def = undead::def(enemy.undeadKind);
+    const float half = 0.32f * def.scale;
+    const float height = 1.72f * def.scale;
+    glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+
+    if (!currentMap) {
+        enemy.x += step.x;
+        enemy.z += step.z;
+        return;
+    }
+
+    auto collisionFree = [&](const glm::vec3& f) {
+        return !undeadBoxBlocked(*currentMap, f.x, f.y, f.z, half, height);
+    };
+
+    // Split long frame steps so a body cannot tunnel through a thin block.
+    const int subSteps = glm::clamp(
+        static_cast<int>(std::ceil(std::max(std::abs(step.x), std::abs(step.z)) / 0.20f)),
+        1, 8);
+    const glm::vec3 subStep(step.x / static_cast<float>(subSteps), 0.0f,
+                            step.z / static_cast<float>(subSteps));
+
+    for (int sub = 0; sub < subSteps; ++sub) {
+        auto tryAxis = [&](int axis, float delta) {
+            if (delta == 0.0f) return;
+            glm::vec3 candidate = feet;
+            candidate[axis] += delta;
+            if (collisionFree(candidate)) {
+                feet = candidate;
+                return;
+            }
+
+            // Step up onto stairs / kerbs and pitched ramps: ask the map for
+            // the real oriented surface under the moved footprint.
+            const glm::vec3 smn(candidate.x - half, feet.y, candidate.z - half);
+            const glm::vec3 smx(candidate.x + half, feet.y + height,
+                                candidate.z + half);
+            float support = 0.0f;
+            glm::vec3 normal(0.0f, 1.0f, 0.0f);
+            if (!groundSurfaceUnderBox(smn, smx, 0.02f, kStepHeight,
+                                       support, normal)) {
+                return;
+            }
+            if (!isWalkableSlope(normal)) return;
+            if (support > feet.y + kStepHeight + 0.02f) return;
+            const float lift = std::max(0.0f, support - feet.y) + 0.01f;
+            glm::vec3 raised = candidate;
+            raised.y += lift;
+            if (collisionFree(raised)) feet = raised;
+        };
+
+        tryAxis(0, subStep.x);
+        tryAxis(2, subStep.z);
+
+        // Follow the real surface under the body: small drops follow ramps /
+        // descending stairs; larger drops start a gravity fall.
+        const glm::vec3 gmn(feet.x - half, feet.y, feet.z - half);
+        const glm::vec3 gmx(feet.x + half, feet.y + height, feet.z + half);
+        float support = 0.0f;
+        glm::vec3 normal(0.0f, 1.0f, 0.0f);
+        bool grounded = groundSurfaceUnderBox(gmn, gmx, 0.70f, 0.20f,
+                                               support, normal) &&
+                        isWalkableSlope(normal);
+        if (grounded) {
+            feet.y = support + 0.002f;
+            enemy.verticalVelocity = 0.0f;
+        } else {
+            const float oldY = feet.y;
+            enemy.verticalVelocity -= 9.8f * deltaTime;
+            feet.y += enemy.verticalVelocity * deltaTime;
+            // Sweep the fall: do not tunnel through a floor below.
+            if (enemy.verticalVelocity < 0.0f) {
+                const glm::vec3 fmn(feet.x - half, feet.y, feet.z - half);
+                const glm::vec3 fmx(feet.x + half, std::max(oldY, feet.y) + height,
+                                    feet.z + half);
+                float land = 0.0f;
+                glm::vec3 landNormal(0.0f, 1.0f, 0.0f);
+                if (groundSurfaceUnderBox(fmn, fmx, oldY - feet.y + 0.05f, 0.0f,
+                                          land, landNormal) &&
+                    isWalkableSlope(landNormal)) {
+                    feet.y = land + 0.002f;
+                    enemy.verticalVelocity = 0.0f;
+                }
+            }
+        }
+
+        const glm::vec3 halfDims = currentMap->getDimensions() * 0.5f;
+        feet.x = glm::clamp(feet.x, -halfDims.x + half + 0.02f,
+                            halfDims.x - half - 0.02f);
+        feet.z = glm::clamp(feet.z, -halfDims.z + half + 0.02f,
+                            halfDims.z - half - 0.02f);
+    }
+
+    enemy.x = feet.x;
+    enemy.y = feet.y;
+    enemy.z = feet.z;
+
+    if (enemy.y < -25.0f) {
+        enemy.active = false;
+        enemy.alive = false;
+        if (activeEnemies > 0) --activeEnemies;
+    }
+}
+
+void Game::updateUndeadEnemies(float deltaTime) {
+    ensureUndeadNavigation();
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        Enemy& enemy = enemies[i];
+        if (!enemy.active) continue;
+
+        if (!enemy.alive) {
+            enemy.anim.death = std::min(1.0f, enemy.anim.death + deltaTime * 4.5f);
+            enemy.deathTimer -= deltaTime;
+            if (enemy.deathTimer <= 0.0f) {
+                enemy.active = false;
+                enemy.alive = false;
+                enemy.anim.death = 0.0f;
+                enemy.navPath.clear();
+                enemy.navIndex = 0;
+                if (activeEnemies > 0) --activeEnemies;
+            }
+            continue;
+        }
+
+        if (!undead::validKind(static_cast<int>(enemy.undeadKind))) {
+            enemy.undeadKind = undead::WALKER;
+        }
+        const undead::Def& def = undead::def(enemy.undeadKind);
+        const glm::vec3 before(enemy.x, enemy.y, enemy.z);
+        const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+        glm::vec3 toPlayer = playerPos - feet;
+        toPlayer.y = 0.0f;
+        const float dist = glm::length(toPlayer);
+        const bool canHunt = !isDead && !spectatorMode;
+
+        if (enemy.attackCooldown > 0.0f) enemy.attackCooldown -= deltaTime;
+
+        if (canHunt) {
+            // Melee is only possible when both bodies are on roughly the same
+            // floor. Horizontal range alone let enemies hit through ceilings
+            // on multi-storey maps.
+            const float verticalGap = std::abs(enemy.y - playerPos.y);
+            const bool inMelee = dist <= def.attackRange &&
+                                 verticalGap <= kUndeadAttackVerticalReach;
+            if (inMelee) {
+                if (enemy.attackCooldown <= 0.0f) {
+                    enemy.attackCooldown = def.attackCooldown;
+                    enemy.anim.shoot = 1.0f;
+                    const float damage = def.damage * undead::damageScale(undeadWave_);
+                    damagePlayer(damage, ammo::FMJ);
+                    if (def.boss) {
+                        // The boss slams the ground: audible even if it missed.
+                        playSoundEffect("explosion",
+                                        feet + glm::vec3(0.0f, 0.4f, 0.0f), 0.55f);
+                    }
+                }
+            } else if (dist > 0.001f || verticalGap > kUndeadAttackVerticalReach) {
+                // Update the shared geometry-aware path when the goal moved or
+                // the cached path expired.
+                enemy.navRepathTimer -= deltaTime;
+                const bool goalMoved = horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
+                const bool pathInvalid = enemy.navPath.empty() ||
+                    enemy.navIndex >= static_cast<int>(enemy.navPath.size());
+                if (pathInvalid || enemy.navRepathTimer <= 0.0f || goalMoved) {
+                    enemy.navRepathTimer = 0.55f + random01() * 0.35f;
+                    enemy.navGoal = playerPos;
+                    std::vector<glm::vec3> path;
+                    if (findUndeadPath(feet, playerPos, path)) {
+                        enemy.navPath = std::move(path);
+                        enemy.navIndex = 0;
+                    } else {
+                        enemy.navPath.clear();
+                        enemy.navIndex = 0;
+                    }
+                }
+
+                glm::vec3 moveDir(0.0f);
+                if (!enemy.navPath.empty()) {
+                    while (enemy.navIndex < static_cast<int>(enemy.navPath.size())) {
+                        const glm::vec3& waypoint =
+                            enemy.navPath[static_cast<size_t>(enemy.navIndex)];
+                        const float wx = waypoint.x - enemy.x;
+                        const float wz = waypoint.z - enemy.z;
+                        const float wd = std::sqrt(wx * wx + wz * wz);
+                        if (wd < 0.40f &&
+                            std::abs(waypoint.y - enemy.y) < 1.15f) {
+                            ++enemy.navIndex;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (enemy.navIndex < static_cast<int>(enemy.navPath.size())) {
+                        const glm::vec3& waypoint =
+                            enemy.navPath[static_cast<size_t>(enemy.navIndex)];
+                        glm::vec3 dir(waypoint.x - enemy.x, 0.0f,
+                                      waypoint.z - enemy.z);
+                        const float len = glm::length(dir);
+                        if (len > 0.001f) moveDir = dir / len;
+                    }
+                }
+                if (glm::length(moveDir) < 0.5f && dist > 0.001f) {
+                    moveDir = toPlayer / dist;
+                }
+
+                // Simple separation keeps packs from occupying one point.
+                glm::vec3 separation(0.0f);
+                for (int j = 0; j < MAX_ENEMIES; ++j) {
+                    if (j == i || !enemies[j].active || !enemies[j].alive) continue;
+                    const glm::vec3 other(enemies[j].x, enemies[j].y, enemies[j].z);
+                    glm::vec3 away(feet.x - other.x, 0.0f, feet.z - other.z);
+                    const float d = glm::length(away);
+                    const float minGap = 0.75f * (def.scale +
+                        undead::def(enemies[j].undeadKind).scale) * 0.5f;
+                    if (d > 0.001f && d < minGap &&
+                        std::abs(other.y - enemy.y) < 1.2f) {
+                        separation += (away / d) * (1.0f - d / minGap);
+                    }
+                }
+                if (glm::length(separation) > 0.001f) {
+                    moveDir += separation * 0.55f;
+                    if (glm::length(moveDir) > 0.001f) moveDir = glm::normalize(moveDir);
+                }
+
+                const float speed = def.speed *
+                    (1.0f + std::min(0.25f, undeadWave_ * 0.005f));
+                moveUndeadBody(enemy, moveDir * (speed * deltaTime), deltaTime);
+            }
+
+            // Face / aim at the player from the updated position.
+            glm::vec3 aim = playerPos - glm::vec3(enemy.x, enemy.y, enemy.z);
+            aim.y = 0.0f;
+            const float aimDist = glm::length(aim);
+            if (aimDist > 0.001f) {
+                const float yawRad = std::atan2(aim.z, aim.x);
+                enemy.yaw = glm::degrees(yawRad);
+                const float eyeY = enemy.y + 1.25f * def.scale;
+                const float targetY = playerPos.y + currentBodyCenterHeight();
+                const float lookY = targetY - eyeY;
+                enemy.pitch = glm::degrees(std::atan2(lookY, aimDist));
+            }
+        }
+
+        // Gait animation follows the actual movement done this frame.
+        const float invDt = deltaTime > 0.0001f ? 1.0f / deltaTime : 0.0f;
+        enemy.anim.advance(deltaTime,
+                           (enemy.x - before.x) * invDt, 0.0f,
+                           (enemy.z - before.z) * invDt, true);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Supply drops / cargo plane
+// ---------------------------------------------------------------------------
+
+bool Game::canOrderSupplyItem(economy::Item item) const {
+    if (item == economy::ITEM_NONE) return false;
+    if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
+                                        static_cast<int>(currentGameMode))) {
+        return false;
+    }
+    for (const SupplyDrop& pending : supplyDrops) {
+        if (pending.active && pending.payload == SupplyDrop::PAYLOAD_ITEM &&
+            pending.item == item) {
+            return false;   // already on its way
+        }
+    }
+
+    const int grenadeTypes = (hasHEGrenade_ ? 1 : 0) + (hasFlashbang_ ? 1 : 0) +
+                             (hasAPMine_ ? 1 : 0) + (hasSmokeGrenade_ ? 1 : 0);
+    switch (item) {
+        case economy::ITEM_KEVLAR:              return armor_ < 100;
+        case economy::ITEM_DEFUSE_KIT:          return !defuseKit_;
+        case economy::ITEM_PRIMARY_SHOTGUN:     return !hasPrimaryShotgun_;
+        case economy::ITEM_PRIMARY_SNIPER:      return !hasPrimarySniper_;
+        case economy::ITEM_PRIMARY_RPG:         return !hasPrimaryRpg_;
+        case economy::ITEM_PRIMARY_GATLING:     return !hasPrimaryGatling_;
+        case economy::ITEM_PRIMARY_FLAMETHROWER:return !hasPrimaryFlamethrower_;
+        case economy::ITEM_SIDEARM_PISTOL:      return false;  // always owned
+        case economy::ITEM_SIDEARM_PRO_PISTOL:  return !hasProPistol_;
+        case economy::ITEM_MELEE_KNIFE:         return meleeWeapon_ != KNIFE;
+        case economy::ITEM_MELEE_AXE:           return meleeWeapon_ != BATTLE_AXE;
+        case economy::ITEM_MELEE_MACE:          return meleeWeapon_ != MACE;
+        case economy::ITEM_MELEE_LUNGE:         return meleeWeapon_ != LUNGE_MINE;
+        case economy::ITEM_HE_GRENADE:
+            return !hasHEGrenade_ && grenadeTypes < roleGrenadeTypeLimit();
+        case economy::ITEM_FLASHBANG:
+            return !hasFlashbang_ && grenadeTypes < roleGrenadeTypeLimit();
+        case economy::ITEM_GRENADE_AP_MINE:
+            return !hasAPMine_ && grenadeTypes < roleGrenadeTypeLimit();
+        case economy::ITEM_SMOKE_GRENADE:
+            return !hasSmokeGrenade_ && grenadeTypes < roleGrenadeTypeLimit();
+        default: break;
+    }
+
+    const int ammoId = weapon_defs::itemAmmoType(static_cast<int>(item));
+    if (ammoId >= 0) {
+        return weapon_defs::ammoAllowedForWeapon(static_cast<int>(currentWeapon), ammoId) &&
+               weaponAmmo(currentWeapon) != static_cast<ammo::Type>(ammoId);
+    }
+    return false;
+}
+
+bool Game::canOrderSupplyAmmo(WeaponType weapon, economy::Item item) const {
+    const int type = weapon_defs::itemAmmoType(static_cast<int>(item));
+    if (type < 0) return false;
+    const int weaponId = static_cast<int>(weapon);
+    if (!weaponOwned(weapon)) return false;
+    if (!weapon_defs::ammoAllowedForWeapon(weaponId, type)) return false;
+    if (!weapon_defs::ammoAllowedInMode(type, static_cast<int>(currentGameMode)))
+        return false;
+    if (weaponAmmo(weapon) == static_cast<ammo::Type>(type)) return false;
+    for (const SupplyDrop& pending : supplyDrops) {
+        if (pending.active && pending.payload == SupplyDrop::PAYLOAD_AMMO &&
+            pending.weapon == weapon && pending.item == item) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Game::canQueueSupplyDrop() const {
+    for (const SupplyDrop& drop : supplyDrops)
+        if (!drop.active) return true;
+    return false;
+}
+
+bool Game::queueSupplyDrop(SupplyDrop drop) {
+    SupplyDrop* slot = nullptr;
+    for (SupplyDrop& candidate : supplyDrops) {
+        if (!candidate.active) { slot = &candidate; break; }
+    }
+    if (!slot) return false;
+
+    // Crate lands a few metres from the player so it is quick to collect
+    // automatically when it touches down.
+    const float angle = random01() * 6.2831853f;
+    const float distance = 3.0f + random01() * 2.5f;
+    glm::vec3 landing = playerPos + glm::vec3(std::cos(angle) * distance, 0.0f,
+                                              std::sin(angle) * distance);
+    placeAtSafePosition(landing, 2.5f);
+
+    drop.active = true;
+    drop.landed = false;
+    drop.delivered = false;
+    drop.position = landing + glm::vec3(0.0f, 16.0f, 0.0f);
+    drop.velocity = glm::vec3((random01() - 0.5f) * 1.6f, -2.0f,
+                              (random01() - 0.5f) * 1.6f);
+    drop.life = 0.0f;
+    *slot = drop;
+
+    // Fly-by cue over the drop area.
+    const float flightAngle = random01() * 6.2831853f;
+    const glm::vec3 dir(std::cos(flightAngle), 0.0f, std::sin(flightAngle));
+    supplyPlane_.active = true;
+    supplyPlane_.position = landing + glm::vec3(0.0f, 24.0f, 0.0f) - dir * 34.0f;
+    supplyPlane_.velocity = dir * 22.0f;
+    supplyPlane_.life = 3.3f;
+
+    std::cout << "[Undead] Supply drop inbound at (" << landing.x << ", "
+              << landing.y << ", " << landing.z << ")" << std::endl;
+    return true;
+}
+
+void Game::updateSupplyDrops(float deltaTime) {
+    if (supplyPlane_.active) {
+        supplyPlane_.position += supplyPlane_.velocity * deltaTime;
+        supplyPlane_.life -= deltaTime;
+        if (supplyPlane_.life <= 0.0f) supplyPlane_.active = false;
+    }
+
+    for (SupplyDrop& drop : supplyDrops) {
+        if (!drop.active) continue;
+
+        if (drop.landed) {
+            drop.life -= deltaTime;
+            if (drop.life <= 0.0f) drop.active = false;
+            continue;
+        }
+
+        // Parachute physics: gravity opposed by linear drag (terminal speed
+        // ~3.8 m/s) plus a little horizontal drift that decays as well.
+        constexpr float kGravity = 9.8f;
+        constexpr float kDrag = 2.6f;
+        drop.velocity.y -= kGravity * deltaTime;
+        drop.velocity *= std::exp(-kDrag * deltaTime);
+        drop.position += drop.velocity * deltaTime;
+
+        float floorY = 0.0f;
+        bool hasFloor = false;
+        if (currentMap) {
+            hasFloor = currentMap->getFloorBelow(
+                glm::vec3(drop.position.x, drop.position.y + 0.5f, drop.position.z),
+                0.4f, 60.0f, floorY);
+        } else {
+            floorY = 0.0f;
+            hasFloor = true;
+        }
+
+        constexpr float kCrateHalfHeight = 0.35f;
+        if (hasFloor && drop.position.y <= floorY + kCrateHalfHeight) {
+            drop.position.y = floorY + kCrateHalfHeight;
+            drop.velocity = glm::vec3(0.0f);
+            drop.landed = true;
+            drop.life = 1.4f;
+            if (!drop.delivered) {
+                bool applied = false;
+                switch (drop.payload) {
+                    case SupplyDrop::PAYLOAD_ITEM:
+                        applied = applyBuyItem(drop.item, true);
+                        break;
+                    case SupplyDrop::PAYLOAD_UPGRADE:
+                        applied = applyWeaponUpgrade(drop.weapon, drop.upgrade, true);
+                        break;
+                    case SupplyDrop::PAYLOAD_AMMO:
+                        applied = applyAmmoPurchase(drop.weapon, drop.item, true);
+                        break;
+                }
+                drop.delivered = true;
+                if (applied) {
+                    playUiSound("pickup");
+                } else {
+                    std::cout << "[Undead] Supply crate payload could not be applied"
+                              << std::endl;
+                }
+            }
+        }
+    }
+}
+
+void Game::renderSupplyDrops() {
+    if (supplyPlane_.active) {
+        const glm::vec3 pos = supplyPlane_.position;
+        const float yaw = glm::degrees(std::atan2(supplyPlane_.velocity.z,
+                                                  supplyPlane_.velocity.x));
+        glm::mat4 root = glm::translate(glm::mat4(1.0f), pos);
+        root = glm::rotate(root, glm::radians(-yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        auto part = [&](const glm::vec3& offset, const glm::vec3& size,
+                        const glm::vec3& color) {
+            glm::mat4 m = glm::translate(root, offset);
+            m = glm::scale(m, size);
+            renderer.drawCube(m, color);
+        };
+        const glm::vec3 body(0.28f, 0.33f, 0.30f);
+        const glm::vec3 light(0.42f, 0.46f, 0.42f);
+        part(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(4.8f, 0.72f, 1.05f), body);
+        part(glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(1.4f, 0.20f, 6.4f), body);
+        part(glm::vec3(-2.0f, 0.55f, 0.0f), glm::vec3(0.85f, 1.20f, 0.14f), light);
+        part(glm::vec3(-1.8f, 0.15f, 0.0f), glm::vec3(0.9f, 0.14f, 2.4f), light);
+        part(glm::vec3(2.35f, 0.02f, 0.0f), glm::vec3(0.35f, 0.52f, 0.82f), light);
+    }
+
+    for (const SupplyDrop& drop : supplyDrops) {
+        if (!drop.active) continue;
+
+        // Wooden crate with dark straps.
+        auto box = [&](const glm::vec3& offset, const glm::vec3& size,
+                       const glm::vec3& color) {
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), drop.position + offset);
+            m = glm::scale(m, size);
+            renderer.drawCube(m, color);
+        };
+        const glm::vec3 wood(0.44f, 0.29f, 0.15f);
+        const glm::vec3 strap(0.20f, 0.18f, 0.15f);
+        box(glm::vec3(0.0f), glm::vec3(0.72f, 0.62f, 0.72f), wood);
+        box(glm::vec3(0.0f), glm::vec3(0.78f, 0.12f, 0.10f), strap);
+        box(glm::vec3(0.0f), glm::vec3(0.10f, 0.12f, 0.78f), strap);
+
+        if (!drop.landed) {
+            // Canopy above the crate and four simple suspension lines.
+            const glm::vec3 canopy = drop.position + glm::vec3(0.0f, 2.0f, 0.0f);
+            auto chute = [&](const glm::vec3& offset, const glm::vec3& size,
+                             const glm::vec3& color) {
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), canopy + offset);
+                m = glm::scale(m, size);
+                renderer.drawCube(m, color);
+            };
+            chute(glm::vec3(0.0f), glm::vec3(2.1f, 0.14f, 1.3f), glm::vec3(0.88f, 0.86f, 0.80f));
+            chute(glm::vec3(0.0f), glm::vec3(0.45f, 0.18f, 1.36f), glm::vec3(0.78f, 0.20f, 0.16f));
+            chute(glm::vec3(0.0f), glm::vec3(2.16f, 0.18f, 0.30f), glm::vec3(0.78f, 0.20f, 0.16f));
+            for (int c = 0; c < 4; ++c) {
+                const float sx = (c & 1) ? 0.27f : -0.27f;
+                const float sz = (c & 2) ? 0.27f : -0.27f;
+                const glm::vec3 topOffset(sx * 2.5f, 1.85f, sz * 1.7f);
+                const glm::vec3 bottomOffset(sx, 0.32f, sz);
+                const glm::vec3 mid = (topOffset + bottomOffset) * 0.5f;
+                glm::mat4 m = glm::translate(glm::mat4(1.0f), drop.position + mid);
+                m = glm::scale(m, glm::vec3(0.022f, 1.25f, 0.022f));
+                renderer.drawCube(m, glm::vec3(0.72f, 0.72f, 0.68f));
+            }
+        }
+    }
+}

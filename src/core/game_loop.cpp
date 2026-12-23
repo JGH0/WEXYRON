@@ -147,6 +147,9 @@ void Game::update(float deltaTime) {
         // Update projectiles
         updateProjectiles(deltaTime);
 
+        // Burning fuel pools on floors: age out and burn bodies standing in them.
+        updateFirePatches(deltaTime);
+
         // Smoke clouds: age out, drift after blast pushes, close bullet holes.
         updateSmokeClouds(deltaTime);
 
@@ -358,6 +361,11 @@ void Game::render() {
         // puffs layer on top of them).
         renderSmokeClouds();
 
+        // Burning ground patches and the continuous fuel jet (alpha-blended
+        // flame volumes; the opaque projectile loop skips type 9).
+        renderFirePatches();
+        renderFlameProjectiles();
+
         // Render bullet holes
         renderBulletHoles();
 
@@ -367,6 +375,7 @@ void Game::render() {
         // Render projectiles (visible debug cubes)
         for (int i = 0; i < MAX_PROJECTILES; i++) {
             if (projectiles[i].active) {
+                if (projectiles[i].type == 9) continue;   // drawn as blended flame
                 glm::mat4 model = glm::mat4(1.0f);
                 model = glm::translate(model, projectiles[i].position);
 
@@ -414,6 +423,9 @@ void Game::render() {
 
         // Dropped weapons lying on the ground.
         renderDroppedWeapons();
+
+        // Undead cargo crates / parachutes / plane fly-by.
+        renderSupplyDrops();
 
         // Render remote players (multiplayer) or single-player bots. While the
         // buy menu is open this keeps teammates visible behind the overlay, so
@@ -555,6 +567,10 @@ void Game::updateDiscordPresence() {
         case BOMB_DEFUSAL:
             modeText = "Bomb Defusal";
             modeKey = "bomb";
+            break;
+        case UNDEAD:
+            modeText = "Undead";
+            modeKey = "undead";
             break;
         case DEATHMATCH:
         default:

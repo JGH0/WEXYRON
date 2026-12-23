@@ -1,7 +1,11 @@
 ## Todos and plans for stuff to create
 
 ### New weapon concepts:
-Flamethorwer (new phisiks elements and graphci ih for that needed)
+Flamethrower — implemented as a buyable primary: continuous pressurized fuel
+jet with drag (linear + quadratic), thermal buoyancy, turbulence and expansion;
+swept body/cover collision; direct flame damage + burn DoT; burning fuel pools
+on floors as lingering ground fire; procedural glTF viewmodel/buy thumbnail and
+jet sound. Tuning lives in src/game/flamethrower.hpp.
 More ammo types to buy for the weapons such as: 
   | Type                                     | Penetration              | Damage vs. Unarmored | Damage vs. Armored | Notes                                                                                                                       |
   | ---------------------------------------- | ------------------------ | -------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
@@ -20,9 +24,9 @@ More ammo types to buy for the weapons such as:
 
 Implemented rounds: FMJ, AP, JHP, APHE, HE/HEAT/Tandem (RPG), Shrapnel,
 Frangible, Rubber, APCR, Sabot, Subsonic and Incendiary, all buyable per weapon.
-Their damage/penetration/wall/speed/spread/suppression profiles are live; the
-fragmentation cone, damage-over-time, tracer reveal and range falloff described
-above are still to be simulated.
+Their damage/penetration/wall/speed/spread/suppression profiles are live, and
+the fragmentation cone (on body and cover impacts), incendiary damage-over-time,
+tracer reveal markers and range damage falloff are simulated in gameplay.
 
 
 Based on you loadout, how much armor how big your weapons are will restirict your movement: you will jump lower and run slower
@@ -36,6 +40,14 @@ Undead mode,
     New models for different types of Undead (also bosses)
     Weapons are pickupable and dropable as well as ammonition
     Preetier shop menu
+  Status: first playable single-player slice implemented — selectable UNDEAD mode
+  with wave survival, starter pistol + knife loadout, paid eliminations and wave
+  clear rewards, Walker / Runner / Brute / Overlord boss enemy types (scaled by
+  wave), map-collision chase + melee AI, and a cargo-plane supply shop where
+  purchases land as parachute crates with linear-drag physics before granting
+  the item. Still to do: co-op/network sync, bespoke undead/boss models (reuses
+  the tinted/scaled humanoid for now), dedicated undead audio, dropped ammo
+  pickups, and the full shop UI polish.
 Role based modes:
   All pvp modes will have the option so that the player can chose a role they want to have (simular to valorant with there agents but very different)
   Status: the baseline is implemented — a timed pre-round class board, one unique

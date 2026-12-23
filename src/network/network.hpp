@@ -299,16 +299,16 @@ struct EconomyStatePacket {
     uint16_t money;            ///< current balance
     uint8_t armor;             ///< 0..100
     uint8_t defuseKit;         ///< 1 = owned
-    uint8_t primary;           ///< 0 = none, 1 = shotgun, 2 = sniper
+    uint8_t primary;           ///< 0 = none, 1 = shotgun, 2 = sniper, 3 = RPG, 4 = gatling, 5 = flamethrower
     uint8_t grenades;          ///< bit 0 = HE, bit 1 = flashbang
     uint8_t buyAllowed;        ///< 1 = buy phase still open
     uint8_t economic;          ///< 1 = money/loadout is authoritative
     uint8_t melee;             ///< equipped melee weapon id (economy::MeleeWeapon)
     uint8_t sidearm;           ///< 0 = starter pistol, 1 = pro pistol owned
     /// Selected ammo::Type for every weapon id (per-weapon ammunition).
-    uint8_t ammo[14];
+    uint8_t ammo[15];
     /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
-    uint8_t upgrades[14];
+    uint8_t upgrades[15];
 };
 
 /// Client tells the server a one-use melee weapon was spent, so the
@@ -626,9 +626,9 @@ struct ServerPlayer {
     uint8_t smokePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
     /// Selected ammo::Type per weapon id.
-    uint8_t ammo[14] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0}; // RPG=HE
+    uint8_t ammo[15] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0}; // RPG=HE
     /// Bought upgrade mask per weapon id (weapon_defs::Upgrade bits).
-    uint8_t upgrades[14] = {};
+    uint8_t upgrades[15] = {};
     /// Died this round: the next round starts with only the pistol + knife.
     bool diedThisRound = false;
     int lossStreak = 0;

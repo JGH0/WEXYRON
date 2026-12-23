@@ -47,6 +47,7 @@ const MixEntry kMix[] = {
     {"grenade_throw",     0.6f},
     {"flashbang_throw",   0.6f},
     {"explosion",         1.0f},
+    {"flame_jet",         0.55f},
     {"flashbang_explode", 0.8f},
     {"bullet_impact",     0.45f},
     {"hit_flesh",         0.7f},

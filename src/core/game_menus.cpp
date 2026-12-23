@@ -253,7 +253,7 @@ void Game::closeBuyMenu() {
 
 void Game::buildBuyMenuEntries() {
     if (!window) return;
-    const bool economic = isEconomyMode();
+    const bool economic = isPaidMode();
     const bool buyOpen = canOpenBuyMenu();
     buyEntries_.clear();
 
@@ -293,6 +293,8 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_PRIMARY_SNIPER, "SNIPER RIFLE", 1, 1, hasPrimarySniper_);
     add(economy::ITEM_PRIMARY_RPG, "RPG", 1, 2, hasPrimaryRpg_);
     add(economy::ITEM_PRIMARY_GATLING, "GATLING GUN", 1, 3, hasPrimaryGatling_);
+    add(economy::ITEM_PRIMARY_FLAMETHROWER, "FLAMETHROWER", 1, 4,
+        hasPrimaryFlamethrower_);
 
     add(economy::ITEM_SIDEARM_PISTOL, "PISTOL", 2, 0, lastSidearm_ == PISTOL);
     add(economy::ITEM_SIDEARM_PRO_PISTOL, "PRO PISTOL", 2, 1, hasProPistol_);
@@ -319,7 +321,7 @@ void Game::buildBuyMenuEntries() {
     const float gridBottom = b.bottom - 44.0f;
     const float headerH = 22.0f;
     const float gapY = 8.0f;
-    const int maxRows = 4;
+    const int maxRows = 5;
     const float tileH = std::min(96.0f,
         ((gridBottom - gridTop) - headerH - (maxRows - 1) * gapY) / maxRows);
     for (BuyEntry& entry : buyEntries_) {
@@ -500,6 +502,14 @@ void Game::renderBuyMenuWeaponPreviews() {
                 addBox(worldCX - previewW * 0.24f, worldCY + 1.0f,
                        previewW * 0.22f, 24.0f, hazard);
                 break;
+            case 14: // flamethrower fallback silhouette
+                addBox(worldCX + 2.0f, worldCY + 4.0f,
+                       previewW * 0.62f, 5.0f, metal);
+                addBox(worldCX - previewW * 0.20f, worldCY - 1.0f,
+                       previewW * 0.22f, 14.0f, wood);
+                addBox(worldCX + previewW * 0.16f, worldCY - 3.0f,
+                       previewW * 0.26f, 13.0f, hazard);
+                break;
             default:
                 break;
         }
@@ -568,13 +578,17 @@ void Game::renderBuyMenu() {
     // behind it stay readable.
     quadAlpha(b.centerX(), b.centerY(), b.width(), b.height(), kBg, 0.38f);
 
-    const bool economic = isEconomyMode();
-    renderer.drawTextColored("BUY MENU", b.left + 26.0f, b.top + 12.0f, 0.80f, kGold);
+    const bool economic = isPaidMode();
+    const bool undeadShop = isUndeadMode();
+    renderer.drawTextColored(undeadShop ? "UNDEAD SUPPLY SHOP" : "BUY MENU",
+                             b.left + 26.0f, b.top + 12.0f, 0.80f, kGold);
     textRight(economic ? ("$" + std::to_string(money_)) : "FREE LOADOUT",
               b.right - 26.0f, b.top + 16.0f, 0.62f, kGreen);
 
     std::string info;
-    if (economic) {
+    if (undeadShop) {
+        info = "ORDERS ARE AIR-DROPPED NEAR YOU - STAY ALIVE UNTIL THEY LAND";
+    } else if (economic) {
         const bool buyOpen = canOpenBuyMenu();
         const float shownLeft = isRoundFrozen() ? (freezeTime_ - roundAge_)
                                                 : buyTimeLeft_;
@@ -592,6 +606,7 @@ void Game::renderBuyMenu() {
     else if (hasPrimarySniper_)  primaryId = static_cast<int>(SNIPER);
     else if (hasPrimaryRpg_)     primaryId = static_cast<int>(RPG);
     else if (hasPrimaryGatling_) primaryId = static_cast<int>(GATLING_GUN);
+    else if (hasPrimaryFlamethrower_) primaryId = static_cast<int>(FLAMETHROWER);
     const int sidearmId = (hasProPistol_ && lastSidearm_ == PRO_PISTOL)
                               ? static_cast<int>(PRO_PISTOL)
                               : static_cast<int>(PISTOL);
@@ -712,7 +727,7 @@ void Game::buildUpgradeEntries() {
     const uint32_t ammoMask = weapon_defs::ammoMaskForWeapon(weaponId);
     const uint8_t owned = weaponUpgradeMask(upgradeWeapon_);
     const bool hasWeapon = weaponOwned(upgradeWeapon_);
-    const bool economic = isEconomyMode();
+    const bool economic = isPaidMode();
     const bool buyOpen = canOpenBuyMenu();
 
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
@@ -1474,12 +1489,13 @@ void Game::openMapSelection() {
 }
 
 menu::Page Game::buildGameModeSettingsPage() {
-    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH", "BOMB DEFUSAL"};
+    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH",
+                                             "BOMB DEFUSAL", "UNDEAD"};
     static const char* const kFormatNames[] = {"FREE PLAY", "NORMAL", "SWIFT"};
 
     menu::Page page("NEW GAME", "CHOOSE THE GAME MODE");
     page.add(menu::separator("GAME MODE"));
-    page.add(menu::cycle("MODE", {kModeNames[0], kModeNames[1], kModeNames[2]},
+    page.add(menu::cycle("MODE", {kModeNames[0], kModeNames[1], kModeNames[2], kModeNames[3]},
                          static_cast<int>(currentGameMode),
                          [this](int index) {
                              currentGameMode = static_cast<GameMode>(index);
@@ -1536,7 +1552,8 @@ void Game::openMapSelectionPage() {
 }
 
 menu::Page Game::buildMapSelectionPage() {
-    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH", "BOMB DEFUSAL"};
+    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH",
+                                             "BOMB DEFUSAL", "UNDEAD"};
 
     menu::Page page("SELECT MAP", "CHOOSE A MAP");
     // Open match setups come first: they are the "join a friend" entries.
@@ -1546,7 +1563,7 @@ menu::Page Game::buildMapSelectionPage() {
         const LobbyView* lobby = findLobby(mapFiles[i]);
         if (!lobby || lobby->empty()) continue;
         anyLobby = true;
-        const int mode = std::max(0, std::min(2, lobby->gameMode));
+        const int mode = std::max(0, std::min(3, lobby->gameMode));
         const int format = std::max(0, std::min(2, lobby->matchFormat));
         const int botsA = lobby->botsTeamA;
         const int botsB = lobby->botsTeamB;
@@ -1595,7 +1612,7 @@ menu::Page Game::buildMapSelectionPage() {
     for (size_t i = 0; i < mapDisplayNames.size(); ++i) {
         const LobbyView* lobby = findLobby(mapFiles[i]);
         const bool hasLobby = lobby && !lobby->empty();
-        const int mode = hasLobby ? std::max(0, std::min(2, lobby->gameMode))
+        const int mode = hasLobby ? std::max(0, std::min(3, lobby->gameMode))
                                   : static_cast<int>(currentGameMode);
         const int format = hasLobby ? std::max(0, std::min(2, lobby->matchFormat))
                                     : static_cast<int>(matchFormat_);
@@ -1653,10 +1670,17 @@ void Game::startSelectedMap(const std::string& mapFile) {
 }
 
 void Game::startMatchNow(const std::string& mapFile) {
-    static const char* const kModeNames[] = {"Deathmatch", "Team Deathmatch", "Bomb Defusal"};
+    static const char* const kModeNames[] = {"Deathmatch", "Team Deathmatch",
+                                             "Bomb Defusal", "Undead"};
+    // Co-op / network undead is not implemented yet: never send the local
+    // survival mode to a dedicated server, fall back to deathmatch instead.
+    if (currentGameMode == UNDEAD && networkClient && networkClient->isConnected()) {
+        std::cerr << "Undead mode is offline-only for now; starting Deathmatch." << std::endl;
+        currentGameMode = DEATHMATCH;
+    }
     const int modeIndex = static_cast<int>(currentGameMode);
     std::cout << "Loading " << mapFile << " with game mode "
-              << kModeNames[(modeIndex >= 0 && modeIndex < 3) ? modeIndex : 0] << "..." << std::endl;
+              << kModeNames[(modeIndex >= 0 && modeIndex < 4) ? modeIndex : 0] << "..." << std::endl;
 
     // Tell the server (if any) and drop remote players from the old map.
     if (networkClient && networkClient->isConnected()) {
@@ -1716,7 +1740,8 @@ void Game::openTeamSetup() {
 }
 
 void Game::refreshTeamSetupRows() {
-    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH", "BOMB DEFUSAL"};
+    static const char* const kModeNames[] = {"DEATHMATCH", "TEAM DEATHMATCH",
+                                             "BOMB DEFUSAL", "UNDEAD"};
     static const char* const kFormatNames[] = {"FREE PLAY", "NORMAL", "SWIFT"};
 
     const bool online = isConnectedToServer();
@@ -1725,7 +1750,7 @@ void Game::refreshTeamSetupRows() {
         ? std::string("SELECT A MAP")
         : formatMapDisplayName(pendingMapFile_);
     const std::string subtitle = mapLabel + "   " +
-        kModeNames[static_cast<int>(currentGameMode) % 3] + "   " +
+        kModeNames[static_cast<int>(currentGameMode) % 4] + "   " +
         kFormatNames[static_cast<int>(matchFormat_) % 3];
     menu::Page page("MATCH SETUP", subtitle);
     const int previousSelection = teamMenu_.stack.selection();
@@ -1788,6 +1813,12 @@ void Game::refreshTeamSetupRows() {
         appendLobbyPlayers(page, lobby, localName, selfId, lobbyReady_, online);
     }
 
+    if (isUndeadMode()) {
+        page.add(menu::separator("UNDEAD"));
+        page.add(menu::info("HOSTILE FORCE",
+                            "ENDLESS WAVES - WALKERS, RUNNERS, BRUTES AND BOSSES",
+                            "Survive, earn money and order gear by cargo drop"));
+    } else {
     page.add(menu::separator("BOTS"));
     if (online) {
         const int pool = std::max(0, serverBotPool_);
@@ -1865,6 +1896,8 @@ void Game::refreshTeamSetupRows() {
                              "Per-bot aim accuracy (single player has no server cap)"));
     }
 
+    }
+
     page.add(menu::separator("ACTIONS"));
     page.add(menu::action("BACK", [this]() {
         openMapSelectionPage();
@@ -1914,7 +1947,8 @@ void Game::beginMatch() {
     }
 
     sendLobbySetup();
-    localBotsPending_ = (setupBotsTeamA() > 0 || setupBotsTeamB() > 0);
+    localBotsPending_ = !isUndeadMode() &&
+                        (setupBotsTeamA() > 0 || setupBotsTeamB() > 0);
     if (!localBotsPending_) stopLocalBots();
     startMatchNow(pendingMapFile_);
 }

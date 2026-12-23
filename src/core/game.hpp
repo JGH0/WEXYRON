@@ -40,6 +40,7 @@
 #include "../game/ammo.hpp"
 #include "../game/roles.hpp"
 #include "../game/weapon_defs.hpp"
+#include "../game/undead.hpp"
 #include "engine/audio_manager.hpp"
 
 class LocalBotHost;
@@ -83,6 +84,7 @@ public:
     friend class Mace;
     friend class LungeMine;
     friend class AntiPersonnelMine; ///< plants mines through Game::placeApMine
+    friend class Flamethrower;       ///< emits fuel jets through Game
     /**
      * @brief Construct a new Game object
      * 
@@ -237,6 +239,8 @@ public:
     void debugRunFrames(int frames);
     /// Audio smoke test: fire the held weapon and step a few frames.
     void debugShootAndStepForTest();
+    /// Fire the held weapon once without stepping (stream tests).
+    void debugShootForTest() { shoot(); }
     /// Number of sound effects currently playing (audio smoke test).
     int debugPlayingSoundCount() const;
     /// One frame of the current state with input routing but without drawing
@@ -335,7 +339,7 @@ public:
     }
     /// Switch the held weapon like pressing 1-5 (viewmodel screenshots/tests).
     void debugSelectWeaponForTest(int index) {
-        switchWeapon(static_cast<WeaponType>(index % 10));
+        switchWeapon(static_cast<WeaponType>(index % weapon_defs::kWeaponCount));
     }
     /// Resolve a number-key slot (0 primary, 1 sidearm, 2 melee, ...) for tests.
     void debugSelectWeaponSlotForTest(int slot) { selectWeaponSlot(slot); }
@@ -414,6 +418,49 @@ public:
         return wallThicknessBetween(from, to);
     }
     // ── Ammunition-effect tests ──────────────────────────────────────────────
+    /// Number of active flame puffs / burning ground patches (physics tests).
+    int debugActiveFlameProjectilesForTest() const {
+        int n = 0;
+        for (const Projectile& p : projectiles)
+            if (p.active && p.type == 9) ++n;
+        return n;
+    }
+    int debugActiveFirePatchesForTest() const {
+        int n = 0;
+        for (const FirePatch& patch : firePatches)
+            if (patch.active) ++n;
+        return n;
+    }
+    /// First active flame puff's position / velocity (physics assertions).
+    bool debugFirstFlameForTest(glm::vec3& position, glm::vec3& velocity) const {
+        for (const Projectile& p : projectiles) {
+            if (!p.active || p.type != 9) continue;
+            position = p.position;
+            velocity = p.velocity;
+            return true;
+        }
+        return false;
+    }
+    /// Spawn one flame puff directly (bypasses weapon cooldown) for tests.
+    bool debugSpawnFlameForTest(const glm::vec3& at, const glm::vec3& velocity,
+                                float lifetime = flamethrower::kParticleLifetime,
+                                float damageScale = 1.0f) {
+        if (!createProjectile(at, velocity, lifetime, 0u, 9, ammo::INCENDIARY))
+            return false;
+        const int slot = lastCreatedProjectile_;
+        if (slot < 0) return false;
+        projectiles[slot].flameLife = lifetime;
+        projectiles[slot].damageScale = damageScale;
+        projectiles[slot].radius = flamethrower::kStartRadius;
+        projectiles[slot].seed = 0.37f;
+        projectiles[slot].age = 0.0f;
+        projectiles[slot].hitMask = 0;
+        return true;
+    }
+    /// Spawn a burning ground patch directly for area-burn tests.
+    void debugSpawnFirePatchForTest(const glm::vec3& at, float radius = 1.0f) {
+        spawnFirePatch(at, radius);
+    }
     /// Fire a real projectile (bypasses weapon cooldowns) for effect tests.
     void debugSpawnProjectileForTest(const glm::vec3& at, const glm::vec3& velocity,
                                      int type, int ammoType, uint32_t owner = 0) {
@@ -462,6 +509,67 @@ public:
     /// Burn state of the local player (damage-over-time tests).
     float debugPlayerBurnForTest() const { return playerBurnTime_; }
     void debugSetPlayerHealthForTest(float health) { playerHealth = health; }
+    // ── Undead mode tests ───────────────────────────────────────────────────
+    int debugUndeadWaveForTest() const { return undeadWave_; }
+    bool debugUndeadWaveActiveForTest() const { return undeadWaveActive_; }
+    int debugUndeadSpawnsRemainingForTest() const { return undeadSpawnsRemaining_; }
+    int debugUndeadWaveTotalForTest() const { return undeadWaveTotal_; }
+    int debugUndeadAliveForTest() const {
+        int n = 0;
+        for (int i = 0; i < MAX_ENEMIES; ++i)
+            if (enemies[i].active && enemies[i].alive) ++n;
+        return n;
+    }
+    float debugUndeadIntermissionForTest() const { return undeadIntermission_; }
+    int debugEnemyKindForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return -1;
+        return static_cast<int>(enemies[index].undeadKind);
+    }
+    float debugEnemyMaxHealthForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
+        return enemies[index].maxHealth;
+    }
+    void debugSpawnUndeadForTest(int kind, const glm::vec3& at) {
+        spawnUndead(static_cast<undead::Kind>(kind), at);
+    }
+    void debugDamageEnemyForTest(int index, float damage) {
+        if (index < 0 || index >= MAX_ENEMIES || !enemies[index].active ||
+            !enemies[index].alive) return;
+        enemies[index].health -= damage;
+        enemies[index].anim.damage = 1.0f;
+        if (enemies[index].health <= 0.0f) killEnemy(enemies[index]);
+    }
+    void debugStartUndeadWaveForTest() { startUndeadWave(); }
+    void debugSetUndeadIntermissionForTest(float seconds) {
+        undeadIntermission_ = seconds;
+    }
+    int debugSupplyDropCountForTest() const {
+        int n = 0;
+        for (const SupplyDrop& drop : supplyDrops) if (drop.active) ++n;
+        return n;
+    }
+    bool debugSupplyDropLandedForTest(int index) const {
+        return index >= 0 && index < MAX_SUPPLY_DROPS && supplyDrops[index].active &&
+               supplyDrops[index].landed;
+    }
+    bool debugSupplyDropDeliveredForTest(int index) const {
+        return index >= 0 && index < MAX_SUPPLY_DROPS && supplyDrops[index].active &&
+               supplyDrops[index].delivered;
+    }
+    glm::vec3 debugSupplyDropPositionForTest(int index) const {
+        if (index < 0 || index >= MAX_SUPPLY_DROPS) return glm::vec3(0.0f);
+        return supplyDrops[index].position;
+    }
+    bool debugSupplyPlaneActiveForTest() const { return supplyPlane_.active; }
+    bool debugUndeadNavReadyForTest() const {
+        return undeadNav_ && undeadNav_->ready;
+    }
+    int debugUndeadNavNodeCountForTest() const {
+        return undeadNav_ ? static_cast<int>(undeadNav_->nodes.size()) : 0;
+    }
+    bool debugEnemyHasNavPathForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && !enemies[index].navPath.empty();
+    }
     void debugDamagePlayerWithAmmoForTest(float damage, int ammoType) {
         damagePlayer(damage, static_cast<ammo::Type>(ammoType));
     }
@@ -686,7 +794,8 @@ public:
     enum GameMode {
         DEATHMATCH,      ///< free-for-all deathmatch
         TEAM_VS_TEAM,    ///< team deathmatch: deathmatch rules with two teams
-        BOMB_DEFUSAL     ///< the only round-based mode
+        BOMB_DEFUSAL,    ///< the only round-based PvP mode
+        UNDEAD           ///< survival waves against undead (offline)
     };
 
     /// Match length / win-condition preset. Free play keeps the old endless
@@ -763,6 +872,7 @@ private:
     Rpg* rpg = nullptr;
     GatlingGun* gatlingGun = nullptr;
     AntiPersonnelMine* apMine = nullptr;
+    Flamethrower* flamethrower = nullptr;
 
     /// Sniper scope (held SCOPE binding, right mouse by default): zooms the
     /// camera and draws the scope overlay while the sniper is held.
@@ -850,7 +960,8 @@ private:
         RPG,             ///< primary: rocket launcher, explodes on impact
         GATLING_GUN,     ///< primary: rapid-fire minigun
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
-        SMOKE_GRENADE    ///< grenade slot: smoke screen (vision denial)
+        SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
+        FLAMETHROWER     ///< primary: continuous burning fuel jet
     };
     
     /// Current weapon
@@ -1156,7 +1267,7 @@ private:
         bool active;
         bool detonated; // Prevents double detonation
         uint32_t owner; // 0 = local player, other = remote player ID
-        int type; // 0=pistol bullet, 1=grenade, 2=flashbang, 3=shotgun pellet, 4=sniper, 5=rpg, 6=gatling, 7=ap mine
+        int type; // 0=pistol bullet, 1=grenade, 2=flashbang, 3=shotgun pellet, 4=sniper, 5=rpg, 6=gatling, 7=ap mine, 8=smoke, 9=flame puff
         ammo::Type ammoType = ammo::FMJ; ///< round profile used on impact
         /// Remaining wall-penetration power (see weapon_defs::wallPowerForShot).
         float wallPower = 0.0f;
@@ -1171,6 +1282,15 @@ private:
         /// A shrapnel fragment: it can hurt, but never fragments or burns
         /// again (otherwise one round would cascade into an explosion).
         bool isFragment = false;
+        /// Flame-puff state (type 9): age / total life, current radius, and a
+        /// deterministic turbulence seed. hitMask prevents one puff hitting
+        /// the same body every frame (enemy bits 0-9, remote bits 10-25,
+        /// local player bit 26).
+        float age = 0.0f;
+        float flameLife = 0.0f;
+        float radius = 0.0f;
+        float seed = 0.0f;
+        uint32_t hitMask = 0;
     };
     
     /// Bullet hole structure for wall impacts
@@ -1181,7 +1301,7 @@ private:
         float lifetime;
     };
 
-    /// Enemy structure for AI opponents (practice targets)
+    /// Enemy structure for AI opponents (practice targets / undead)
     struct Enemy {
         float x, y, z;  // feet position
         float health;
@@ -1195,7 +1315,36 @@ private:
         /// Incendiary damage-over-time left on this target.
         float burnTime = 0.0f;
         float burnDps = 0.0f;
+        /// Undead metadata (practice targets keep the defaults).
+        undead::Kind undeadKind = undead::WALKER;
+        float maxHealth = 50.0f;
+        float attackCooldown = 0.0f;
+        // Undead navigation + vertical motion state.
+        std::vector<glm::vec3> navPath;
+        int navIndex = 0;
+        glm::vec3 navGoal{0.0f};
+        float navRepathTimer = 0.0f;
+        float verticalVelocity = 0.0f;
     };
+
+    /// One node of the undead navigation grid. Nodes exist per walkable
+    /// surface level in each 1 m cell, so stairs, ramps and multi-storey
+    /// buildings are connected by real geometry tests.
+    struct UndeadNavNode {
+        glm::vec3 feet{0.0f};
+        std::vector<int> neighbors;
+    };
+    struct UndeadNav {
+        const Map* map = nullptr;
+        bool ready = false;
+        float cellSize = 1.0f;
+        glm::vec3 origin{0.0f};
+        int cellsX = 0;
+        int cellsZ = 0;
+        std::vector<UndeadNavNode> nodes;
+        std::vector<std::vector<int>> cellNodes;   ///< cell -> node indices
+    };
+    std::unique_ptr<UndeadNav> undeadNav_;
     
     /// Explosion structure for grenade effects
     struct Explosion {
@@ -1274,13 +1423,25 @@ private:
     };
     
     /// Maximum number of projectiles
-    static const int MAX_PROJECTILES = 50;
+    static const int MAX_PROJECTILES = 320;
     /// Maximum number of bullet holes
     static const int MAX_BULLET_HOLES = 100;
     /// Maximum number of enemies
     static const int MAX_ENEMIES = 10;
     /// Slot filled by the most recent spawnEnemy() call (tests).
     int lastSpawnedEnemy_ = -1;
+    /// Burning fuel pooled on the floor after a flame jet hits a surface.
+    struct FirePatch {
+        glm::vec3 position{0.0f};
+        float radius = 1.0f;
+        float age = 0.0f;
+        float lifetime = 3.8f;
+        float dps = 9.0f;
+        float seed = 0.0f;
+        bool active = false;
+    };
+    static const int MAX_FIRE_PATCHES = 32;
+    FirePatch firePatches[MAX_FIRE_PATCHES];
     /// Maximum number of explosions
     static const int MAX_EXPLOSIONS = 10;
     /// Maximum number of bomb sites
@@ -1320,6 +1481,43 @@ private:
     };
     static const int MAX_DROPPED_WEAPONS = 8;
     DroppedWeapon droppedWeapons[MAX_DROPPED_WEAPONS];
+
+    /// A purchased Undead order falling under a parachute. The crate drifts
+    /// with linear drag, lands on the floor and grants its payload once.
+    struct SupplyDrop {
+        enum PayloadKind : uint8_t { PAYLOAD_ITEM = 0, PAYLOAD_UPGRADE, PAYLOAD_AMMO };
+        bool active = false;
+        bool landed = false;
+        bool delivered = false;
+        glm::vec3 position{0.0f};   ///< crate centre (rests ~0.3 above floor)
+        glm::vec3 velocity{0.0f};
+        float life = 0.0f;          ///< seconds left after landing
+        PayloadKind payload = PAYLOAD_ITEM;
+        economy::Item item = economy::ITEM_NONE;
+        WeaponType weapon = PISTOL;
+        uint8_t upgrade = weapon_defs::UPG_NONE;
+    };
+    static const int MAX_SUPPLY_DROPS = 4;
+    SupplyDrop supplyDrops[MAX_SUPPLY_DROPS];
+
+    /// Simple cargo plane fly-by visual triggered when an order is placed.
+    struct SupplyPlane {
+        bool active = false;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float life = 0.0f;
+    };
+    SupplyPlane supplyPlane_;
+
+    /// Undead survival run state (offline).
+    int undeadWave_ = 0;
+    int undeadSpawnQueue_[undead::KIND_COUNT] = {0, 0, 0, 0};
+    int undeadSpawnsRemaining_ = 0;
+    int undeadWaveTotal_ = 0;
+    int undeadWaveKilled_ = 0;
+    float undeadSpawnTimer_ = 0.0f;
+    float undeadIntermission_ = undead::firstWaveDelaySeconds();
+    bool undeadWaveActive_ = false;
     /// Array of bomb sites
     BombSite bombSites[MAX_BOMB_SITES];
     /// Bomb for bomb defusal mode
@@ -1342,6 +1540,8 @@ private:
     /// Incendiary damage-over-time currently burning the local player.
     float playerBurnTime_ = 0.0f;
     float playerBurnDps_ = 0.0f;
+    /// Throttle repeated flame hit sounds while a stream is engulfing a body.
+    float flameHitSoundCooldown_ = 0.0f;
 
     // ── Match statistics (HUD) ─────────────────────────────────────────────
     /// Kills credited to the local player: practice bots plus remote players
@@ -1956,9 +2156,13 @@ private:
     /// One-shot guard: the match-start class board only opens once per map.
     bool roleSelectShownForMatch_ = false;
 
-    // ── Economy / buy menu (bomb defusal only; free elsewhere) ─────────────
+    // ── Economy / buy menu (paid in bomb defusal + undead) ──────────────────
     /// True when money, the buy phase and round loadouts are active.
     bool isEconomyMode() const { return economy::isEconomicMode(static_cast<int>(currentGameMode)); }
+    /// True when the current mode is the survival Undead mode.
+    bool isUndeadMode() const { return currentGameMode == UNDEAD; }
+    /// True when purchases cost money (Bomb Defusal and Undead).
+    bool isPaidMode() const { return isEconomyMode() || isUndeadMode(); }
     int money_ = economy::kStartingMoney;
     int armor_ = 0;                 ///< 0..100 kevlar vest
     bool defuseKit_ = false;
@@ -1968,6 +2172,7 @@ private:
     bool hasPrimarySniper_ = false;
     bool hasPrimaryRpg_ = false;
     bool hasPrimaryGatling_ = false;
+    bool hasPrimaryFlamethrower_ = false;
     bool hasHEGrenade_ = true;
     bool hasFlashbang_ = true;
     bool hasAPMine_ = false;
@@ -2044,7 +2249,7 @@ private:
     /// True when the ROLE SELECT setting is on (all modes have classes; only
     /// the team modes enforce one unique class per team).
     bool roleSelectionEnabled() const {
-        return gameSettings_.roleSelect;
+        return gameSettings_.roleSelect && !isUndeadMode();
     }
     /// Clear this round's picks so the menu opens with a fresh board.
     void resetRoleRound();
@@ -2299,8 +2504,12 @@ private:
     float ammoDamage(const Projectile& projectile, float zoneMultiplier) const;
     /// Spray fragments around a shrapnel / frangible impact. Damages other
     /// bodies in a forward cone and leaves a short visible fragment burst.
+    /// The directly hit enemy/remote index can be excluded so the primary
+    /// target does not take a second cone hit on top of the bullet damage.
     void applyFragmentationCone(Projectile& projectile, const glm::vec3& impact,
-                                const glm::vec3& direction);
+                                const glm::vec3& direction,
+                                int excludeEnemy = -1,
+                                int excludeRemote = -1);
     /// Apply or refresh an incendiary burn on a practice target.
     void applyBurnToEnemy(Enemy& enemy, float dps, float duration);
     /// Start a burn on the local player (incendiary rounds).
@@ -2313,6 +2522,23 @@ private:
     /// Age tracer markers and draw them as thin glowing beams.
     void updateTracerReveals(float deltaTime);
     void renderTracerReveals();
+
+    // ── Flamethrower ────────────────────────────────────────────────────────
+    /// Emit one fuel tick (main jet + secondary wisp) from the camera muzzle.
+    /// Returns true when at least one burning puff was created.
+    bool emitFlamethrowerJet(float spreadScale);
+    /// Advance one burning fuel puff: drag, buoyancy, turbulence, swept body
+    /// hits, wall/floor collisions and fuel pooling.
+    void updateFlameParticle(int index, float deltaTime);
+    /// Turn a surface impact into a short-lived ground fire patch, merging
+    /// with an existing nearby patch so a continuous stream does not stack
+    /// dozens of overlapping damage zones.
+    void spawnFirePatch(const glm::vec3& position, float radius);
+    /// Age ground fire, apply fire damage / burn refresh to bodies in it.
+    void updateFirePatches(float deltaTime);
+    /// Draw burning puffs / pooled ground fire with alpha-blended volumes.
+    void renderFlameProjectiles();
+    void renderFirePatches();
     
     /**
      * @brief Update flashbang effect
@@ -2394,6 +2620,41 @@ private:
      * @param position Spawn position
      */
     void spawnEnemy(const glm::vec3& position);
+    // ── Undead mode ────────────────────────────────────────────────────────
+    /// Spawn one typed undead actor with wave-scaled stats.
+    void spawnUndead(undead::Kind kind, const glm::vec3& position);
+    /// Pick an authored spawn point away from the player (falls back to a ring).
+    glm::vec3 pickUndeadSpawnPosition() const;
+    /// Reset the wave director for a fresh run (called from resetGame).
+    void resetUndeadRun();
+    /// Begin the next wave from undead::composition(wave).
+    void startUndeadWave();
+    /// Advance wave spawning / intermission / rewards and supply drops.
+    void updateUndeadMode(float deltaTime);
+    /// Undead movement + melee AI (called instead of practice-target movement).
+    void updateUndeadEnemies(float deltaTime);
+    /// Build / refresh the navigation graph when the map changes.
+    void ensureUndeadNavigation();
+    void buildUndeadNavigation();
+    /// Nearest node to a surface position (searching nearby cells).
+    int nearestUndeadNavNode(const glm::vec3& position, float maxHorizontal = 1.8f,
+                             float maxVertical = 2.6f) const;
+    /// A* path on the undead navigation graph. Output excludes the start node.
+    bool findUndeadPath(const glm::vec3& from, const glm::vec3& to,
+                        std::vector<glm::vec3>& outPath) const;
+    /// Move one undead body with oriented-map collision, step-up and slope follow.
+    void moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime);
+    /// True when the cargo drop can accept another order.
+    bool canQueueSupplyDrop() const;
+    /// Queue one paid cargo order (payload is applied when the crate lands).
+    bool queueSupplyDrop(SupplyDrop drop);
+    /// Validate an Undead shop order (returns false for owned/invalid items).
+    bool canOrderSupplyItem(economy::Item item) const;
+    bool canOrderSupplyAmmo(WeaponType weapon, economy::Item item) const;
+    /// Tick crates, parachute drag, landing delivery and the plane fly-by.
+    void updateSupplyDrops(float deltaTime);
+    /// Draw crates + parachutes + the cargo plane.
+    void renderSupplyDrops();
     /// Shared enemy death path: start the collapse animation, credit the kill
     /// and play the kill feedback.
     void killEnemy(Enemy& enemy);

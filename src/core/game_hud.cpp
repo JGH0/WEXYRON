@@ -182,22 +182,35 @@ void Game::renderFlashbangEffect() {
 }
 
 void Game::renderEnemies() {
+    const bool undeadMode = isUndeadMode();
     for (int i = 0; i < MAX_ENEMIES; i++) {
         // Dead bodies stay for the collapse animation (and a moment afterwards).
         if (!enemies[i].active) continue;
+        const undead::Kind kind = undead::validKind(static_cast<int>(enemies[i].undeadKind))
+                                      ? enemies[i].undeadKind
+                                      : undead::WALKER;
+        const undead::Def& enemyDef = undead::def(kind);
         // Practice targets use the same blocky body as remote players.
-        // Their health is 50, so it drives the :) -> :| -> :( face too.
+        // Their health is 50; undead use their own type's max health.
+        const float maxHealth = std::max(1.0f, enemies[i].maxHealth);
         const float healthPct = enemies[i].alive
-                                    ? glm::clamp(enemies[i].health / 50.0f, 0.0f, 1.0f)
+                                    ? glm::clamp(enemies[i].health / maxHealth, 0.0f, 1.0f)
                                     : 0.0f;
-        const glm::mat4 enemyRoot =
+        const glm::vec3 bodyColor = undeadMode
+                                        ? glm::vec3(enemyDef.r, enemyDef.g, enemyDef.b)
+                                        : glm::vec3(0.95f, 0.18f, 0.15f);
+        glm::mat4 enemyRoot =
             humanoid::rootTransform(glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
                                     enemies[i].yaw);
+        if (undeadMode) {
+            enemyRoot = enemyRoot *
+                        glm::scale(glm::mat4(1.0f), glm::vec3(enemyDef.scale));
+        }
         if (playerModel_ && enemyModelAnims[i].valid()) {
             posePlayerInstance(enemyModelAnims[i], enemies[i].anim);
             renderer.submitModel(playerModel_.get(), &enemyModelAnims[i], enemyRoot,
-                                 glm::vec3(0.95f, 0.18f, 0.15f));
-            if (enemies[i].alive) {
+                                 bodyColor);
+            if (enemies[i].alive && !undeadMode) {
                 renderActorWeapon(enemyRoot, enemyModelAnims[i], enemies[i].weaponId,
                                   enemies[i].yaw, enemies[i].pitch);
             }
@@ -205,8 +218,9 @@ void Game::renderEnemies() {
             humanoid::render(renderer,
                              glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
                              enemies[i].yaw,
-                             glm::vec3(0.95f, 0.18f, 0.15f),
-                             healthPct, enemies[i].anim, 0.0f, enemies[i].alive);
+                             bodyColor,
+                             healthPct, enemies[i].anim, 0.0f,
+                             enemies[i].alive && !undeadMode);
         }
     }
 }
@@ -517,14 +531,14 @@ void Game::renderGameHUD() {
     }
 
     // ── Economy / buy prompt (above the health panel) ───────────────────────
-    if (isEconomyMode() || armor_ > 0 || defuseKit_) {
+    if (isPaidMode() || armor_ > 0 || defuseKit_) {
         const float moneyW = 220.0f, moneyH = 30.0f;
         const float moneyX = left + 14.0f;
         const float moneyY = healthY - moneyH - 6.0f;
         panel(moneyX + moneyW * 0.5f, moneyY + moneyH * 0.5f, moneyW, moneyH, kPanel);
-        renderer.drawTextColored(isEconomyMode() ? "MONEY" : "LOADOUT",
+        renderer.drawTextColored(isPaidMode() ? "MONEY" : "LOADOUT",
                                  moneyX + 10.0f, moneyY + 5.0f, 0.32f, kLabel);
-        if (isEconomyMode()) {
+        if (isPaidMode()) {
             textRight("$" + std::to_string(money_), moneyX + moneyW - 10.0f,
                       moneyY + 2.0f, 0.55f, kGreen);
         } else {
@@ -540,11 +554,13 @@ void Game::renderGameHUD() {
         const float shownLeft = isRoundFrozen() ? (freezeTime_ - roundAge_)
                                                 : buyTimeLeft_;
         const int secondsLeft = static_cast<int>(std::max(0.0f, shownLeft) + 0.999f);
-        const std::string hint = isEconomyMode()
-            ? std::string(isRoundFrozen() ? "PRESS B TO BUY   FREEZE "
-                                          : "PRESS B TO BUY   ") +
-                  std::to_string(secondsLeft) + "S"
-            : "PRESS B TO BUY";
+        const std::string hint = isUndeadMode()
+            ? "PRESS B TO ORDER SUPPLY DROP"
+            : (isEconomyMode()
+                   ? std::string(isRoundFrozen() ? "PRESS B TO BUY   FREEZE "
+                                                 : "PRESS B TO BUY   ") +
+                         std::to_string(secondsLeft) + "S"
+                   : "PRESS B TO BUY");
         const float hintScale = 0.30f;
         const float hintW = renderer.getTextWidth(hint, hintScale);
         renderer.drawTextColored(hint, (left + right) * 0.5f - hintW * 0.5f,
@@ -552,15 +568,16 @@ void Game::renderGameHUD() {
     }
 
     // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-    static const char* const kWeaponNames[14] = {"PISTOL", "SHOTGUN", "SNIPER",
+    static const char* const kWeaponNames[15] = {"PISTOL", "SHOTGUN", "SNIPER",
                                                  "GRENADE", "FLASHBANG", "KNIFE",
                                                  "BATTLE AXE", "MACE", "LUNGE MINE",
                                                  "PRO PISTOL", "RPG",
                                                  "GATLING GUN", "AP MINE",
-                                                 "SMOKE"};
+                                                 "SMOKE", "FLAMETHROWER"};
     static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
                                                 "GRENADE", "FLASH"};
-    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0, 13);
+    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0,
+                                       weapon_defs::kWeaponCount - 1);
 
     // Three rows of two slots (the fifth slot sits alone in the last row).
     const float weaponW = 250.0f, weaponH = 152.0f;
@@ -591,12 +608,15 @@ void Game::renderGameHUD() {
     } else {
         ammoStr = "x" + std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
     }
-    renderer.drawTextColored("AMMO", weaponX + 12.0f, weaponY + 33.0f, 0.32f, kLabel);
+    const char* ammoLabel = currentWeapon == FLAMETHROWER ? "FUEL" : "AMMO";
+    renderer.drawTextColored(ammoLabel, weaponX + 12.0f, weaponY + 33.0f, 0.32f, kLabel);
     textRight(ammoStr, weaponX + weaponW - 12.0f, weaponY + 23.0f, 0.90f, kGold);
     // The loaded round type, only for firearms (melee / throwables ignore it).
     if (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL ||
         currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
         currentWeapon == RPG || currentWeapon == GATLING_GUN) {
+        // Flamethrower uses fuel rather than loaded round types, so it does
+        // not show an ammo stripe / round name.
         const ammo::Type loaded = currentWeaponInstance
                                       ? currentWeaponInstance->getAmmoType()
                                       : ammo::FMJ;
@@ -624,7 +644,8 @@ void Game::renderGameHUD() {
     // cycles between the owned primaries).
     const int selectedSlot =
         (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
-         currentWeapon == RPG || currentWeapon == GATLING_GUN) ? 0 :
+         currentWeapon == RPG || currentWeapon == GATLING_GUN ||
+         currentWeapon == FLAMETHROWER) ? 0 :
         (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
         isMeleeWeapon(currentWeapon) ? 2 :
         (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
@@ -635,7 +656,8 @@ void Game::renderGameHUD() {
         const float slotY = weaponY + 68.0f + static_cast<float>(i / 2) * 20.0f;
         const bool selected = (i == selectedSlot);
         const bool owned =
-            (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ || hasPrimaryGatling_) :
+            (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ ||
+                        hasPrimaryGatling_ || hasPrimaryFlamethrower_) :
             (i == 1) ? true :
             (i == 2) ? true :
             (i == 3) ? (hasHEGrenade_ || hasFlashbang_ || hasAPMine_ || hasSmokeGrenade_) : hasFlashbang_;
@@ -670,7 +692,8 @@ void Game::renderGameHUD() {
                              statsY + 22.0f, 0.75f, kRed);
 
     // ── Round details (top-centre) ──────────────────────────────────────────
-    const bool roundBased = (currentGameMode == BOMB_DEFUSAL);
+    const bool undeadMode = isUndeadMode();
+    const bool roundBased = (currentGameMode == BOMB_DEFUSAL) || undeadMode;
     const float roundW = 270.0f, roundH = 72.0f;
     const float roundX = (left + right) * 0.5f - roundW * 0.5f;
     const float roundY = top + 12.0f;
@@ -683,7 +706,29 @@ void Game::renderGameHUD() {
     std::string detail;
     glm::vec3 timerColor(1.0f);
 
-    if (roundBased) {
+    if (undeadMode) {
+        const int waveShown = std::max(1, undeadWave_);
+        header = "UNDEAD  -  WAVE " + std::to_string(waveShown);
+        int alive = 0;
+        for (int i = 0; i < MAX_ENEMIES; ++i)
+            if (enemies[i].active && enemies[i].alive) ++alive;
+        if (undeadWaveActive_) {
+            const int leftToSpawn = undeadSpawnsRemaining_;
+            const int hostiles = alive + leftToSpawn;
+            timerText = std::to_string(hostiles) + " HOSTILE" +
+                        (hostiles == 1 ? "" : "S");
+            timerColor = hostiles <= 3 ? kRed : kGold;
+            detail = leftToSpawn > 0 ? "THE HORDE IS ARRIVING"
+                                     : "CLEAR THE WAVE";
+        } else {
+            const int secs = static_cast<int>(
+                std::ceil(std::max(0.0f, undeadIntermission_)));
+            timerText = "WAVE " + std::to_string(waveShown + 1) + " IN " +
+                        std::to_string(secs) + "S";
+            timerColor = kGold;
+            detail = "ORDER GEAR  -  PRESS B";
+        }
+    } else if (roundBased) {
         header = "ROUND " + std::to_string(roundNumber_);
 
         if (bombDefusalMode && bomb.planted && !bomb.defused && bomb.active) {
@@ -751,6 +796,19 @@ void Game::renderGameHUD() {
     renderer.drawTextCenteredColored(detail, roundX + roundW * 0.5f,
                                      roundY + 50.0f, 0.34f, kLabel,
                                      roundW - 20.0f);
+
+    if (undeadMode) {
+        int drops = 0;
+        for (const SupplyDrop& drop : supplyDrops)
+            if (drop.active && !drop.delivered) ++drops;
+        if (drops > 0) {
+            const std::string dropText = "CARGO DROP INBOUND  x" +
+                                         std::to_string(drops);
+            renderer.drawTextCenteredColored(dropText, roundX + roundW * 0.5f,
+                                             roundY + roundH + 8.0f, 0.30f,
+                                             kGreen, roundW - 20.0f);
+        }
+    }
 
     // ── Match result overlay ────────────────────────────────────────────────
     if (matchOver_) {
@@ -1070,6 +1128,20 @@ void Game::renderWeaponViewmodel() {
                 }
                 break;
             }
+            case FLAMETHROWER: {
+                // A short bright burn at the nozzle while the jet is flowing.
+                if (weaponRecoil_ > 0.035f) {
+                    const float pulse = 0.75f + 0.25f * std::sin(
+                        weaponBobTime_ * 18.0f + static_cast<float>(std::rand() % 100));
+                    add(glm::vec3(0.0f, 0.025f, -0.94f),
+                        glm::vec3(0.085f * pulse, 0.085f * pulse, 0.30f),
+                        glm::vec3(1.0f, 0.42f, 0.06f));
+                    add(glm::vec3(0.0f, 0.025f, -1.02f),
+                        glm::vec3(0.045f, 0.045f, 0.16f),
+                        glm::vec3(1.0f, 0.88f, 0.45f));
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -1314,6 +1386,44 @@ void Game::renderWeaponViewmodel() {
             if (weaponRecoil_ > 0.30f) {
                 add(hub + glm::vec3(0.0f, 0.0f, -0.22f),
                     glm::vec3(0.10f, 0.10f, 0.10f), glm::vec3(1.0f, 0.72f, 0.16f));
+            }
+            break;
+        }
+        case FLAMETHROWER: {
+            const glm::vec3 steel(0.40f, 0.42f, 0.45f);
+            const glm::vec3 dark(0.14f, 0.15f, 0.16f);
+            const glm::vec3 tankRed(0.42f, 0.13f, 0.09f);
+            const glm::vec3 tankGreen(0.17f, 0.27f, 0.16f);
+            // Long projector tube, flared nozzle and heat-shield rings.
+            add(glm::vec3(0.0f, 0.020f, -0.42f), glm::vec3(0.060f, 0.060f, 0.64f), dark);
+            add(glm::vec3(0.0f, 0.020f, -0.77f), glm::vec3(0.100f, 0.100f, 0.10f), steel);
+            add(glm::vec3(0.0f, 0.020f, -0.84f), glm::vec3(0.050f, 0.050f, 0.07f), dark);
+            for (float z : {-0.30f, -0.43f, -0.56f}) {
+                add(glm::vec3(0.0f, 0.020f, z), glm::vec3(0.082f, 0.082f, 0.030f), steel);
+            }
+            // Receiver and pistol grip.
+            add(glm::vec3(0.0f, -0.010f, 0.020f), glm::vec3(0.140f, 0.130f, 0.24f), dark);
+            add(glm::vec3(0.0f, -0.120f, 0.035f), glm::vec3(0.070f, 0.180f, 0.090f),
+                dark, glm::vec3(-12.0f, 0.0f, 0.0f));
+            // Twin pressurized fuel tanks with metal straps (visible behind
+            // the receiver on both sides of the projector).
+            add(glm::vec3(-0.105f, -0.055f, 0.090f), glm::vec3(0.110f, 0.250f, 0.220f), tankRed);
+            add(glm::vec3( 0.105f, -0.055f, 0.090f), glm::vec3(0.110f, 0.250f, 0.220f), tankGreen);
+            for (float y : {-0.125f, 0.015f}) {
+                add(glm::vec3(-0.105f, y, 0.090f), glm::vec3(0.122f, 0.030f, 0.232f), steel);
+                add(glm::vec3( 0.105f, y, 0.090f), glm::vec3(0.122f, 0.030f, 0.232f), steel);
+            }
+            // Fuel hose looping under the barrel, carry handle and pilot light.
+            add(glm::vec3(0.0f, -0.095f, -0.080f), glm::vec3(0.045f, 0.045f, 0.34f), dark);
+            add(glm::vec3(0.0f, 0.100f, -0.16f), glm::vec3(0.060f, 0.035f, 0.20f), dark);
+            add(glm::vec3(0.0f, 0.020f, -0.885f), glm::vec3(0.030f, 0.030f, 0.03f),
+                glm::vec3(1.0f, 0.55f, 0.12f));
+            addHands(true);
+            if (weaponRecoil_ > 0.035f) {
+                add(glm::vec3(0.0f, 0.020f, -0.93f), glm::vec3(0.10f, 0.10f, 0.22f),
+                    glm::vec3(1.0f, 0.42f, 0.06f));
+                add(glm::vec3(0.0f, 0.020f, -1.02f), glm::vec3(0.045f, 0.045f, 0.14f),
+                    glm::vec3(1.0f, 0.88f, 0.45f));
             }
             break;
         }

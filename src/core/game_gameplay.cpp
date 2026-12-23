@@ -611,6 +611,12 @@ void Game::clearBots() {
     for (int i = 0; i < MAX_ENEMIES; i++) {
         enemies[i].active = false;
         enemies[i].alive  = false;
+        enemies[i].undeadKind = undead::WALKER;
+        enemies[i].maxHealth = 50.0f;
+        enemies[i].attackCooldown = 0.0f;
+        enemies[i].navPath.clear();
+        enemies[i].navIndex = 0;
+        enemies[i].verticalVelocity = 0.0f;
     }
     activeEnemies = 0;
 }
@@ -867,11 +873,16 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             projectiles[i].isFragment = false;
             projectiles[i].isMine = false;
             projectiles[i].armTimer = 0.0f;
+            projectiles[i].age = 0.0f;
+            projectiles[i].flameLife = (type == 9) ? lifetime : 0.0f;
+            projectiles[i].radius = (type == 9) ? flamethrower::kStartRadius : 0.0f;
+            projectiles[i].seed = static_cast<float>(std::rand() % 1000) / 1000.0f;
+            projectiles[i].hitMask = 0;
 
             // Tracer rounds leave a bright reveal where the shot came from.
             // Only other actors' tracers are revealed: the local player does
             // not need a marker for their own muzzle.
-            if (ammo::tracer(projectiles[i].ammoType) && owner != 0) {
+            if (type != 9 && ammo::tracer(projectiles[i].ammoType) && owner != 0) {
                 uint8_t tracerTeam = 0xFF;
                 for (const RemotePlayer& remote : remotePlayers) {
                     if (remote.active && remote.id == owner) {
@@ -942,6 +953,7 @@ void Game::shoot() {
                  currentWeapon == BATTLE_AXE ||
                  currentWeapon == MACE)         kick = 0.12f;
         else if (currentWeapon == LUNGE_MINE)   kick = 0.45f;
+        else if (currentWeapon == FLAMETHROWER) kick = 0.06f;  // continuous stream
         else if (currentWeapon == GRENADE ||
                  currentWeapon == FLASHBANG ||
                  currentWeapon == SMOKE_GRENADE)    kick = 0.25f;
@@ -1053,24 +1065,30 @@ void Game::switchWeapon(WeaponType weapon) {
             std::cout << "Switched to Smoke Grenade! Count: "
                       << (infiniteAmmoMode ? "∞" : std::to_string(smokeGrenadeCount)) << std::endl;
             break;
+        case FLAMETHROWER:
+            currentWeaponInstance = flamethrower;
+            std::cout << "Switched to Flamethrower! Fuel: "
+                      << (infiniteAmmoMode ? "∞" : std::to_string(flamethrower->getAmmo()))
+                      << std::endl;
+            break;
     }
 }
 
 void Game::cycleWeapon(int direction) {
     // Mouse-wheel order: pistol, primaries, melee group, throwables. Weapons
     // the current loadout does not own are skipped.
-    static const WeaponType kOrder[14] = {
+    static const WeaponType kOrder[15] = {
         PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER, KNIFE, BATTLE_AXE, MACE,
         LUNGE_MINE, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE,
-        SMOKE_GRENADE
+        SMOKE_GRENADE, FLAMETHROWER
     };
     int index = 0;
-    for (int i = 0; i < 14; ++i) {
+    for (int i = 0; i < 15; ++i) {
         if (kOrder[i] == currentWeapon) { index = i; break; }
     }
     const int step = direction >= 0 ? 1 : -1;
-    for (int offset = 1; offset <= 14; ++offset) {
-        const int candidate = ((index + step * offset) % 14 + 14) % 14;
+    for (int offset = 1; offset <= 15; ++offset) {
+        const int candidate = ((index + step * offset) % 15 + 15) % 15;
         if (kOrder[candidate] == currentWeapon) continue;
         if (!weaponOwned(kOrder[candidate])) continue;
         switchWeapon(kOrder[candidate]);
@@ -1123,6 +1141,7 @@ void Game::selectWeaponSlot(int slot) {
             else if (hasPrimarySniper_)  switchWeapon(SNIPER);
             else if (hasPrimaryRpg_)     switchWeapon(RPG);
             else if (hasPrimaryGatling_) switchWeapon(GATLING_GUN);
+            else if (hasPrimaryFlamethrower_) switchWeapon(FLAMETHROWER);
             else                         playDryFire();
             break;
         case Weapon::SLOT_SIDEARM:
@@ -1192,10 +1211,13 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
         return;
     }
 
-    // Legacy practice targets (only present on maps that spawn them).
+    // Legacy practice targets (only present on maps that spawn them) / undead.
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         if (!enemies[i].active || !enemies[i].alive) continue;
-        const glm::vec3 chest(enemies[i].x, enemies[i].y + 0.9f, enemies[i].z);
+        const float scale = isUndeadMode()
+                                ? undead::def(enemies[i].undeadKind).scale
+                                : 1.0f;
+        const glm::vec3 chest(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (!facing(chest)) continue;
         enemies[i].health -= damage;
         enemies[i].anim.damage = 1.0f;
@@ -1259,10 +1281,14 @@ void Game::lungeMineAttack() {
         remote.anim.damage = 1.0f;
     }
 
-    // Legacy practice targets.
+    // Legacy practice targets / undead.
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         if (!enemies[i].active || !enemies[i].alive) continue;
-        if (!inBlast(glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z), 0)) continue;
+        const float scale = isUndeadMode()
+                                ? undead::def(enemies[i].undeadKind).scale
+                                : 1.0f;
+        const glm::vec3 centre(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
+        if (glm::length(centre - blast) >= kBlastRadius) continue;
         enemies[i].health -= kBlastDamage;
         enemies[i].anim.damage = 1.0f;
         if (enemies[i].health <= 0.0f) killEnemy(enemies[i]);
@@ -1579,6 +1605,7 @@ void Game::dropWeapon() {
         case SNIPER:       hasPrimarySniper_ = false; break;
         case RPG:          hasPrimaryRpg_ = false; break;
         case GATLING_GUN:  hasPrimaryGatling_ = false; break;
+        case FLAMETHROWER: hasPrimaryFlamethrower_ = false; break;
         case PRO_PISTOL:   hasProPistol_ = false; break;
         default: return;   // never drop the starter pistol
     }
@@ -1616,13 +1643,20 @@ void Game::pickupWeapon() {
     // Grant it back into the loadout (one primary / one sidearm slot).
     switch (best->weapon) {
         case PUMP_SHOTGUN: hasPrimaryShotgun_ = true; hasPrimarySniper_ = false;
-                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false; break;
+                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false;
+                           hasPrimaryFlamethrower_ = false; break;
         case SNIPER:       hasPrimarySniper_ = true;  hasPrimaryShotgun_ = false;
-                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false; break;
+                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false;
+                           hasPrimaryFlamethrower_ = false; break;
         case RPG:          hasPrimaryRpg_ = true;     hasPrimaryShotgun_ = false;
-                           hasPrimarySniper_ = false;  hasPrimaryGatling_ = false; break;
+                           hasPrimarySniper_ = false;  hasPrimaryGatling_ = false;
+                           hasPrimaryFlamethrower_ = false; break;
         case GATLING_GUN:  hasPrimaryGatling_ = true; hasPrimaryShotgun_ = false;
-                           hasPrimarySniper_ = false;  hasPrimaryRpg_ = false; break;
+                           hasPrimarySniper_ = false;  hasPrimaryRpg_ = false;
+                           hasPrimaryFlamethrower_ = false; break;
+        case FLAMETHROWER: hasPrimaryFlamethrower_ = true;
+                           hasPrimaryShotgun_ = false; hasPrimarySniper_ = false;
+                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false; break;
         case PRO_PISTOL:   hasProPistol_ = true; break;
         default: break;
     }
@@ -1702,7 +1736,14 @@ void Game::updateProjectiles(float deltaTime) {
     static glm::vec3 prevGrenadePositions[MAX_PROJECTILES];
     
     for (int i = 0; i < MAX_PROJECTILES; i++) {
-        if (projectiles[i].active) {
+        if (!projectiles[i].active) continue;
+        // Flamethrower fuel puffs use their own fluid physics (drag,
+        // buoyancy, turbulence, ground pooling) and resolve their own hits.
+        if (projectiles[i].type == 9) {
+            updateFlameParticle(i, deltaTime);
+            continue;
+        }
+        {
             // Store position before update
             glm::vec3 prevPos = projectiles[i].position;
             
@@ -1934,6 +1975,13 @@ void Game::updateProjectiles(float deltaTime) {
                                       projectiles[i].type == 6;
 
                 if (isBullet) {
+                    // Fragmentation rounds shatter on cover too: the cone is
+                    // sprayed from the impact before this round is retired.
+                    if (!projectiles[i].isFragment) {
+                        applyFragmentationCone(projectiles[i],
+                                               projectiles[i].position,
+                                               projectiles[i].velocity);
+                    }
                     // Bullets: simple impact, no bounce, no explosion
                     playSoundEffect("bullet_impact", projectiles[i].position, 0.6f);
                     createBulletHole(projectiles[i].position, glm::vec3(0.0f, 1.0f, 0.0f)); // Default normal up
@@ -1986,6 +2034,382 @@ void Game::updateProjectiles(float deltaTime) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Flamethrower simulation
+// ---------------------------------------------------------------------------
+
+bool Game::emitFlamethrowerJet(float spreadScale) {
+    const glm::vec3 forward = glm::length(camera.Front) > 0.0001f
+                                  ? glm::normalize(camera.Front)
+                                  : glm::vec3(0.0f, 0.0f, -1.0f);
+    glm::vec3 right = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (glm::length(right) < 0.0001f) right = camera.Right;
+    if (glm::length(right) < 0.0001f) right = glm::vec3(1.0f, 0.0f, 0.0f);
+    right = glm::normalize(right);
+    const glm::vec3 up = glm::normalize(glm::cross(right, forward));
+
+    // Desired nozzle position. Pull it back to the camera if a wall is closer
+    // than the muzzle offset, so firing while hugging cover cannot spawn the
+    // fuel jet behind the wall.
+    glm::vec3 origin = camera.Position +
+        forward * flamethrower::kMuzzleForward +
+        right * flamethrower::kMuzzleRight -
+        up * flamethrower::kMuzzleDown;
+    if (currentMap) {
+        const glm::vec3 seg = origin - camera.Position;
+        const float len = glm::length(seg);
+        if (len > 0.001f) {
+            const glm::vec3 dir = seg / len;
+            float nearest = len;
+            for (const MapBlock& block : currentMap->getBlocks()) {
+                if (!block.solid) continue;
+                const MapBlockRayHit hit =
+                    intersectMapBlockRay(block, camera.Position, dir, len);
+                if (hit.hit && hit.distance < nearest) nearest = hit.distance;
+            }
+            if (nearest < len) {
+                origin = camera.Position +
+                         forward * std::max(0.0f, nearest - 0.04f);
+            }
+        }
+    }
+
+    const float control = effectiveWeaponControl();
+    const float controlSpread = 1.0f + (1.0f - control) * 1.5f;
+    bool spawned = false;
+    for (int puff = 0; puff < flamethrower::kPuffsPerEmission; ++puff) {
+        const bool wisp = puff > 0;
+        const float angle = static_cast<float>(std::rand()) /
+                            static_cast<float>(RAND_MAX) * 6.2831853f;
+        const float radial = std::sqrt(static_cast<float>(std::rand()) /
+                                       static_cast<float>(RAND_MAX));
+        const float tanSpread = std::tan(
+            flamethrower::kSpread *
+            std::max(0.15f, spreadScale) * controlSpread *
+            (wisp ? 1.22f : 1.0f)) * radial;
+        const glm::vec3 dir = glm::normalize(
+            forward + right * (std::cos(angle) * tanSpread) +
+            up * (std::sin(angle) * tanSpread));
+        const float jitter =
+            1.0f + (static_cast<float>(std::rand()) /
+                    static_cast<float>(RAND_MAX) * 2.0f - 1.0f) *
+                       flamethrower::kSpeedJitter;
+        const float speed = flamethrower::kInitialSpeed * jitter *
+                            (wisp ? 0.92f : 1.0f);
+        const float lifetime =
+            flamethrower::kParticleLifetime *
+            (1.0f + (static_cast<float>(std::rand()) /
+                     static_cast<float>(RAND_MAX) * 2.0f - 1.0f) *
+                        flamethrower::kLifetimeJitter);
+        if (createProjectile(origin, dir * speed, lifetime, 0u, 9,
+                             ammo::INCENDIARY)) {
+            const int slot = lastCreatedProjectile_;
+            if (slot >= 0) {
+                projectiles[slot].flameLife = lifetime;
+                projectiles[slot].radius = flamethrower::kStartRadius;
+                projectiles[slot].damageScale =
+                    wisp ? flamethrower::kWispDamageScale : 1.0f;
+                projectiles[slot].seed =
+                    static_cast<float>(std::rand()) /
+                    static_cast<float>(RAND_MAX);
+            }
+            spawned = true;
+        }
+    }
+    return spawned;
+}
+
+void Game::spawnFirePatch(const glm::vec3& position, float radius) {
+    radius = glm::clamp(radius, 0.45f, 2.4f);
+    const float floorY = position.y + 0.025f;
+
+    // Merge into an existing nearby fire on the same floor level: a steady
+    // stream keeps one fire alive instead of stacking overlapping DPS zones.
+    FirePatch* merge = nullptr;
+    float mergeDistance = 1.0e9f;
+    for (FirePatch& patch : firePatches) {
+        if (!patch.active) continue;
+        if (std::abs(patch.position.y - floorY) > 0.65f) continue;
+        const float dx = patch.position.x - position.x;
+        const float dz = patch.position.z - position.z;
+        const float d = std::sqrt(dx * dx + dz * dz);
+        const float limit = std::max(0.70f, patch.radius * 0.95f);
+        if (d > limit || d >= mergeDistance) continue;
+        mergeDistance = d;
+        merge = &patch;
+    }
+    if (merge) {
+        merge->position.x += (position.x - merge->position.x) * 0.25f;
+        merge->position.z += (position.z - merge->position.z) * 0.25f;
+        merge->position.y = floorY;
+        merge->radius = std::min(1.65f, std::max(merge->radius, radius));
+        merge->age = std::min(merge->age, 0.35f);
+        merge->lifetime = std::max(merge->lifetime,
+                                   merge->age + flamethrower::kPatchLifetime * 0.9f);
+        merge->dps = std::max(merge->dps, flamethrower::kPatchDps);
+        return;
+    }
+
+    FirePatch* slot = nullptr;
+    for (FirePatch& patch : firePatches) {
+        if (!patch.active) { slot = &patch; break; }
+    }
+    if (!slot) {
+        // Recycle the patch closest to burning out.
+        slot = &firePatches[0];
+        float bestRemaining = 1.0e9f;
+        for (FirePatch& patch : firePatches) {
+            const float remaining = patch.lifetime - patch.age;
+            if (remaining < bestRemaining) {
+                bestRemaining = remaining;
+                slot = &patch;
+            }
+        }
+    }
+
+    slot->position = glm::vec3(position.x, floorY, position.z);
+    slot->radius = radius;
+    slot->age = 0.0f;
+    slot->lifetime = flamethrower::kPatchLifetime *
+                     (0.88f + static_cast<float>(std::rand()) /
+                                  static_cast<float>(RAND_MAX) * 0.24f);
+    slot->dps = flamethrower::kPatchDps;
+    const float s = std::sin(position.x * 12.9898f + position.z * 78.233f) *
+                    43758.5453f;
+    slot->seed = s - std::floor(s);
+    slot->active = true;
+}
+
+void Game::updateFlameParticle(int index, float deltaTime) {
+    Projectile& p = projectiles[index];
+    if (!p.active) return;
+
+    const float dt = std::max(0.0f, std::min(deltaTime, 0.05f));
+    const glm::vec3 prevPos = p.position;
+    p.age += dt;
+    p.lifetime -= deltaTime;
+
+    const float life = std::max(0.01f, p.flameLife);
+    if (p.lifetime <= 0.0f || p.age >= life) {
+        p.active = false;
+        if (activeProjectiles > 0) --activeProjectiles;
+        return;
+    }
+
+    const float t = glm::clamp(p.age / life, 0.0f, 1.0f);
+    p.radius = glm::mix(flamethrower::kStartRadius,
+                        flamethrower::kEndRadius, std::sqrt(t));
+    const float heat = glm::clamp(
+        (p.age - flamethrower::kIgnitionDelay) / flamethrower::kHeatRamp,
+        0.0f, 1.0f) * (1.0f - 0.35f * t);
+
+    // Aerodynamic drag (linear + quadratic) acts opposite the velocity. This
+    // brakes the jet quickly, letting the hot gas linger and rise instead of
+    // flying like a bullet.
+    float speed = glm::length(p.velocity);
+    if (speed > 0.0001f) {
+        const glm::vec3 dir = p.velocity / speed;
+        const float dragAccel =
+            flamethrower::kDragLinear * speed +
+            flamethrower::kDragQuadratic * speed * speed;
+        speed = std::max(0.0f, speed - dragAccel * dt);
+        p.velocity = dir * speed;
+    }
+
+    // Hot combustion gas is buoyant; the unignited first few centimetres of
+    // fuel still fall a little under gravity. Turbulence billows the plume.
+    const float phase = p.seed * 6.2831853f;
+    p.velocity.y += (flamethrower::kBuoyancy * heat -
+                     0.6f * (1.0f - heat)) * dt;
+    const float churn = flamethrower::kTurbulence * (1.0f - 0.35f * t);
+    p.velocity.x += std::sin(p.age * 9.0f + phase) * churn * dt;
+    p.velocity.z += std::cos(p.age * 7.5f + phase * 1.7f) * churn * dt;
+    p.velocity.y += std::sin(p.age * 11.0f + phase * 0.6f) * churn * 0.45f * dt;
+
+    p.position += p.velocity * dt;
+    const float stepLength = glm::length(p.position - prevPos);
+    p.distanceTravelled += stepLength;
+    const float energy = glm::clamp(1.0f - 0.55f * t, 0.35f, 1.0f);
+    const float hitRadius = 0.12f + (p.radius - flamethrower::kStartRadius) * 0.65f;
+
+    // World bounds: a puff that leaves the map simply burns out.
+    const glm::vec3 mapHalf = currentMap ? currentMap->getDimensions() * 0.5f
+                                         : glm::vec3(50.0f);
+    const float boundX = mapHalf.x + 2.0f;
+    const float boundZ = mapHalf.z + 2.0f;
+    const float maxY = std::max(20.0f, mapHalf.y * 2.0f + 5.0f);
+    if (p.position.y <= -10.0f || p.position.y > maxY ||
+        std::abs(p.position.x) > boundX || std::abs(p.position.z) > boundZ) {
+        p.active = false;
+        if (activeProjectiles > 0) --activeProjectiles;
+        return;
+    }
+
+    // Swept body contacts. Each puff can hurt a given body once; the stream
+    // as a whole keeps dealing damage as new puffs arrive.
+    if (p.owner == 0) {
+        for (int i = 0; i < MAX_ENEMIES; ++i) {
+            const uint32_t bit = 1u << i;
+            if (p.hitMask & bit) continue;
+            Enemy& enemy = enemies[i];
+            if (!enemy.active || !enemy.alive) continue;
+            const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+            const ProjectileSweepHit hit =
+                sweepProjectileAgainstBody(prevPos, p.position, feet, hitRadius);
+            if (!hit.hit) continue;
+            if (projectileWallBetween(p, prevPos, hit.point)) continue;
+            p.hitMask |= bit;
+
+            const float damage = flamethrower::kDirectDamage * p.damageScale * energy;
+            enemy.health -= damage;
+            enemy.anim.damage = 1.0f;
+            applyBurnToEnemy(enemy, flamethrower::kBurnDps * p.damageScale,
+                             flamethrower::kBurnDuration);
+            if (flameHitSoundCooldown_ <= 0.0f) {
+                playSoundEffect("hit_flesh", hit.point, 0.45f, 0.92f);
+                playUiSound("hitmarker");
+                flameHitSoundCooldown_ = 0.09f;
+            }
+            if (enemy.health <= 0.0f) killEnemy(enemy);
+        }
+
+        // Networked bodies / offline bots.
+        for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+            const uint32_t bit = 1u << (10 + i);
+            if (p.hitMask & bit) continue;
+            RemotePlayer& remote = remotePlayers[i];
+            if (!remote.active || remote.isDead) continue;
+            if (networkClient && remote.id == networkClient->getClientId()) continue;
+            const ProjectileSweepHit hit = sweepProjectileAgainstStanceBody(
+                prevPos, p.position, remote.position, remote.yaw, hitRadius,
+                remote.stance);
+            if (!hit.hit) continue;
+            if (projectileWallBetween(p, prevPos, hit.point)) continue;
+            p.hitMask |= bit;
+
+            const float damage = flamethrower::kDirectDamage * p.damageScale * energy;
+            if (networkClient && networkClient->isConnected()) {
+                const uint16_t packetDamage = static_cast<uint16_t>(
+                    std::max(1.0f, std::round(damage)));
+                networkClient->sendPlayerDamage(
+                    remote.id, packetDamage, 9,
+                    static_cast<uint8_t>(ammo::INCENDIARY));
+                PvpRemote& book = pvpRemotes_[i];
+                book.lastHitTime = static_cast<float>(glfwGetTime());
+                book.health = std::max(0.0f, book.health - damage);
+                book.damageSent += static_cast<int>(packetDamage);
+                book.pending = true;
+                book.sentAt = std::chrono::steady_clock::now();
+            } else {
+                damageLocalBot(remote.id, damage);
+            }
+            RemoteBurn& burn = remoteBurns_[i];
+            burn.time = std::max(burn.time, flamethrower::kBurnDuration);
+            burn.dps = std::max(burn.dps,
+                                flamethrower::kBurnDps * p.damageScale);
+            remote.anim.damage = 1.0f;
+            if (flameHitSoundCooldown_ <= 0.0f) {
+                playSoundEffect("hit_flesh", hit.point, 0.45f, 0.92f);
+                playUiSound("hitmarker");
+                flameHitSoundCooldown_ = 0.09f;
+            }
+        }
+    } else {
+        // A relayed enemy flame stops on our body. The shooter's client sends
+        // the direct damage packet; locally we only show the burning effect.
+        const uint32_t localBit = 1u << 26;
+        if (!(p.hitMask & localBit) && !isDead) {
+            const ProjectileSweepHit hit = sweepProjectileAgainstStanceBody(
+                prevPos, p.position, playerPos, camera.Yaw, hitRadius,
+                static_cast<uint8_t>(stance_));
+            if (hit.hit && !projectileWallBetween(p, prevPos, hit.point)) {
+                p.hitMask |= localBit;
+                applyBurnToPlayer(flamethrower::kBurnDps,
+                                  flamethrower::kBurnDuration);
+                p.lifetime = std::min(p.lifetime, 0.08f);
+            }
+        }
+    }
+
+    // Map collision: burning fuel splashes and pools on walkable surfaces.
+    if (currentMap && stepLength > 0.001f) {
+        const glm::vec3 segment = p.position - prevPos;
+        const glm::vec3 dir = segment / stepLength;
+        float nearestT = std::numeric_limits<float>::infinity();
+        MapBlockRayHit nearestHit;
+        const MapBlock* hitBlock = nullptr;
+        for (const MapBlock& block : currentMap->getBlocks()) {
+            if (!block.solid) continue;
+            const MapBlockRayHit hit =
+                intersectMapBlockRay(block, prevPos, dir, stepLength);
+            if (hit.hit && hit.distance < nearestT) {
+                nearestT = hit.distance;
+                nearestHit = hit;
+                hitBlock = &block;
+            }
+        }
+        if (hitBlock && nearestT <= stepLength) {
+            p.position = nearestHit.point;
+            if (nearestHit.normal.y > 0.55f) {
+                spawnFirePatch(nearestHit.point,
+                               flamethrower::kPatchRadius *
+                                   (0.85f + 0.15f * energy));
+            }
+            p.active = false;
+            if (activeProjectiles > 0) --activeProjectiles;
+            return;
+        }
+    }
+}
+
+void Game::updateFirePatches(float deltaTime) {
+    if (flameHitSoundCooldown_ > 0.0f) {
+        flameHitSoundCooldown_ = std::max(0.0f, flameHitSoundCooldown_ - deltaTime);
+    }
+
+    for (FirePatch& patch : firePatches) {
+        if (!patch.active) continue;
+        patch.age += deltaTime;
+        if (patch.age >= patch.lifetime) {
+            patch.active = false;
+            continue;
+        }
+        const float fadeIn = glm::clamp(patch.age / 0.12f, 0.0f, 1.0f);
+        const float fadeOut = glm::clamp(
+            (patch.lifetime - patch.age) / 0.55f, 0.0f, 1.0f);
+        const float strength = std::min(fadeIn, fadeOut);
+        const float dps = patch.dps * (0.55f + 0.45f * strength);
+        const float reach = patch.radius + 0.15f;
+
+        for (Enemy& enemy : enemies) {
+            if (!enemy.active || !enemy.alive) continue;
+            const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+            if (distanceToBody(patch.position, feet) <= reach) {
+                applyBurnToEnemy(enemy, dps, flamethrower::kPatchBurnRefresh);
+                enemy.anim.damage = std::max(enemy.anim.damage, 0.35f);
+            }
+        }
+
+        for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+            RemotePlayer& remote = remotePlayers[i];
+            if (!remote.active || remote.isDead) continue;
+            if (distanceToStanceBody(patch.position, remote.position,
+                                     remote.yaw, remote.stance) <= reach) {
+                RemoteBurn& burn = remoteBurns_[i];
+                burn.time = std::max(burn.time, flamethrower::kPatchBurnRefresh);
+                burn.dps = std::max(burn.dps, dps);
+                remote.anim.damage = std::max(remote.anim.damage, 0.35f);
+            }
+        }
+
+        if (!isDead &&
+            distanceToStanceBody(patch.position, playerPos, camera.Yaw,
+                                 static_cast<uint8_t>(stance_)) <= reach) {
+            applyBurnToPlayer(dps, flamethrower::kPatchBurnRefresh);
+        }
+    }
+}
+
 void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     // RPG warheads carry their own explosive profile; grenades keep the
     // baseline blast. Armour interaction also follows the round type.
@@ -2031,7 +2455,9 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     for (int j = 0; j < MAX_ENEMIES; j++) {
         if (enemies[j].active && enemies[j].alive) {
             glm::vec3 enemyFeet(enemies[j].x, enemies[j].y, enemies[j].z);
-            float distance = distanceToBody(position, enemyFeet);
+            const float enemyHeight = bodyHeight *
+                (isUndeadMode() ? undead::def(enemies[j].undeadKind).scale : 1.0f);
+            float distance = distanceToBody(position, enemyFeet, enemyHeight);
             if (distance < explosionRadius) {
                 enemies[j].health -= blastDamage;
                 enemies[j].anim.damage = 1.0f;
@@ -2456,6 +2882,100 @@ void Game::renderSmokeClouds() {
     }
 }
 
+void Game::renderFlameProjectiles() {
+    for (const Projectile& p : projectiles) {
+        if (!p.active || p.type != 9) continue;
+        const float life = std::max(0.01f, p.flameLife);
+        const float t = glm::clamp(p.age / life, 0.0f, 1.0f);
+        const float ignite = glm::clamp(p.age / (flamethrower::kIgnitionDelay + 0.03f),
+                                       0.0f, 1.0f);
+        const float fade = ignite * std::pow(glm::clamp(1.0f - t, 0.0f, 1.0f), 0.75f);
+        if (fade <= 0.002f) continue;
+
+        const float radius = p.radius > 0.001f
+                                 ? p.radius
+                                 : glm::mix(flamethrower::kStartRadius,
+                                            flamethrower::kEndRadius, std::sqrt(t));
+        const float yawDeg = p.seed * 360.0f + t * 65.0f;
+        const float pitchDeg = std::sin(p.seed * 31.0f + p.age * 13.0f) * 28.0f;
+        const float rollDeg = p.seed * 210.0f + p.age * 35.0f;
+        glm::mat4 rot(1.0f);
+        rot = glm::rotate(rot, glm::radians(yawDeg), glm::vec3(0.0f, 1.0f, 0.0f));
+        rot = glm::rotate(rot, glm::radians(pitchDeg), glm::vec3(1.0f, 0.0f, 0.0f));
+        rot = glm::rotate(rot, glm::radians(rollDeg), glm::vec3(0.0f, 0.0f, 1.0f));
+
+        const glm::vec3 hot(1.00f, 0.95f, 0.66f);
+        const glm::vec3 mid(1.00f, 0.43f, 0.06f);
+        const glm::vec3 cool(0.30f, 0.045f, 0.015f);
+        const glm::vec3 color = t < 0.22f
+            ? glm::mix(hot, mid, t / 0.22f)
+            : glm::mix(mid, cool, (t - 0.22f) / 0.78f);
+
+        auto submit = [&](float scale, const glm::vec3& shade, float alpha) {
+            const glm::vec3 ax = glm::vec3(rot[0]) * (radius * scale * 2.0f);
+            const glm::vec3 ay = glm::vec3(rot[1]) * (radius * scale * 1.75f);
+            const glm::vec3 az = glm::vec3(rot[2]) * (radius * scale * 2.0f);
+            renderer.submitOrientedBox(p.position, ax, ay, az, shade,
+                                       BlendMode::Alpha, glm::clamp(alpha, 0.0f, 1.0f));
+        };
+        // A darker, wider outer flame volume around a hot inner core.
+        submit(1.35f, color * 0.60f, fade * 0.28f);
+        submit(0.78f, color + (hot - color) * (1.0f - t) * 0.35f, fade * 0.62f);
+    }
+}
+
+void Game::renderFirePatches() {
+    auto fract = [](float v) { return v - std::floor(v); };
+    for (const FirePatch& patch : firePatches) {
+        if (!patch.active) continue;
+        const float fadeIn = glm::clamp(patch.age / 0.12f, 0.0f, 1.0f);
+        const float fadeOut = glm::clamp((patch.lifetime - patch.age) / 0.55f,
+                                         0.0f, 1.0f);
+        const float fade = std::min(fadeIn, fadeOut);
+        if (fade <= 0.002f) continue;
+
+        // Warm glow on the surface under the flames.
+        const float glowR = patch.radius * (0.72f + 0.06f * std::sin(
+            patch.age * 8.0f + patch.seed * 12.0f));
+        renderer.submitOrientedBox(
+            patch.position + glm::vec3(0.0f, 0.01f, 0.0f),
+            glm::vec3(glowR * 2.0f, 0.0f, 0.0f),
+            glm::vec3(0.0f, 0.025f, 0.0f),
+            glm::vec3(0.0f, 0.0f, glowR * 2.0f),
+            glm::vec3(0.55f, 0.12f, 0.02f), BlendMode::Alpha, fade * 0.30f);
+
+        constexpr int kTongues = 8;
+        for (int s = 0; s < kTongues; ++s) {
+            const float r0 = fract(std::sin(patch.seed * 91.7f + s * 12.31f) * 43758.5f);
+            const float r1 = fract(std::sin(patch.seed * 37.1f + s * 7.73f) * 17321.7f);
+            const float r2 = fract(std::sin(patch.seed * 53.9f + s * 19.17f) * 29411.3f);
+            const float r3 = fract(std::sin(patch.seed * 71.3f + s * 5.19f) * 11317.9f);
+            const float angle = r0 * 6.2831853f;
+            const float radial = std::sqrt(r1) * patch.radius * 0.78f;
+            const float flicker = 0.70f + 0.30f * std::sin(
+                patch.age * (13.0f + r2 * 7.0f) + patch.seed * 41.0f + s * 2.17f);
+            const float height = (0.28f + 0.34f * r2) * fade * flicker;
+            const float width = (0.13f + 0.10f * r3) * (0.65f + 0.35f * fade);
+            const float yaw = angle + patch.seed * 90.0f;
+            const glm::vec3 center(patch.position.x + std::cos(angle) * radial,
+                                   patch.position.y + 0.06f + height * 0.45f,
+                                   patch.position.z + std::sin(angle) * radial);
+            const glm::vec3 xAxis(std::cos(yaw) * width * 2.0f, 0.0f,
+                                  std::sin(yaw) * width * 2.0f);
+            const glm::vec3 zAxis(-std::sin(yaw) * width * 2.0f, 0.0f,
+                                  std::cos(yaw) * width * 2.0f);
+            const glm::vec3 yAxis(0.0f, height, 0.0f);
+            const glm::vec3 hot(1.0f, 0.78f, 0.20f);
+            const glm::vec3 red(0.95f, 0.22f, 0.03f);
+            const glm::vec3 flameColor = glm::mix(hot, red,
+                                                  glm::clamp(1.0f - flicker, 0.0f, 1.0f));
+            renderer.submitOrientedBox(center, xAxis, yAxis, zAxis, flameColor,
+                                       BlendMode::Alpha,
+                                       fade * (0.32f + 0.28f * r3) * flicker);
+        }
+    }
+}
+
 void Game::renderTracerReveals() {
     for (const TracerReveal& reveal : tracerReveals) {
         if (!reveal.active) continue;
@@ -2641,6 +3161,11 @@ bool Game::checkProjectileCollision(Projectile& projectile) {
                 }
 
                 projectile.position = impactPoint;
+                // Clamp the travelled distance to the surface impact so range
+                // falloff does not count the unused part of the frame step.
+                projectile.distanceTravelled = std::max(
+                    0.0f, projectile.distanceTravelled -
+                              glm::length(currPos - impactPoint));
                 return true;
             }
         }
@@ -2712,6 +3237,18 @@ void Game::killEnemy(Enemy& enemy) {
     enemy.anim.death = 0.0f;
     enemy.deathTimer = 2.8f;
     kills_++;
+    if (isUndeadMode()) {
+        const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
+                                      ? enemy.undeadKind
+                                      : undead::WALKER;
+        const int reward = undead::def(kind).reward;
+        money_ = std::min(economy::kMaxMoney, money_ + reward);
+        ++undeadWaveKilled_;
+        playSoundEffect("enemy_death",
+                        glm::vec3(enemy.x, enemy.y + 1.0f, enemy.z), 0.85f);
+        std::cout << "Undead " << undead::name(kind) << " defeated (+$"
+                  << reward << ")" << std::endl;
+    }
     playUiSound("kill_bling");
     std::cout << "Enemy defeated!" << std::endl;
 }
@@ -2730,6 +3267,7 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].y = feet.y;
             enemies[i].z = feet.z;
             enemies[i].health = 50.0f;
+            enemies[i].maxHealth = 50.0f;
             enemies[i].active = true;
             enemies[i].alive = true;
             enemies[i].yaw = 0.0f;
@@ -2739,6 +3277,11 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].anim = humanoid::Anim{};
             enemies[i].burnTime = 0.0f;
             enemies[i].burnDps = 0.0f;
+            enemies[i].undeadKind = undead::WALKER;
+            enemies[i].attackCooldown = 0.0f;
+            enemies[i].navPath.clear();
+            enemies[i].navIndex = 0;
+            enemies[i].verticalVelocity = 0.0f;
             lastSpawnedEnemy_ = i;
             activeEnemies++;
 
@@ -2761,7 +3304,8 @@ float Game::ammoDamage(const Projectile& projectile, float zoneMultiplier) const
 }
 
 void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impact,
-                                  const glm::vec3& direction) {
+                                  const glm::vec3& direction,
+                                  int excludeEnemy, int excludeRemote) {
     const float frag = ammo::fragmentation(projectile.ammoType);
     if (frag <= 0.0f || projectile.isFragment) return;
     if (glm::length(direction) < 0.0001f) return;
@@ -2779,12 +3323,16 @@ void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impac
         return true;
     };
 
-    // Practice targets.
+    // Practice targets / undead.
     for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (i == excludeEnemy) continue;
         Enemy& enemy = enemies[i];
         if (!enemy.active || !enemy.alive) continue;
+        const float scale = isUndeadMode()
+                                ? undead::def(enemy.undeadKind).scale
+                                : 1.0f;
         float factor = 0.0f;
-        if (!inCone(glm::vec3(enemy.x, enemy.y + 0.9f, enemy.z), factor)) continue;
+        if (!inCone(glm::vec3(enemy.x, enemy.y + 0.9f * scale, enemy.z), factor)) continue;
         enemy.health -= baseDamage * factor;
         enemy.anim.damage = 1.0f;
         if (enemy.health <= 0.0f) killEnemy(enemy);
@@ -2792,6 +3340,7 @@ void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impac
 
     // Remote bodies this client owns (networked teammates/enemies or bots).
     for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+        if (i == excludeRemote) continue;
         RemotePlayer& remote = remotePlayers[i];
         if (!remote.active || remote.isDead) continue;
         float factor = 0.0f;
@@ -2866,10 +3415,13 @@ void Game::updateBurns(float deltaTime) {
         if (burn.time <= 0.0f) continue;
         RemotePlayer& remote = remotePlayers[i];
         if (!remote.active || remote.isDead) { burn = RemoteBurn{}; continue; }
-        burn.time -= deltaTime;
-        burn.tickAccum += deltaTime;
+        const float step = std::min(deltaTime, burn.time);
+        burn.time = std::max(0.0f, burn.time - deltaTime);
+        burn.tickAccum += step;
         // Apply in 0.2 s ticks so a long burn does not send a packet per frame.
-        if (burn.tickAccum >= 0.2f) {
+        // Flush the final partial tick when the burn expires so its last
+        // sliver of duration still deals damage.
+        if (burn.tickAccum >= 0.2f || burn.time <= 0.0f) {
             const float damage = burn.dps * burn.tickAccum;
             burn.tickAccum = 0.0f;
             if (networkClient && networkClient->isConnected()) {
@@ -2939,8 +3491,12 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
 
         // Enemies stand with their feet on their spawn position.
         const glm::vec3 enemyFeet(enemies[i].x, enemies[i].y, enemies[i].z);
+        const float enemyHeight =
+            bodyHeight * (isUndeadMode()
+                              ? undead::def(enemies[i].undeadKind).scale
+                              : 1.0f);
         const ProjectileSweepHit hit = sweepProjectileAgainstBody(
-            from, projectile.position, enemyFeet, bodyHitSlack);
+            from, projectile.position, enemyFeet, bodyHitSlack, enemyHeight);
         if (hit.hit && (!best.hit || hit.t < best.t)) {
             best = hit;
             bestIndex = i;
@@ -2954,9 +3510,12 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
     Enemy& target = enemies[bestIndex];
     const glm::vec3 enemyFeet(target.x, target.y, target.z);
 
-    // Stop the shot at the first contact, so sounds, hit zones and impact
-    // positions are where the shot actually landed.
+    const glm::vec3 endPos = projectile.position;
     projectile.position = best.point;
+    // Range falloff must use the real impact distance, not the whole frame's
+    // end position (which can overshoot a fast round deep behind the body).
+    projectile.distanceTravelled = std::max(
+        0.0f, projectile.distanceTravelled - glm::length(endPos - best.point));
 
     // Grenades/flashbangs do not deal their bullet damage on contact: the
     // throwable branch detonates them, and the blast applies its own fixed
@@ -2990,7 +3549,10 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
                          ammo::burnDuration(projectile.ammoType));
     }
     // Shrapnel / frangible rounds spray a forward cone around the impact.
-    applyFragmentationCone(projectile, best.point, projectile.velocity);
+    // The directly hit target already took the bullet damage, so skip it in
+    // the cone (otherwise one shot would double-hit the primary target).
+    applyFragmentationCone(projectile, best.point, projectile.velocity,
+                           bestIndex, -1);
 
     playSoundEffect("hit_flesh", best.point, 0.8f);
     playUiSound("hitmarker");
@@ -3009,6 +3571,11 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
 }
 
 void Game::updateEnemies(float deltaTime) {
+    if (isUndeadMode()) {
+        updateUndeadEnemies(deltaTime);
+        updateUndeadMode(deltaTime);
+        return;
+    }
     for (int i = 0; i < MAX_ENEMIES; i++) {
         if (!enemies[i].active) continue;
 
@@ -3154,9 +3721,11 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
         return false;
     }
 
-    // The shot stops at the first body on the path, not at the bullet's
-    // end-of-frame position (which may already be behind the target).
+    const glm::vec3 endPos = projectile.position;
     projectile.position = best.point;
+    // Use the exact impact distance for range falloff (see enemy hit path).
+    projectile.distanceTravelled = std::max(
+        0.0f, projectile.distanceTravelled - glm::length(endPos - best.point));
 
     if (projectile.type == 1 || projectile.type == 2) {
         // Our grenade/flashbang hit a body: the thrower resolves the
@@ -3195,7 +3764,8 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
             break;
         }
     }
-    applyFragmentationCone(projectile, best.point, projectile.velocity);
+    applyFragmentationCone(projectile, best.point, projectile.velocity,
+                           -1, nearestIndex);
 
     // A shotgun blast hits one target with several pellets per frame: the
     // pellets are separate damage, not a duplicate hit.
@@ -3932,7 +4502,7 @@ int Game::setupBotsTeamB() const {
 
 void Game::startLocalBots() {
     stopLocalBots();
-    if (multiplayerMode || activeMapFile_.empty()) return;
+    if (multiplayerMode || activeMapFile_.empty() || isUndeadMode()) return;
     if (setupBotsTeamA() <= 0 && setupBotsTeamB() <= 0) return;
 
     LocalBotHost::Config config;

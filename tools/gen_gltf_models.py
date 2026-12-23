@@ -15,6 +15,7 @@ procedural boxes. This script bakes the same box layout into real glTF assets:
     assets/models/weapon_rpg.glb
     assets/models/weapon_gatling.glb
     assets/models/weapon_ap_mine.glb
+    assets/models/weapon_flamethrower.glb
 
 It is intentionally dependency-free: a tiny glTF writer (buffers, bufferViews,
 accessors, meshes, materials, skins, animations) on top of the Python standard
@@ -754,6 +755,41 @@ def flashbang_boxes(boxes):
     ]
 
 
+def flamethrower_boxes(boxes):
+    """First-person flamethrower: projector tube, twin fuel tanks, hose."""
+    steel = (0.40, 0.42, 0.45)
+    dark = (0.14, 0.15, 0.16)
+    olive = (0.20, 0.24, 0.18)
+    tank_red = (0.42, 0.13, 0.09)
+    tank_green = (0.17, 0.27, 0.16)
+    pilot = (1.00, 0.55, 0.12)
+    boxes += [
+        # Long projector tube along -Z with a flared muzzle and pilot nozzle.
+        ((0.0, 0.020, -0.420), (0.060, 0.060, 0.640), dark, (0, 0, 0), None),
+        ((0.0, 0.020, -0.770), (0.100, 0.100, 0.100), steel, (0, 0, 0), None),
+        ((0.0, 0.020, -0.840), (0.050, 0.050, 0.070), dark, (0, 0, 0), None),
+        # Heat-shield rings around the front tube.
+        ((0.0, 0.020, -0.300), (0.082, 0.082, 0.030), steel, (0, 0, 0), None),
+        ((0.0, 0.020, -0.430), (0.082, 0.082, 0.030), steel, (0, 0, 0), None),
+        ((0.0, 0.020, -0.560), (0.082, 0.082, 0.030), steel, (0, 0, 0), None),
+        # Receiver block and angled grip.
+        ((0.0, -0.010, 0.020), (0.140, 0.130, 0.240), dark, (0, 0, 0), None),
+        ((0.0, -0.120, 0.035), (0.070, 0.180, 0.090), dark, (-12, 0, 0), None),
+        # Twin pressurized fuel tanks (one red fuel, one green pressurant).
+        ((-0.105, -0.055, 0.090), (0.110, 0.250, 0.220), tank_red, (0, 0, 0), None),
+        ((0.105, -0.055, 0.090), (0.110, 0.250, 0.220), tank_green, (0, 0, 0), None),
+        # Metal straps holding the tanks in place.
+        ((-0.105, -0.125, 0.090), (0.122, 0.030, 0.232), steel, (0, 0, 0), None),
+        ((0.105, -0.125, 0.090), (0.122, 0.030, 0.232), steel, (0, 0, 0), None),
+        ((-0.105, 0.015, 0.090), (0.122, 0.030, 0.232), steel, (0, 0, 0), None),
+        ((0.105, 0.015, 0.090), (0.122, 0.030, 0.232), steel, (0, 0, 0), None),
+        # Fuel feed hose looping under the projector, carry handle and light.
+        ((0.0, -0.095, -0.080), (0.045, 0.045, 0.340), dark, (0, 0, 0), None),
+        ((0.0, 0.100, -0.160), (0.060, 0.035, 0.200), olive, (0, 0, 0), None),
+        ((0.0, 0.020, -0.885), (0.030, 0.030, 0.030), pilot, (0, 0, 0), None),
+    ]
+
+
 def rpg_boxes(boxes):
     olive = (0.24, 0.30, 0.16)
     metal = (0.22, 0.23, 0.25)
@@ -893,6 +929,8 @@ def main():
         ("weapon_rpg.glb", build_weapon("weapon_rpg", rpg_boxes)),
         ("weapon_gatling.glb", build_gatling()),
         ("weapon_ap_mine.glb", build_weapon("weapon_ap_mine", ap_mine_boxes)),
+        ("weapon_flamethrower.glb",
+         build_weapon("weapon_flamethrower", flamethrower_boxes)),
     ]
 
     for filename, writer in jobs:

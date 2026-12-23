@@ -399,6 +399,7 @@ Game::Game(int width, int height)
     rpg       = new Rpg();
     gatlingGun = new GatlingGun();
     apMine    = new AntiPersonnelMine();
+    flamethrower = new Flamethrower(infiniteAmmoMode);
     currentWeaponInstance = pistol;
 
     // Physics
@@ -567,6 +568,7 @@ Game::~Game() {
     delete battleAxe;
     delete mace;
     delete lungeMine;
+    delete flamethrower;
     if (currentMap) delete currentMap;
 
     // glTF models own GPU buffers/textures (via the render backend): release
@@ -698,6 +700,7 @@ void Game::initModels() {
         "assets/models/weapon_gatling.glb",
         "assets/models/weapon_ap_mine.glb",
         nullptr,    // SMOKE_GRENADE (procedural fallback)
+        "assets/models/weapon_flamethrower.glb",
     };
     for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
         if (!kFiles[i]) continue;
@@ -885,6 +888,7 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
     if (!currentMap) return;
 
     stopLocalBots();
+    undeadNav_.reset();   // map geometry changed: rebuild lazily for Undead
 
     // Setup (or clear) bomb defusal state for the current mode. This is also
     // re-run when the menu changes the mode so stale sites disappear at once,
@@ -922,7 +926,8 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
 
 void Game::refreshBombSitesForMode() {
     // A mode change (or a freshly installed map) starts a fresh match: clear
-    // the HUD statistics and round bookkeeping together with the bomb state.
+    // every mode's survival bookkeeping as well as the bomb state.
+    resetUndeadRun();
     kills_ = 0;
     deaths_ = 0;
     roundNumber_ = 1;
@@ -1234,13 +1239,25 @@ void Game::resetGame() {
     for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
     // Smoke screens are tied to the map/round as well.
     for (SmokeCloud& cloud : smokeClouds) cloud.active = false;
+    // Burning ground / pooled fuel does not survive a respawn or new round.
+    for (FirePatch& patch : firePatches) patch.active = false;
+    flameHitSoundCooldown_ = 0.0f;
 
-    // Enemies
+    // Enemies (and clear any falling Undead supply crates on respawn).
     activeEnemies = 0;
     for (int i = 0; i < MAX_ENEMIES; i++) {
         enemies[i].active = false;
         enemies[i].alive  = false;
+        enemies[i].undeadKind = undead::WALKER;
+        enemies[i].maxHealth = 50.0f;
+        enemies[i].attackCooldown = 0.0f;
+        enemies[i].navPath.clear();
+        enemies[i].navIndex = 0;
+        enemies[i].verticalVelocity = 0.0f;
     }
+    for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
+    supplyPlane_ = SupplyPlane{};
+    if (isUndeadMode()) resetUndeadRun();
 
     // Weapons
     currentWeapon    = PISTOL;
@@ -1307,6 +1324,7 @@ bool Game::weaponOwned(WeaponType weapon) const {
         case SNIPER:       return hasPrimarySniper_;
         case RPG:          return hasPrimaryRpg_;
         case GATLING_GUN:  return hasPrimaryGatling_;
+        case FLAMETHROWER: return hasPrimaryFlamethrower_;
         case GRENADE:      return hasHEGrenade_;
         case FLASHBANG:    return hasFlashbang_;
         case AP_MINE:      return hasAPMine_;
@@ -1322,9 +1340,9 @@ bool Game::weaponOwned(WeaponType weapon) const {
 }
 
 void Game::refreshWeaponInfiniteAmmo() {
-    // The economic mode owns its ammo economy: the infinite-ammo option must
-    // never turn it into a sandbox. Everywhere else the option applies.
-    infiniteAmmoMode = gameSettings_.infiniteAmmo && !isEconomyMode();
+    // Paid modes own their ammo economy: the infinite-ammo option must never
+    // turn them into a sandbox. Everywhere else the option applies.
+    infiniteAmmoMode = gameSettings_.infiniteAmmo && !isPaidMode();
     if (pistol)    pistol->setInfiniteAmmo(infiniteAmmoMode);
     if (proPistol) proPistol->setInfiniteAmmo(infiniteAmmoMode);
     if (shotgun)   shotgun->setInfiniteAmmo(infiniteAmmoMode);
@@ -1334,6 +1352,7 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (smokeGrenade) smokeGrenade->setInfiniteAmmo(infiniteAmmoMode);
     if (rpg)       rpg->setInfiniteAmmo(infiniteAmmoMode);
     if (gatlingGun) gatlingGun->setInfiniteAmmo(infiniteAmmoMode);
+    if (flamethrower) flamethrower->setInfiniteAmmo(infiniteAmmoMode);
     if (apMine)    apMine->setInfiniteAmmo(infiniteAmmoMode);
     if (knife)     knife->setInfiniteAmmo(true);   // melee has no ammo
     if (battleAxe) battleAxe->setInfiniteAmmo(true);
@@ -1393,6 +1412,7 @@ float Game::loadoutWeight() const {
     else if (hasPrimaryShotgun_) primary = PUMP_SHOTGUN;
     else if (hasPrimaryRpg_)     primary = RPG;
     else if (hasPrimaryGatling_) primary = GATLING_GUN;
+    else if (hasPrimaryFlamethrower_) primary = FLAMETHROWER;
     const int sidearm = hasProPistol_ ? PRO_PISTOL : PISTOL;
     return weapon_defs::loadoutWeight(primary, sidearm,
                                       static_cast<int>(meleeWeapon_),
@@ -1436,6 +1456,7 @@ void Game::applyWeaponUpgrades() {
     apply(sniper);
     apply(rpg);
     apply(gatlingGun);
+    apply(flamethrower);
 }
 
 void Game::clearWeaponUpgrades() {
@@ -1452,6 +1473,7 @@ void Game::refillAllAmmo() {
     if (flashbang) flashbang->refill();
     if (smokeGrenade) smokeGrenade->refill();
     if (lungeMine) lungeMine->refill();
+    if (flamethrower) flamethrower->refill();
     // Legacy mirrors used by the old per-weapon helpers and the console log.
     pistolAmmo     = pistol ? pistol->getAmmo() : 0;
     shotgunAmmo    = shotgun ? shotgun->getAmmo() : 0;
@@ -1461,6 +1483,15 @@ void Game::refillAllAmmo() {
 }
 
 void Game::resetRoundLoadout() {
+    if (isUndeadMode()) {
+        // Survival runs are fresh every respawn: restart the wave director
+        // and drop the player back in with the starter pistol + knife.
+        resetEconomyForMatch();
+        currentWeapon = PISTOL;
+        currentWeaponInstance = pistol;
+        resetUndeadRun();
+        return;
+    }
     const bool lostLoadout = isEconomyMode() && diedThisRound_;
     if (isEconomyMode()) {
         if (lostLoadout) {
@@ -1471,6 +1502,7 @@ void Game::resetRoundLoadout() {
             hasPrimarySniper_ = false;
             hasPrimaryRpg_ = false;
             hasPrimaryGatling_ = false;
+            hasPrimaryFlamethrower_ = false;
             hasProPistol_ = false;
             hasHEGrenade_ = false;
             hasFlashbang_ = false;
@@ -1521,6 +1553,8 @@ void Game::resetRoundLoadout() {
             currentWeaponInstance = static_cast<Weapon*>(rpg);
         } else if (lastPrimary_ == GATLING_GUN) {
             currentWeaponInstance = static_cast<Weapon*>(gatlingGun);
+        } else if (lastPrimary_ == FLAMETHROWER) {
+            currentWeaponInstance = static_cast<Weapon*>(flamethrower);
         } else {
             currentWeaponInstance = static_cast<Weapon*>(shotgun);
         }
@@ -1541,8 +1575,9 @@ void Game::resetRoundLoadout() {
 }
 
 void Game::resetEconomyForMatch() {
-    const bool economic = isEconomyMode();
-    money_ = economic ? economy::kStartingMoney : 0;
+    const bool paid = isPaidMode();
+    const bool undeadMode = isUndeadMode();
+    money_ = paid ? economy::kStartingMoney : 0;
     armor_ = 0;
     defuseKit_ = false;
     lossStreak_ = 0;
@@ -1553,12 +1588,13 @@ void Game::resetEconomyForMatch() {
     buyTimeLeft_ = freezeTime_ + economy::kBuyGraceSeconds;
     roundAge_ = 0.0f;
     buyWindowClosed_ = false;
-    hasPrimaryShotgun_ = !economic;
+    hasPrimaryShotgun_ = !paid;
     hasPrimarySniper_ = false;   // only one primary at a time
     hasPrimaryRpg_ = false;
     hasPrimaryGatling_ = false;
-    hasHEGrenade_ = !economic;
-    hasFlashbang_ = !economic;
+    hasPrimaryFlamethrower_ = false;
+    hasHEGrenade_ = !paid;
+    hasFlashbang_ = !paid;
     hasAPMine_ = false;
     hasSmokeGrenade_ = false;
     // The starter pistol is always owned; the pro pistol is a purchase.
@@ -1573,6 +1609,13 @@ void Game::resetEconomyForMatch() {
     resetWeaponAmmo();
     clearWeaponUpgrades();
     diedThisRound_ = false;
+    if (undeadMode) {
+        // Undead starts with only the pistol + knife; every crate/weapon is
+        // ordered with elimination money.
+        hasPrimaryShotgun_ = false;
+        hasHEGrenade_ = false;
+        hasFlashbang_ = false;
+    }
     refreshWeaponInfiniteAmmo();
 }
 
@@ -1585,7 +1628,7 @@ void Game::absorbArmor(float& damage, ammo::Type ammoType) {
 }
 
 void Game::awardKillMoney() {
-    if (!isEconomyMode()) return;
+    if (!isPaidMode()) return;
     money_ = std::min(economy::kMaxMoney, money_ + economy::kKillReward);
 }
 
@@ -1612,12 +1655,12 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
     if (!free) {
         // Online economic purchases are only applied from the server's
         // authoritative EconomyStatePacket (see buyItem).
-        if (!isEconomyMode() || !canOpenBuyMenu()) return false;
+        if (!isPaidMode() || !canOpenBuyMenu()) return false;
         const int cost = economy::price(item);
         if (money_ < cost) return false;
     }
 
-    const bool economic = isEconomyMode() && !free;
+    const bool economic = isPaidMode() && !free;
     switch (item) {
         case economy::ITEM_KEVLAR:
             if (economic && armor_ >= 100) return false;
@@ -1633,6 +1676,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimarySniper_ = false;   // one primary slot
             hasPrimaryRpg_ = false;
             hasPrimaryGatling_ = false;
+            hasPrimaryFlamethrower_ = false;
             lastPrimary_ = PUMP_SHOTGUN;
             if (shotgun) shotgun->refill();
             switchWeapon(PUMP_SHOTGUN);
@@ -1644,6 +1688,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimaryShotgun_ = false;  // one primary slot
             hasPrimaryRpg_ = false;
             hasPrimaryGatling_ = false;
+            hasPrimaryFlamethrower_ = false;
             lastPrimary_ = SNIPER;
             if (sniper) sniper->refill();
             switchWeapon(SNIPER);
@@ -1656,6 +1701,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimaryShotgun_ = false;
             hasPrimarySniper_ = false;
             hasPrimaryGatling_ = false;
+            hasPrimaryFlamethrower_ = false;
             lastPrimary_ = RPG;
             if (rpg) rpg->refill();
             switchWeapon(RPG);
@@ -1668,9 +1714,24 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             hasPrimaryShotgun_ = false;
             hasPrimarySniper_ = false;
             hasPrimaryRpg_ = false;
+            hasPrimaryFlamethrower_ = false;
             lastPrimary_ = GATLING_GUN;
             if (gatlingGun) gatlingGun->refill();
             switchWeapon(GATLING_GUN);
+            break;
+        }
+        case economy::ITEM_PRIMARY_FLAMETHROWER: {
+            if (economic && hasPrimaryFlamethrower_) return false;
+            // Only one primary slot: buying the flamethrower replaces the
+            // previous primary just like the other primary weapons.
+            hasPrimaryFlamethrower_ = true;
+            hasPrimaryShotgun_ = false;
+            hasPrimarySniper_ = false;
+            hasPrimaryRpg_ = false;
+            hasPrimaryGatling_ = false;
+            lastPrimary_ = FLAMETHROWER;
+            if (flamethrower) flamethrower->refill();
+            switchWeapon(FLAMETHROWER);
             break;
         }
         case economy::ITEM_HE_GRENADE:
@@ -1782,7 +1843,7 @@ bool Game::applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free) {
     }
 
     if (!free) {
-        if (!isEconomyMode() || !canOpenBuyMenu()) return false;
+        if (!isPaidMode() || !canOpenBuyMenu()) return false;
         const int cost = weapon_defs::upgradePrice(upgrade);
         if (money_ < cost) return false;
         money_ -= cost;
@@ -1802,10 +1863,10 @@ bool Game::applyAmmoPurchase(WeaponType weapon, economy::Item item, bool free) {
                                         static_cast<int>(currentGameMode))) {
         return false;
     }
-    if (!free && isEconomyMode() && weaponAmmo(weapon) == type) return false;
+    if (!free && isPaidMode() && weaponAmmo(weapon) == type) return false;
 
     if (!free) {
-        if (!isEconomyMode() || !canOpenBuyMenu()) return false;
+        if (!isPaidMode() || !canOpenBuyMenu()) return false;
         const int cost = economy::price(item);
         if (money_ < cost) return false;
         money_ -= cost;
@@ -1822,7 +1883,24 @@ void Game::buyAmmo(WeaponType weapon, economy::Item item) {
         playUiSound("ui_select");
         return;
     }
-    applyAmmoPurchase(weapon, item, !isEconomyMode());
+    if (isUndeadMode()) {
+        const int cost = economy::price(item);
+        if (!canOpenBuyMenu() || !canOrderSupplyAmmo(weapon, item) ||
+            !canQueueSupplyDrop() || money_ < cost) {
+            playDryFire();
+            return;
+        }
+        SupplyDrop drop;
+        drop.payload = SupplyDrop::PAYLOAD_AMMO;
+        drop.weapon = weapon;
+        drop.item = item;
+        if (!queueSupplyDrop(drop)) { playDryFire(); return; }
+        money_ = std::max(0, money_ - cost);
+        playUiSound("ui_select");
+        buildUpgradeEntries();
+        return;
+    }
+    applyAmmoPurchase(weapon, item, !isPaidMode());
     buildUpgradeEntries();
 }
 
@@ -1837,7 +1915,38 @@ void Game::buyUpgrade(uint8_t upgrade) {
         return;
     }
 
-    applyWeaponUpgrade(upgradeWeapon_, upgrade, !isEconomyMode());
+    if (isUndeadMode()) {
+        const int weaponId = static_cast<int>(upgradeWeapon_);
+        const int cost = weapon_defs::upgradePrice(upgrade);
+        bool alreadyInFlight = false;
+        for (const SupplyDrop& pending : supplyDrops) {
+            if (pending.active && pending.payload == SupplyDrop::PAYLOAD_UPGRADE &&
+                pending.weapon == upgradeWeapon_ && pending.upgrade == upgrade) {
+                alreadyInFlight = true;
+                break;
+            }
+        }
+        if (!canOpenBuyMenu() || !canQueueSupplyDrop() || money_ < cost ||
+            alreadyInFlight ||
+            !weaponOwned(upgradeWeapon_) ||
+            (weapon_defs::upgradeMaskForWeapon(weaponId) & upgrade) == 0 ||
+            (weaponUpgradeMask(upgradeWeapon_) & upgrade) != 0 ||
+            weapon_defs::upgradeConflicts(weaponUpgradeMask(upgradeWeapon_), upgrade)) {
+            playDryFire();
+            return;
+        }
+        SupplyDrop drop;
+        drop.payload = SupplyDrop::PAYLOAD_UPGRADE;
+        drop.weapon = upgradeWeapon_;
+        drop.upgrade = upgrade;
+        if (!queueSupplyDrop(drop)) { playDryFire(); return; }
+        money_ = std::max(0, money_ - cost);
+        playUiSound("ui_select");
+        buildUpgradeEntries();
+        return;
+    }
+
+    applyWeaponUpgrade(upgradeWeapon_, upgrade, !isPaidMode());
     buildUpgradeEntries();
 }
 
@@ -1850,14 +1959,46 @@ void Game::buyItem(economy::Item item) {
         playUiSound("ui_select");
         return;
     }
-    applyBuyItem(item, !isEconomyMode());
+    if (isUndeadMode()) {
+        const int cost = economy::price(item);
+        if (!canOpenBuyMenu() || !canOrderSupplyItem(item) ||
+            !canQueueSupplyDrop() || money_ < cost) {
+            playDryFire();
+            buildBuyMenuEntries();
+            return;
+        }
+        SupplyDrop drop;
+        const int ammoId = weapon_defs::itemAmmoType(static_cast<int>(item));
+        if (ammoId >= 0) {
+            if (!canOrderSupplyAmmo(currentWeapon, item)) {
+                playDryFire();
+                buildBuyMenuEntries();
+                return;
+            }
+            drop.payload = SupplyDrop::PAYLOAD_AMMO;
+            drop.weapon = currentWeapon;
+        } else {
+            drop.payload = SupplyDrop::PAYLOAD_ITEM;
+        }
+        drop.item = item;
+        if (!queueSupplyDrop(drop)) {
+            playDryFire();
+            buildBuyMenuEntries();
+            return;
+        }
+        money_ = std::max(0, money_ - cost);
+        playUiSound("ui_select");
+        buildBuyMenuEntries();
+        return;
+    }
+    applyBuyItem(item, !isPaidMode());
     buildBuyMenuEntries();
 }
 
 bool Game::applySellItem(economy::Item item, bool free) {
     if (item == economy::ITEM_NONE) return false;
 
-    const bool economic = isEconomyMode() && !free;
+    const bool economic = isPaidMode() && !free;
     int refund = 0;
     switch (item) {
         case economy::ITEM_KEVLAR:
@@ -1889,6 +2030,11 @@ bool Game::applySellItem(economy::Item item, bool free) {
             if (!hasPrimaryGatling_) return false;
             refund = economy::price(item);
             hasPrimaryGatling_ = false;
+            break;
+        case economy::ITEM_PRIMARY_FLAMETHROWER:
+            if (!hasPrimaryFlamethrower_) return false;
+            refund = economy::price(item);
+            hasPrimaryFlamethrower_ = false;
             break;
         case economy::ITEM_SIDEARM_PRO_PISTOL:
             if (!hasProPistol_) return false;
@@ -1963,7 +2109,7 @@ bool Game::sellItem(economy::Item item) {
         playUiSound("ui_select");
         return true;
     }
-    const bool sold = applySellItem(item, !isEconomyMode());
+    const bool sold = applySellItem(item, !isPaidMode());
     buildBuyMenuEntries();
     if (sold) playUiSound("pickup");
     else playDryFire();
