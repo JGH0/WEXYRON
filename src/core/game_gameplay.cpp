@@ -1261,7 +1261,16 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
                                 : 1.0f;
         const glm::vec3 chest(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (!facing(chest)) continue;
-        enemies[i].health -= damage;
+        float applied = damage;
+        if (isUndeadMode()) {
+            applied *= undeadIncomingDamageScale(
+                enemies[i], UNDEAD_DMG_MELEE, chest - origin);
+        }
+        if (applied <= 0.0f) {
+            playSoundEffect("bullet_impact", chest, 0.6f);
+            return;
+        }
+        enemies[i].health -= applied;
         enemies[i].anim.damage = 1.0f;
         playSoundEffect("hit_flesh", chest, 0.9f);
         playUiSound("hitmarker");
@@ -2501,7 +2510,12 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
                 (isUndeadMode() ? undead::def(enemies[j].undeadKind).scale : 1.0f);
             float distance = distanceToBody(position, enemyFeet, enemyHeight);
             if (distance < explosionRadius) {
-                enemies[j].health -= blastDamage;
+                float scaleMult = 1.0f;
+                if (isUndeadMode()) {
+                    scaleMult = undeadIncomingDamageScale(
+                        enemies[j], UNDEAD_DMG_EXPLOSION, glm::vec3(0.0f));
+                }
+                enemies[j].health -= blastDamage * scaleMult;
                 enemies[j].anim.damage = 1.0f;
                 playUiSound("hitmarker");
                 std::cout << "Enemy hit by explosion! Health: " << enemies[j].health << std::endl;
@@ -3290,6 +3304,17 @@ void Game::killEnemy(Enemy& enemy) {
                         glm::vec3(enemy.x, enemy.y + 1.0f, enemy.z), 0.85f);
         std::cout << "Undead " << undead::name(kind) << " defeated (+$"
                   << reward << ")" << std::endl;
+        const undead::Def& def = undead::def(kind);
+        const float abilityDamage =
+            def.damage * undead::damageScale(undeadWave_);
+        if (kind == undead::BLOATER) {
+            detonateUndeadBlast(enemy, 3.5f, abilityDamage, true);
+        } else if (kind == undead::SCREAMER && enemy.fuseTimer > 0.0f) {
+            detonateUndeadBlast(enemy, 3.0f, abilityDamage, true);
+        } else if (kind == undead::GAS_GHOUL) {
+            spawnUndeadGasCloud(glm::vec3(enemy.x, enemy.y, enemy.z),
+                                2.4f, 5.0f, abilityDamage * 1.5f);
+        }
     }
     playUiSound("kill_bling");
     std::cout << "Enemy defeated!" << std::endl;
@@ -3330,6 +3355,16 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].revealBlinkTime = -1.0f;
             enemies[i].wanderTimer = 0.0f;
             enemies[i].wanderSide = 1.0f;
+            enemies[i].specialTimer = 0.0f;
+            enemies[i].fuseTimer = 0.0f;
+            enemies[i].sprintTimer = 0.0f;
+            enemies[i].forcedRevealTimer = 0.0f;
+            enemies[i].exposedTimer = 0.0f;
+            enemies[i].airborne = false;
+            enemies[i].thrownAirborne = false;
+            enemies[i].airHitUsed = false;
+            enemies[i].airVelocity = glm::vec3(0.0f);
+            enemies[i].airTime = 0.0f;
             lastSpawnedEnemy_ = i;
             activeEnemies++;
 
@@ -3437,6 +3472,9 @@ void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impac
 void Game::applyBurnToEnemy(Enemy& enemy, float dps, float duration) {
     enemy.burnTime = std::max(enemy.burnTime, duration);
     enemy.burnDps = std::max(enemy.burnDps, dps);
+    // Fire/light briefly exposes bullet-resistant undead such as Wraiths.
+    if (dps > 0.0f && duration > 0.0f)
+        enemy.exposedTimer = std::max(enemy.exposedTimer, 4.0f);
 }
 
 void Game::applyBurnToPlayer(float dps, float duration) {
@@ -3586,8 +3624,20 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
 
     const humanoid::HitZone zone =
         humanoid::hitZone(best.point, enemyFeet, target.yaw);
-    const float damage = ammoDamage(projectile,
-                                    humanoid::damageMultiplier(zone));
+    float damage = ammoDamage(projectile,
+                              humanoid::damageMultiplier(zone));
+    if (isUndeadMode()) {
+        damage *= undeadIncomingDamageScale(
+            target, UNDEAD_DMG_BULLET, projectile.velocity,
+            zone == humanoid::HitZone::Head);
+    }
+    if (damage <= 0.0f) {
+        // Shielder absorbed a frontal body shot: the round still stops.
+        playSoundEffect("bullet_impact", best.point, 0.6f);
+        projectile.active = false;
+        activeProjectiles--;
+        return true;
+    }
     target.health -= damage;
     target.anim.damage = 1.0f;
 

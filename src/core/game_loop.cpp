@@ -355,6 +355,7 @@ void Game::render() {
 
         // Render enemies
         renderEnemies();
+        renderUndeadEffects();
 
         // Render explosions
         renderExplosions();

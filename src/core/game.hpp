@@ -585,6 +585,15 @@ public:
                    : 0.0f;
     }
     int debugUndeadPathSearchesForTest() const { return undeadPathSearches_; }
+    int debugUndeadIntroCountForTest() const {
+        return static_cast<int>(undeadIntroKinds_.size());
+    }
+    int debugUndeadIntroKindForTest(int index) const {
+        if (index < 0 || index >= static_cast<int>(undeadIntroKinds_.size()))
+            return -1;
+        return static_cast<int>(undeadIntroKinds_[static_cast<size_t>(index)]);
+    }
+    float debugUndeadIntroTimerForTest() const { return undeadWaveIntroTimer_; }
     void debugDamagePlayerWithAmmoForTest(float damage, int ammoType) {
         damagePlayer(damage, static_cast<ammo::Type>(ammoType));
     }
@@ -1353,6 +1362,17 @@ private:
         /// Pathless wander toward the player (when no route exists).
         float wanderTimer = 0.0f;
         float wanderSide = 1.0f;
+        // Special ability / status state for the expanded undead roster.
+        float specialTimer = 0.0f;   ///< leap / grab / raise / scream / charge cooldown
+        float fuseTimer = 0.0f;      ///< Screamer detonation fuse (>0 armed)
+        float sprintTimer = 0.0f;    ///< Stalker / Behemoth speed burst window
+        float forcedRevealTimer = 0.0f; ///< Banshee / Stalker reveal pulse
+        float exposedTimer = 0.0f;   ///< Wraith made vulnerable by fire recently
+        bool airborne = false;       ///< ballistic leap / thrown body
+        bool thrownAirborne = false; ///< this body is the Thrower's projectile
+        bool airHitUsed = false;     ///< one contact hit per leap / throw
+        glm::vec3 airVelocity{0.0f};
+        float airTime = 0.0f;
     };
 
     /// One node of the undead navigation grid. Nodes exist per walkable
@@ -1538,6 +1558,32 @@ private:
     };
     SupplyPlane supplyPlane_;
 
+    /// Enemy ranged projectile (Spitter acid / similar).
+    struct EnemyProjectile {
+        bool active = false;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float damage = 0.0f;
+        float radius = 0.20f;
+        float lifetime = 0.0f;
+        int kind = 0;   ///< 0 acid, 1 scream bolt
+        glm::vec3 color{0.55f, 0.85f, 0.20f};
+    };
+    static const int MAX_ENEMY_PROJECTILES = 32;
+    EnemyProjectile enemyProjectiles[MAX_ENEMY_PROJECTILES];
+
+    /// Lingering poison cloud (Gas Ghoul).
+    struct UndeadHazard {
+        bool active = false;
+        glm::vec3 position{0.0f};
+        float radius = 2.2f;
+        float remaining = 0.0f;
+        float tickTimer = 0.0f;
+        float dps = 5.0f;
+    };
+    static const int MAX_UNDEAD_HAZARDS = 16;
+    UndeadHazard undeadHazards[MAX_UNDEAD_HAZARDS];
+
     /// Undead survival run state (offline).
     int undeadWave_ = 0;
     int undeadSpawnQueue_[undead::KIND_COUNT] = {0, 0, 0, 0};
@@ -1547,6 +1593,12 @@ private:
     float undeadSpawnTimer_ = 0.0f;
     float undeadIntermission_ = undead::firstWaveDelaySeconds();
     bool undeadWaveActive_ = false;
+    /// Kinds first seen in the current wave, shown in the top-left callout.
+    std::vector<undead::Kind> undeadIntroKinds_;
+    float undeadWaveIntroTimer_ = 0.0f;
+    static constexpr float kUndeadWaveIntroSeconds = 9.0f;
+    /// Bitmask of every kind that has appeared in an earlier wave this run.
+    uint32_t undeadSeenKindsMask_ = 0;
     mutable int undeadPathSearches_ = 0;
     int undeadPathBudget_ = 2;   ///< A* searches allowed per frame
     /// Array of bomb sites
@@ -2657,6 +2709,8 @@ private:
     /// Draw screen-space thermal-style silhouettes for stationary undead while
     /// their 3-flash reveal blip is active (visible through all geometry).
     void renderUndeadReveals(const glm::mat4& view, const glm::mat4& projection);
+    /// Top-left callout for undead kinds appearing for the first time this wave.
+    void renderUndeadWaveIntro();
     
     /**
      * @brief Create a bullet hole on a wall
@@ -2705,6 +2759,36 @@ private:
     bool undeadSameAreaAsPlayer(const glm::vec3& feet) const;
     /// Move one undead body with oriented-map collision, step-up and slope follow.
     void moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime);
+    // ── Expanded undead abilities ───────────────────────────────────────────
+    enum UndeadDamageSource { UNDEAD_DMG_BULLET = 0, UNDEAD_DMG_FIRE,
+                              UNDEAD_DMG_EXPLOSION, UNDEAD_DMG_MELEE,
+                              UNDEAD_DMG_OTHER };
+    /// Type-specific incoming damage rules (Shielder front shield, Wraith
+    /// resistance). `incomingDir` is the shot/attack travel direction.
+    float undeadIncomingDamageScale(const Enemy& enemy, UndeadDamageSource source,
+                                    const glm::vec3& incomingDir,
+                                    bool headshot = false) const;
+    /// Advance ballistic leaps/throws, enemy projectiles and poison clouds.
+    void updateUndeadEffects(float deltaTime);
+    void renderUndeadEffects();
+    /// Launch one enemy projectile from `from` with `velocity`.
+    void spawnEnemyProjectile(const glm::vec3& from, const glm::vec3& velocity,
+                              float damage, int kind,
+                              const glm::vec3& color = glm::vec3(0.55f, 0.85f, 0.20f));
+    /// Spawn a lingering gas cloud (Gas Ghoul death/attack).
+    void spawnUndeadGasCloud(const glm::vec3& position, float radius,
+                             float duration, float dps);
+    /// Area blast used by Bloater/Screamer self-detonations.
+    void detonateUndeadBlast(const Enemy& source, float radius, float damage,
+                             bool hurtUndead);
+    /// True when a live Howler is close enough to enrage this enemy.
+    bool undeadEnragedByHowler(const Enemy& enemy) const;
+    /// Start a Crawler leap toward the player (ballistic).
+    void launchCrawlerLeap(Enemy& enemy);
+    /// Thrower grabs `targetIndex` and hurls it toward the player.
+    void launchThrownUndead(int throwerIndex, int targetIndex);
+    /// Necromancer revives a nearby fallen Walker/Runner.
+    void tryNecromancerRaise(Enemy& necromancer);
     /// True when the cargo drop can accept another order.
     bool canQueueSupplyDrop() const;
     /// Queue one paid cargo order (payload is applied when the crate lands).

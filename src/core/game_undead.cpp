@@ -58,10 +58,15 @@ void Game::resetUndeadRun() {
     undeadSpawnTimer_ = 0.0f;
     undeadIntermission_ = undead::firstWaveDelaySeconds();
     undeadWaveActive_ = false;
+    undeadIntroKinds_.clear();
+    undeadWaveIntroTimer_ = 0.0f;
+    undeadSeenKindsMask_ = 0;
     undeadPathSearches_ = 0;
 
     for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
     supplyPlane_ = SupplyPlane{};
+    for (EnemyProjectile& p : enemyProjectiles) p = EnemyProjectile{};
+    for (UndeadHazard& h : undeadHazards) h = UndeadHazard{};
 }
 
 void Game::startUndeadWave() {
@@ -69,10 +74,26 @@ void Game::startUndeadWave() {
 
     ++undeadWave_;
     const undead::WaveComposition plan = undead::composition(undeadWave_);
-    undeadSpawnQueue_[undead::WALKER] = plan.walkers;
-    undeadSpawnQueue_[undead::RUNNER] = plan.runners;
-    undeadSpawnQueue_[undead::BRUTE]  = plan.brutes;
-    undeadSpawnQueue_[undead::BOSS]   = plan.bosses;
+    const int counts[undead::KIND_COUNT] = {
+        plan.walkers, plan.runners, plan.brutes, plan.bosses,
+        plan.crawlers, plan.spitters, plan.bloaters, plan.stalkers,
+        plan.shielders, plan.howlers, plan.wraiths, plan.screamers,
+        plan.juggernauts, plan.necromancers, plan.hounds, plan.gasGhouls,
+        plan.banshees, plan.behemoths, plan.throwers
+    };
+    undeadIntroKinds_.clear();
+    for (int k = 0; k < undead::KIND_COUNT; ++k) {
+        undeadSpawnQueue_[k] = counts[k];
+        if (counts[k] <= 0) continue;
+        const uint32_t bit = 1u << k;
+        if ((undeadSeenKindsMask_ & bit) == 0u) {
+            undeadSeenKindsMask_ |= bit;
+            undeadIntroKinds_.push_back(static_cast<undead::Kind>(k));
+        }
+    }
+    undeadWaveIntroTimer_ = undeadIntroKinds_.empty()
+                                ? 0.0f
+                                : kUndeadWaveIntroSeconds;
     undeadSpawnsRemaining_ = plan.total();
     undeadWaveTotal_ = plan.total();
     undeadWaveKilled_ = 0;
@@ -80,9 +101,9 @@ void Game::startUndeadWave() {
     undeadWaveActive_ = true;
 
     std::cout << "[Undead] Wave " << undeadWave_ << " incoming: "
-              << plan.walkers << " walkers, " << plan.runners << " runners, "
-              << plan.brutes << " brutes, " << plan.bosses << " boss(es)"
-              << std::endl;
+              << plan.total() << " undead (" << plan.walkers << " walkers, "
+              << plan.runners << " runners, " << plan.brutes << " brutes, "
+              << plan.bosses << " boss(es))" << std::endl;
     playUiSound("round_start");
 }
 
@@ -163,6 +184,20 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].revealBlinkTime = -1.0f;
         enemies[i].wanderTimer = 0.0f;
         enemies[i].wanderSide = random01() < 0.5f ? -1.0f : 1.0f;
+        enemies[i].specialTimer = 0.4f + random01() * 0.6f;
+        enemies[i].fuseTimer = 0.0f;
+        enemies[i].sprintTimer = 0.0f;
+        enemies[i].forcedRevealTimer = 0.0f;
+        enemies[i].exposedTimer = 0.0f;
+        enemies[i].airborne = false;
+        enemies[i].thrownAirborne = false;
+        enemies[i].airHitUsed = false;
+        enemies[i].airVelocity = glm::vec3(0.0f);
+        enemies[i].airTime = 0.0f;
+        if (kind == undead::THROWER) enemies[i].specialTimer = 0.45f;
+        if (kind == undead::CRAWLER) enemies[i].specialTimer = 0.75f;
+        if (kind == undead::NECROMANCER) enemies[i].specialTimer = 0.35f;
+        if (kind == undead::HOWLER) enemies[i].specialTimer = 0.8f;
         lastSpawnedEnemy_ = i;
         activeEnemies++;
         break;
@@ -179,6 +214,21 @@ void Game::updateUndeadReveals(float deltaTime) {
             continue;
         }
         const glm::vec3 position(enemy.x, enemy.y, enemy.z);
+        if (enemy.forcedRevealTimer > 0.0f) {
+            // Banshee / Stalker reveal ignores movement and runs one full
+            // 3-blink sequence.
+            enemy.forcedRevealTimer = std::max(0.0f, enemy.forcedRevealTimer - deltaTime);
+            if (enemy.revealBlinkTime < 0.0f) enemy.revealBlinkTime = 0.0f;
+            enemy.revealBlinkTime += deltaTime;
+            if (enemy.revealBlinkTime >= undead::kRevealBlinkDuration ||
+                enemy.forcedRevealTimer <= 0.0f) {
+                enemy.revealBlinkTime = -1.0f;
+                enemy.forcedRevealTimer = 0.0f;
+                enemy.revealStationaryTime = 0.0f;
+                enemy.revealAnchor = position;
+            }
+            continue;
+        }
         const float moved = glm::length(position - enemy.revealAnchor);
 
         if (enemy.revealBlinkTime >= 0.0f) {
@@ -217,6 +267,10 @@ void Game::updateUndeadMode(float deltaTime) {
 
     updateSupplyDrops(deltaTime);
     updateUndeadReveals(deltaTime);
+    updateUndeadEffects(deltaTime);
+    if (undeadWaveIntroTimer_ > 0.0f) {
+        undeadWaveIntroTimer_ = std::max(0.0f, undeadWaveIntroTimer_ - deltaTime);
+    }
 
     if (isDead || matchOver_) return;
 
@@ -692,6 +746,358 @@ void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) 
     }
 }
 
+float Game::undeadIncomingDamageScale(const Enemy& enemy,
+                                      UndeadDamageSource source,
+                                      const glm::vec3& incomingDir,
+                                      bool headshot) const {
+    if (!isUndeadMode()) return 1.0f;
+    const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
+                                  ? enemy.undeadKind
+                                  : undead::WALKER;
+    if (kind == undead::SHIELDER &&
+        source != UNDEAD_DMG_EXPLOSION && source != UNDEAD_DMG_FIRE &&
+        source != UNDEAD_DMG_OTHER) {
+        // Headshots bypass the shield; a body/limb shot from the front is
+        // absorbed, while flanking shots connect normally.
+        if (!(source == UNDEAD_DMG_BULLET && headshot)) {
+            glm::vec3 dir(incomingDir.x, 0.0f, incomingDir.z);
+            const float len = glm::length(dir);
+            if (len > 0.001f) {
+                dir /= len;
+                const float yawRad = glm::radians(enemy.yaw);
+                const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+                if (glm::dot(dir, forward) < -0.35f) return 0.0f;
+            }
+        }
+    }
+    if (kind == undead::WRAITH && source == UNDEAD_DMG_BULLET) {
+        const bool revealed = enemy.revealBlinkTime >= 0.0f ||
+                              enemy.forcedRevealTimer > 0.0f;
+        const bool burning = enemy.burnTime > 0.0f || enemy.burnDps > 0.0f ||
+                             enemy.exposedTimer > 0.0f;
+        if (!revealed && !burning) return 0.25f;
+    }
+    return 1.0f;
+}
+
+void Game::spawnEnemyProjectile(const glm::vec3& from, const glm::vec3& velocity,
+                                float damage, int kind, const glm::vec3& color) {
+    for (int i = 0; i < MAX_ENEMY_PROJECTILES; ++i) {
+        if (enemyProjectiles[i].active) continue;
+        EnemyProjectile& p = enemyProjectiles[i];
+        p.active = true;
+        p.position = from;
+        p.velocity = velocity;
+        p.damage = damage;
+        p.radius = kind == 0 ? 0.22f : 0.35f;
+        p.lifetime = 4.0f;
+        p.kind = kind;
+        p.color = color;
+        return;
+    }
+}
+
+void Game::spawnUndeadGasCloud(const glm::vec3& position, float radius,
+                               float duration, float dps) {
+    for (int i = 0; i < MAX_UNDEAD_HAZARDS; ++i) {
+        if (undeadHazards[i].active) continue;
+        UndeadHazard& h = undeadHazards[i];
+        h.active = true;
+        h.position = position;
+        h.radius = radius;
+        h.remaining = duration;
+        h.tickTimer = 0.0f;
+        h.dps = dps;
+        return;
+    }
+}
+
+void Game::detonateUndeadBlast(const Enemy& source, float radius, float damage,
+                               bool hurtUndead) {
+    const undead::Kind kind = undead::validKind(static_cast<int>(source.undeadKind))
+                                  ? source.undeadKind
+                                  : undead::WALKER;
+    const undead::Def& def = undead::def(kind);
+    const glm::vec3 pos(source.x, source.y + 0.55f * def.scale, source.z);
+    const float enraged = undeadEnragedByHowler(source) ? 1.25f : 1.0f;
+
+    playSoundEffect("explosion", pos, 1.0f);
+    for (int i = 0; i < MAX_EXPLOSIONS; ++i) {
+        if (explosions[i].active) continue;
+        explosions[i].position = pos;
+        explosions[i].scale = 0.4f;
+        explosions[i].maxScale = std::max(2.0f, radius);
+        explosions[i].lifetime = 0.45f;
+        explosions[i].active = true;
+        explosions[i].color = glm::vec3(1.0f, 0.45f, 0.12f);
+        break;
+    }
+
+    if (!isDead && !spectatorMode &&
+        distanceToStanceBody(pos, playerPos, camera.Yaw,
+                             static_cast<uint8_t>(stance_)) < radius) {
+        damagePlayer(damage * enraged, ammo::FMJ);
+    }
+
+    if (hurtUndead) {
+        const float enemyDamage = damage * 0.5f;
+        for (int j = 0; j < MAX_ENEMIES; ++j) {
+            Enemy& other = enemies[j];
+            if (&other == &source || !other.active || !other.alive) continue;
+            const undead::Kind otherKind =
+                undead::validKind(static_cast<int>(other.undeadKind))
+                    ? other.undeadKind
+                    : undead::WALKER;
+            const float scale = undead::def(otherKind).scale;
+            const float d = distanceToBody(pos,
+                                           glm::vec3(other.x, other.y, other.z),
+                                           bodyHeight * scale);
+            if (d >= radius) continue;
+            const float mult = undeadIncomingDamageScale(
+                other, UNDEAD_DMG_EXPLOSION, glm::vec3(0.0f));
+            other.health -= enemyDamage * mult;
+            other.anim.damage = 1.0f;
+            if (other.health <= 0.0f) killEnemy(other);
+        }
+    }
+}
+
+bool Game::undeadEnragedByHowler(const Enemy& enemy) const {
+    if (!isUndeadMode()) return false;
+    for (int j = 0; j < MAX_ENEMIES; ++j) {
+        const Enemy& other = enemies[j];
+        if (&other == &enemy || !other.active || !other.alive) continue;
+        if (other.undeadKind != undead::HOWLER) continue;
+        const float dx = other.x - enemy.x;
+        const float dz = other.z - enemy.z;
+        if (dx * dx + dz * dz <= 8.0f * 8.0f &&
+            std::abs(other.y - enemy.y) < 3.0f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Game::launchCrawlerLeap(Enemy& enemy) {
+    const glm::vec3 start(enemy.x, enemy.y, enemy.z);
+    glm::vec3 delta = playerPos - start;
+    delta.y = 0.0f;
+    const float horizontal = glm::length(delta);
+    if (horizontal < 0.01f) return;
+    const glm::vec3 dir = delta / horizontal;
+    const float range = std::min(horizontal, undead::kCrawlerLeapRange);
+    glm::vec3 landing = start + dir * range;
+    landing.y = playerPos.y;
+    // Do not launch beyond the map floor when the player is below a ledge.
+    if (currentMap) {
+        float floorY = landing.y;
+        if (currentMap->getFloorBelow(glm::vec3(landing.x, landing.y + 1.0f,
+                                               landing.z), 0.25f, 12.0f, floorY)) {
+            landing.y = floorY + 0.02f;
+        }
+    }
+    const float flight = glm::clamp(range / 12.0f, 0.35f, 0.95f);
+    constexpr float kGravity = 15.0f;
+    glm::vec3 vel = (landing - start) / flight;
+    vel.y = (landing.y - start.y + 0.5f * kGravity * flight * flight) / flight;
+    enemy.airborne = true;
+    enemy.thrownAirborne = false;
+    enemy.airHitUsed = false;
+    enemy.airTime = 0.0f;
+    enemy.airVelocity = vel;
+    enemy.verticalVelocity = 0.0f;
+    enemy.navPath.clear();
+    enemy.navIndex = 0;
+    enemy.anim.shoot = 1.0f;
+}
+
+void Game::launchThrownUndead(int throwerIndex, int targetIndex) {
+    if (throwerIndex < 0 || throwerIndex >= MAX_ENEMIES ||
+        targetIndex < 0 || targetIndex >= MAX_ENEMIES ||
+        throwerIndex == targetIndex) return;
+    Enemy& target = enemies[targetIndex];
+    const undead::Kind targetKind =
+        undead::validKind(static_cast<int>(target.undeadKind))
+            ? target.undeadKind
+            : undead::WALKER;
+    if (!undead::throwableByThrower(targetKind)) return;
+
+    const glm::vec3 start(target.x, target.y, target.z);
+    glm::vec3 delta = playerPos - start;
+    delta.y = 0.0f;
+    const float horizontal = glm::length(delta);
+    if (horizontal < 0.01f) return;
+    const glm::vec3 dir = delta / horizontal;
+    const float range = std::min(horizontal, undead::kThrowerThrowRange);
+    glm::vec3 landing = start + dir * range;
+    float landingY = start.y;
+    if (range >= horizontal - 0.01f) {
+        landingY = playerPos.y;
+    } else if (currentMap) {
+        float floorY = start.y;
+        if (currentMap->getFloorBelow(glm::vec3(landing.x, start.y + 2.0f,
+                                               landing.z), 0.25f, 10.0f, floorY)) {
+            landingY = floorY + 0.02f;
+        }
+    }
+    landing.y = landingY;
+    const float flight = glm::clamp(range / 18.0f, 0.45f, 1.80f);
+    constexpr float kGravity = 15.0f;
+    glm::vec3 vel = (landing - start) / flight;
+    vel.y = (landingY - start.y + 0.5f * kGravity * flight * flight) / flight;
+
+    target.airborne = true;
+    target.thrownAirborne = true;
+    target.airHitUsed = false;
+    target.airTime = 0.0f;
+    target.airVelocity = vel;
+    target.verticalVelocity = 0.0f;
+    target.navPath.clear();
+    target.navIndex = 0;
+    target.attackCooldown = std::max(target.attackCooldown, 0.5f);
+    target.anim.shoot = 1.0f;
+    enemies[throwerIndex].anim.shoot = 1.0f;
+    playSoundEffect("jump", start + glm::vec3(0.0f, 0.8f, 0.0f), 0.8f);
+}
+
+void Game::tryNecromancerRaise(Enemy& necromancer) {
+    int best = -1;
+    float bestDist = 10.0f;
+    for (int j = 0; j < MAX_ENEMIES; ++j) {
+        Enemy& corpse = enemies[j];
+        if (&corpse == &necromancer || !corpse.active || corpse.alive ||
+            corpse.airborne || corpse.deathTimer <= 0.0f) {
+            continue;
+        }
+        const undead::Kind kind =
+            undead::validKind(static_cast<int>(corpse.undeadKind))
+                ? corpse.undeadKind
+                : undead::WALKER;
+        if (kind != undead::WALKER && kind != undead::RUNNER) continue;
+        const glm::vec3 a(corpse.x, corpse.y, corpse.z);
+        const glm::vec3 b(necromancer.x, necromancer.y, necromancer.z);
+        const float d = horizontalDistance(a, b);
+        if (d >= bestDist || std::abs(a.y - b.y) > 3.0f) continue;
+        bestDist = d;
+        best = j;
+    }
+    if (best < 0) return;
+
+    Enemy& revived = enemies[best];
+    const undead::Kind kind =
+        undead::validKind(static_cast<int>(revived.undeadKind))
+            ? revived.undeadKind
+            : undead::WALKER;
+    const undead::Def& def = undead::def(kind);
+    revived.alive = true;
+    revived.maxHealth = def.health * undead::healthScale(undeadWave_);
+    revived.health = revived.maxHealth;
+    revived.deathTimer = 0.0f;
+    revived.anim = humanoid::Anim{};
+    revived.attackCooldown = 0.5f + random01() * 0.4f;
+    revived.burnTime = 0.0f;
+    revived.burnDps = 0.0f;
+    revived.airborne = false;
+    revived.thrownAirborne = false;
+    revived.airVelocity = glm::vec3(0.0f);
+    revived.airTime = 0.0f;
+    revived.navPath.clear();
+    revived.navIndex = 0;
+    revived.navRepathTimer = 0.0f;
+    revived.stuckTimer = 0.0f;
+    revived.verticalVelocity = 0.0f;
+    revived.revealAnchor = glm::vec3(revived.x, revived.y, revived.z);
+    revived.revealStationaryTime = 0.0f;
+    revived.revealBlinkTime = -1.0f;
+    revived.forcedRevealTimer = 0.0f;
+    revived.exposedTimer = 0.0f;
+    revived.specialTimer = 0.5f;
+    revived.fuseTimer = 0.0f;
+    revived.sprintTimer = 0.0f;
+    playSoundEffect("enemy_death",
+                    glm::vec3(revived.x, revived.y + 0.8f, revived.z), 0.45f);
+}
+
+void Game::updateUndeadEffects(float deltaTime) {
+    // Ranged enemy projectiles.
+    for (int i = 0; i < MAX_ENEMY_PROJECTILES; ++i) {
+        EnemyProjectile& p = enemyProjectiles[i];
+        if (!p.active) continue;
+        p.lifetime -= deltaTime;
+        if (p.lifetime <= 0.0f) { p.active = false; continue; }
+        const glm::vec3 prev = p.position;
+        p.velocity.y -= 14.0f * deltaTime;
+        p.position += p.velocity * deltaTime;
+
+        bool blocked = false;
+        if (currentMap) {
+            const glm::vec3 r(p.radius, p.radius, p.radius);
+            if (currentMap->boxOverlapsBlock(p.position - r, p.position + r)) {
+                blocked = true;
+            } else {
+                float floorY = p.position.y;
+                if (currentMap->getFloorBelow(
+                        glm::vec3(p.position.x, std::max(prev.y, p.position.y) + 0.2f,
+                                  p.position.z),
+                        p.radius, 30.0f, floorY) &&
+                    p.position.y <= floorY + p.radius) {
+                    blocked = true;
+                }
+            }
+        }
+        if (blocked) { p.active = false; continue; }
+
+        if (!isDead && !spectatorMode) {
+            const float d = distanceToStanceBody(
+                p.position, playerPos, camera.Yaw,
+                static_cast<uint8_t>(stance_));
+            if (d <= p.radius + 0.15f) {
+                damagePlayer(p.damage, ammo::FMJ);
+                p.active = false;
+                continue;
+            }
+        }
+    }
+
+    // Lingering gas clouds.
+    for (int i = 0; i < MAX_UNDEAD_HAZARDS; ++i) {
+        UndeadHazard& h = undeadHazards[i];
+        if (!h.active) continue;
+        h.remaining -= deltaTime;
+        h.tickTimer -= deltaTime;
+        if (h.tickTimer <= 0.0f) {
+            h.tickTimer = 0.5f;
+            if (!isDead && !spectatorMode) {
+                const glm::vec3 d = playerPos - h.position;
+                const float horizontal = std::sqrt(d.x * d.x + d.z * d.z);
+                if (horizontal <= h.radius && std::abs(d.y) <= 2.2f) {
+                    damagePlayer(h.dps * 0.5f, ammo::FMJ);
+                }
+            }
+        }
+        if (h.remaining <= 0.0f) h.active = false;
+    }
+}
+
+void Game::renderUndeadEffects() {
+    if (!isUndeadMode()) return;
+    for (const EnemyProjectile& p : enemyProjectiles) {
+        if (!p.active) continue;
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position);
+        m = glm::scale(m, glm::vec3(p.radius * 2.0f));
+        renderer.drawCube(m, p.color);
+    }
+    for (const UndeadHazard& h : undeadHazards) {
+        if (!h.active) continue;
+        const float pulse = 0.75f + 0.25f * std::sin(h.remaining * 6.0f);
+        glm::mat4 m = glm::translate(glm::mat4(1.0f),
+                                     h.position + glm::vec3(0.0f, 0.55f, 0.0f));
+        m = glm::scale(m, glm::vec3(h.radius * 1.5f * pulse, 1.1f,
+                                    h.radius * 1.5f * pulse));
+        renderer.drawCube(m, glm::vec3(0.24f, 0.48f, 0.16f));
+    }
+}
+
 void Game::updateUndeadEnemies(float deltaTime) {
     ensureUndeadNavigation();
     // Spread A* work: at most two route searches per frame even when many
@@ -718,185 +1124,493 @@ void Game::updateUndeadEnemies(float deltaTime) {
         if (!undead::validKind(static_cast<int>(enemy.undeadKind))) {
             enemy.undeadKind = undead::WALKER;
         }
-        const undead::Def& def = undead::def(enemy.undeadKind);
+        const undead::Kind kind = enemy.undeadKind;
+        const undead::Def& def = undead::def(kind);
         const glm::vec3 before(enemy.x, enemy.y, enemy.z);
-        const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+        glm::vec3 feet(enemy.x, enemy.y, enemy.z);
         glm::vec3 toPlayer = playerPos - feet;
         toPlayer.y = 0.0f;
         const float dist = glm::length(toPlayer);
         const bool canHunt = !isDead && !spectatorMode;
 
         if (enemy.attackCooldown > 0.0f) enemy.attackCooldown -= deltaTime;
+        if (enemy.specialTimer > 0.0f) enemy.specialTimer -= deltaTime;
+        if (enemy.sprintTimer > 0.0f) enemy.sprintTimer -= deltaTime;
+        if (enemy.exposedTimer > 0.0f) enemy.exposedTimer -= deltaTime;
+        const bool enraged = undeadEnragedByHowler(enemy);
+        float speedMult = enraged ? 1.30f : 1.0f;
+        const float damageMult = enraged ? 1.25f : 1.0f;
 
-        if (canHunt) {
-            // Melee is only possible when both bodies are on roughly the same
-            // floor. Horizontal range alone let enemies hit through ceilings
-            // on multi-storey maps.
-            const float verticalGap = std::abs(enemy.y - playerPos.y);
-            const bool inMelee = dist <= def.attackRange &&
-                                 verticalGap <= kUndeadAttackVerticalReach;
-            if (inMelee) {
-                enemy.stuckTimer = 0.0f;
-                if (enemy.attackCooldown <= 0.0f) {
-                    enemy.attackCooldown = def.attackCooldown;
-                    enemy.anim.shoot = 1.0f;
-                    const float damage = def.damage * undead::damageScale(undeadWave_);
+        // ── Ballistic leap / thrown body flight ────────────────────────────
+        if (enemy.airborne) {
+            enemy.airTime += deltaTime;
+            glm::vec3 next = feet;
+            enemy.airVelocity.y -= 15.0f * deltaTime;
+            next += enemy.airVelocity * deltaTime;
+            // Leaps and thrown bodies arc over low cover, so they do not
+            // collide with walls in flight; they settle on the real surface
+            // under their landing point.
+            bool blocked = false;
+            bool landed = false;
+            if (currentMap) {
+                float floorY = next.y;
+                if (currentMap->getFloorBelow(
+                        glm::vec3(next.x, std::max(feet.y, next.y) + 0.25f,
+                                  next.z),
+                        0.25f, 60.0f, floorY) &&
+                    next.y <= floorY + 0.03f) {
+                    next.y = floorY + 0.002f;
+                    landed = true;
+                }
+            } else if (next.y <= 0.0f) {
+                next.y = 0.0f;
+                landed = true;
+            }
+
+            if (canHunt && !enemy.airHitUsed) {
+                const float hd = horizontalDistance(next, playerPos);
+                const float vertical = std::abs(next.y - playerPos.y);
+                const float reach = enemy.thrownAirborne
+                                        ? 0.95f * def.scale + 0.35f
+                                        : 0.80f * def.scale + 0.35f;
+                if (hd <= reach && vertical <= 1.6f) {
+                    enemy.airHitUsed = true;
+                    float damage = def.damage * undead::damageScale(undeadWave_) *
+                                   damageMult;
+                    if (enemy.thrownAirborne) damage *= 1.25f;
                     damagePlayer(damage, ammo::FMJ);
-                    if (def.boss) {
-                        // The boss slams the ground: audible even if it missed.
-                        playSoundEffect("explosion",
-                                        feet + glm::vec3(0.0f, 0.4f, 0.0f), 0.55f);
-                    }
-                }
-            } else if (dist > 0.001f || verticalGap > kUndeadAttackVerticalReach) {
-                // Update the geometry-aware path on a timer. A failed search
-                // must also back off (never retry every frame: an unreachable
-                // player would otherwise run a full-graph A* per enemy per
-                // frame and tank the frame rate).
-                enemy.navRepathTimer -= deltaTime;
-                const bool hadPath = !enemy.navPath.empty();
-                const bool goalMoved = hadPath &&
-                    horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
-                if ((enemy.navRepathTimer <= 0.0f || goalMoved) &&
-                    undeadPathBudget_ > 0) {
-                    --undeadPathBudget_;
-                    enemy.navGoal = playerPos;
-                    std::vector<glm::vec3> path;
-                    if (findUndeadPath(feet, playerPos, path)) {
-                        enemy.navPath = std::move(path);
-                        enemy.navIndex = 0;
-                        enemy.navRepathTimer = 0.90f + random01() * 0.45f;
-                    } else {
-                        enemy.navPath.clear();
-                        enemy.navIndex = 0;
-                        enemy.navRepathTimer = 2.0f + random01() * 1.5f;
-                    }
-                }
-
-                glm::vec3 moveDir(0.0f);
-                bool followingPath = false;
-                if (!enemy.navPath.empty()) {
-                    while (enemy.navIndex < static_cast<int>(enemy.navPath.size())) {
-                        const glm::vec3& waypoint =
-                            enemy.navPath[static_cast<size_t>(enemy.navIndex)];
-                        const float wx = waypoint.x - enemy.x;
-                        const float wz = waypoint.z - enemy.z;
-                        const float wd = std::sqrt(wx * wx + wz * wz);
-                        if (wd < 0.40f &&
-                            std::abs(waypoint.y - enemy.y) < 1.15f) {
-                            ++enemy.navIndex;
-                            continue;
-                        }
-                        break;
-                    }
-                    if (enemy.navIndex < static_cast<int>(enemy.navPath.size())) {
-                        const glm::vec3& waypoint =
-                            enemy.navPath[static_cast<size_t>(enemy.navIndex)];
-                        glm::vec3 dir(waypoint.x - enemy.x, 0.0f,
-                                      waypoint.z - enemy.z);
-                        const float len = glm::length(dir);
-                        if (len > 0.001f) {
-                            moveDir = dir / len;
-                            followingPath = true;
-                        }
-                    } else {
-                        // Reached the end of the route: drop it so the next
-                        // timer retry can find a fresh one and wander meanwhile.
-                        enemy.navPath.clear();
-                        enemy.navIndex = 0;
-                    }
-                }
-                if (!followingPath && dist > 0.001f) {
-                    // No usable route (or the player is on an unreachable
-                    // island): meander generally toward the player with a
-                    // periodically flipping sideways angle. Local steering in
-                    // moveUndeadBody still slides around walls and corners.
-                    enemy.wanderTimer -= deltaTime;
-                    if (enemy.wanderTimer <= 0.0f) {
-                        enemy.wanderTimer = 0.9f + random01() * 1.4f;
-                        enemy.wanderSide = random01() < 0.5f ? -1.0f : 1.0f;
-                    }
-                    const glm::vec3 direct = toPlayer / dist;
-                    const glm::vec3 side(-direct.z, 0.0f, direct.x);
-                    moveDir = glm::normalize(direct + side * (0.55f * enemy.wanderSide));
-                }
-
-                // Simple separation keeps packs from occupying one point.
-                glm::vec3 separation(0.0f);
-                for (int j = 0; j < MAX_ENEMIES; ++j) {
-                    if (j == i || !enemies[j].active || !enemies[j].alive) continue;
-                    const glm::vec3 other(enemies[j].x, enemies[j].y, enemies[j].z);
-                    glm::vec3 away(feet.x - other.x, 0.0f, feet.z - other.z);
-                    const float d = glm::length(away);
-                    const float minGap = 0.75f * (def.scale +
-                        undead::def(enemies[j].undeadKind).scale) * 0.5f;
-                    if (d > 0.001f && d < minGap &&
-                        std::abs(other.y - enemy.y) < 1.2f) {
-                        separation += (away / d) * (1.0f - d / minGap);
-                    }
-                }
-                if (glm::length(separation) > 0.001f) {
-                    moveDir += separation * 0.55f;
-                    if (glm::length(moveDir) > 0.001f) moveDir = glm::normalize(moveDir);
-                }
-
-                const float speed = def.speed *
-                    (1.0f + std::min(0.25f, undeadWave_ * 0.005f));
-                const glm::vec3 desiredStep = moveDir * (speed * deltaTime);
-                moveUndeadBody(enemy, desiredStep, deltaTime);
-
-                // Local corner/wall steering: when the direct waypoint step is
-                // blocked, fan out to alternate headings (like sliding around
-                // a stair corner or wall edge) before ever considering the
-                // enemy stuck.
-                if (enemy.active && glm::length(moveDir) > 0.5f) {
-                    float movedX = enemy.x - before.x;
-                    float movedZ = enemy.z - before.z;
-                    float moved = std::sqrt(movedX * movedX + movedZ * movedZ);
-                    const float expected = speed * deltaTime;
-                    if (moved < expected * 0.25f) {
-                        static constexpr float kSteerAngles[] = {55.0f, -55.0f,
-                                                                  90.0f, -90.0f};
-                        for (float angleDeg : kSteerAngles) {
-                            const float angle = glm::radians(angleDeg);
-                            const float cs = std::cos(angle);
-                            const float sn = std::sin(angle);
-                            const glm::vec3 steer(
-                                (moveDir.x * cs - moveDir.z * sn) * speed *
-                                    deltaTime * 0.85f,
-                                0.0f,
-                                (moveDir.x * sn + moveDir.z * cs) * speed *
-                                    deltaTime * 0.85f);
-                            moveUndeadBody(enemy, steer, deltaTime);
-                            movedX = enemy.x - before.x;
-                            movedZ = enemy.z - before.z;
-                            moved = std::sqrt(movedX * movedX + movedZ * movedZ);
-                            if (moved >= expected * 0.25f) break;
-                        }
-                    }
-                }
-
-                // No teleporting: if movement stalls at a corner/stair, keep
-                // the body in the world and refresh its route instead.
-                if (enemy.active) {
-                    const float movedX = enemy.x - before.x;
-                    const float movedZ = enemy.z - before.z;
-                    const float moved = std::sqrt(movedX * movedX + movedZ * movedZ);
-                    const float expected = speed * deltaTime;
-                    if (moved < std::max(0.0015f, expected * 0.12f)) {
-                        enemy.stuckTimer += deltaTime;
-                    } else {
-                        enemy.stuckTimer = std::max(0.0f, enemy.stuckTimer - deltaTime * 1.5f);
-                    }
-                    if (enemy.stuckTimer >= 1.0f && !enemy.navPath.empty() &&
-                        enemy.navRepathTimer <= 0.0f) {
-                        enemy.navPath.clear();
-                        enemy.navIndex = 0;
-                        enemy.navRepathTimer = 0.0f;
+                    enemy.anim.shoot = 1.0f;
+                    if (enemy.thrownAirborne) {
+                        enemy.airVelocity *= 0.15f;
+                        enemy.airVelocity.y = -1.0f;
                     }
                 }
             }
 
+            if (blocked) {
+                next = feet;
+                landed = true;
+            }
+            enemy.x = next.x;
+            enemy.y = next.y;
+            enemy.z = next.z;
+            if (landed || enemy.airTime > 4.0f || enemy.y < -25.0f) {
+                if (landed) {
+                    placeAtSafePosition(next, 1.2f);
+                    enemy.x = next.x;
+                    enemy.y = next.y;
+                    enemy.z = next.z;
+                }
+                enemy.airborne = false;
+                enemy.thrownAirborne = false;
+                enemy.airVelocity = glm::vec3(0.0f);
+                enemy.airTime = 0.0f;
+                enemy.verticalVelocity = 0.0f;
+                enemy.navPath.clear();
+                enemy.navIndex = 0;
+                enemy.navRepathTimer = 0.0f;
+                enemy.stuckTimer = 0.0f;
+                if (enemy.y < -25.0f) {
+                    enemy.active = false;
+                    enemy.alive = false;
+                    if (activeEnemies > 0) --activeEnemies;
+                    continue;
+                }
+            }
+            const float invDt = deltaTime > 0.0001f ? 1.0f / deltaTime : 0.0f;
+            enemy.anim.advance(deltaTime,
+                               (enemy.x - before.x) * invDt,
+                               (enemy.y - before.y) * invDt,
+                               (enemy.z - before.z) * invDt, false);
+            continue;
+        }
+
+        bool launchedLeap = false;
+        if (canHunt) {
+            // Crawler: periodic ballistic pounce up to one grenade range.
+            if (kind == undead::CRAWLER && enemy.specialTimer <= 0.0f &&
+                dist > def.attackRange + 0.35f &&
+                dist <= undead::kCrawlerLeapRange &&
+                std::abs(enemy.y - playerPos.y) <= 2.0f) {
+                launchCrawlerLeap(enemy);
+                enemy.specialTimer = 2.8f + random01() * 1.4f;
+                launchedLeap = true;
+            }
+
+            // Thrower: grab a nearby small undead and hurl it at the player.
+            if (kind == undead::THROWER && enemy.specialTimer <= 0.0f) {
+                int best = -1;
+                float bestDist = undead::kThrowerGrabRadius;
+                for (int j = 0; j < MAX_ENEMIES; ++j) {
+                    if (j == i) continue;
+                    Enemy& other = enemies[j];
+                    if (!other.active || !other.alive || other.airborne) continue;
+                    const undead::Kind ok =
+                        undead::validKind(static_cast<int>(other.undeadKind))
+                            ? other.undeadKind
+                            : undead::WALKER;
+                    if (!undead::throwableByThrower(ok)) continue;
+                    const float d = horizontalDistance(
+                        glm::vec3(other.x, other.y, other.z), feet);
+                    if (d < bestDist && std::abs(other.y - enemy.y) < 2.2f) {
+                        bestDist = d;
+                        best = j;
+                    }
+                }
+                if (best >= 0) {
+                    launchThrownUndead(i, best);
+                    enemy.specialTimer = 2.4f + random01() * 0.8f;
+                } else {
+                    enemy.specialTimer = 0.8f;
+                }
+            }
+
+            // Necromancer raises fallen Walkers / Runners.
+            if (kind == undead::NECROMANCER && enemy.specialTimer <= 0.0f) {
+                tryNecromancerRaise(enemy);
+                enemy.specialTimer = 1.8f + random01() * 0.7f;
+            }
+
+            // Howler scream heartbeat (aura itself is resolved dynamically).
+            if (kind == undead::HOWLER && enemy.specialTimer <= 0.0f) {
+                enemy.specialTimer = 4.2f;
+                enemy.anim.shoot = 1.0f;
+                playSoundEffect("enemy_death",
+                                feet + glm::vec3(0.0f, 1.0f, 0.0f), 0.5f);
+            }
+
+            // Stalker sprint / reveal windows.
+            if (kind == undead::STALKER && enemy.specialTimer <= 0.0f &&
+                dist > def.attackRange) {
+                enemy.specialTimer = 3.0f + random01() * 1.5f;
+                enemy.sprintTimer = 0.85f;
+                enemy.forcedRevealTimer = undead::kRevealBlinkDuration;
+                if (enemy.revealBlinkTime < 0.0f) enemy.revealBlinkTime = 0.0f;
+                enemy.revealAnchor = feet;
+            }
+            if (kind == undead::STALKER && enemy.sprintTimer > 0.0f) {
+                speedMult *= 1.35f;
+            }
+
+            // Behemoth charge.
+            if (kind == undead::BEHEMOTH && enemy.specialTimer <= 0.0f &&
+                dist > def.attackRange && dist <= 16.0f &&
+                std::abs(enemy.y - playerPos.y) < 2.0f) {
+                enemy.specialTimer = 6.5f;
+                enemy.sprintTimer = 1.05f;
+                enemy.anim.shoot = 1.0f;
+            }
+            if (kind == undead::BEHEMOTH && enemy.sprintTimer > 0.0f) {
+                speedMult *= 1.90f;
+            }
+        }
+
+        if (canHunt && !launchedLeap) {
+            const float verticalGap = std::abs(enemy.y - playerPos.y);
+            const bool sameFloor = verticalGap <= kUndeadAttackVerticalReach;
+            bool skipMelee = undead::rangedAttacker(kind);
+            bool skipMovement = false;
+
+            // Ranged specials: Spitter spits acid, Banshee screams.
+            if (kind == undead::SPITTER) {
+                if (dist <= def.attackRange && sameFloor) {
+                    if (enemy.attackCooldown <= 0.0f) {
+                        enemy.attackCooldown = def.attackCooldown;
+                        enemy.anim.shoot = 1.0f;
+                        const glm::vec3 from(feet.x,
+                                             feet.y + 1.15f * def.scale, feet.z);
+                        const glm::vec3 target =
+                            playerPos + glm::vec3(0.0f, currentBodyCenterHeight(),
+                                                  0.0f);
+                        glm::vec3 delta = target - from;
+                        const float horiz = std::sqrt(delta.x * delta.x +
+                                                      delta.z * delta.z);
+                        const float flight = glm::clamp(horiz / 16.0f, 0.25f, 0.8f);
+                        constexpr float kGravity = 14.0f;
+                        glm::vec3 vel = delta / flight;
+                        vel.y = (delta.y + 0.5f * kGravity * flight * flight) /
+                                flight;
+                        spawnEnemyProjectile(
+                            from, vel,
+                            def.damage * undead::damageScale(undeadWave_) *
+                                damageMult,
+                            0, glm::vec3(0.55f, 0.90f, 0.22f));
+                    }
+                    skipMovement = true;
+                    if (dist < 2.0f && dist > 0.001f) {
+                        const glm::vec3 away = -toPlayer / dist;
+                        moveUndeadBody(enemy,
+                                       away * (def.speed * 0.55f * speedMult *
+                                               deltaTime),
+                                       deltaTime);
+                    }
+                }
+            } else if (kind == undead::BANSHEE) {
+                if (dist <= def.attackRange && verticalGap <= 2.5f) {
+                    if (enemy.attackCooldown <= 0.0f) {
+                        enemy.attackCooldown = def.attackCooldown;
+                        enemy.anim.shoot = 1.0f;
+                        damagePlayer(def.damage * undead::damageScale(undeadWave_) *
+                                         damageMult,
+                                     ammo::FMJ);
+                        flashEffectTime = std::max(flashEffectTime, 0.35f);
+                        isFlashed = flashEffectTime > 0.0f;
+                        for (int j = 0; j < MAX_ENEMIES; ++j) {
+                            Enemy& other = enemies[j];
+                            if (!other.active || !other.alive) continue;
+                            const float dx = other.x - enemy.x;
+                            const float dz = other.z - enemy.z;
+                            if (dx * dx + dz * dz <= 8.0f * 8.0f &&
+                                std::abs(other.y - enemy.y) < 4.0f) {
+                                other.forcedRevealTimer = std::max(
+                                    other.forcedRevealTimer,
+                                    undead::kRevealBlinkDuration);
+                                if (other.revealBlinkTime < 0.0f)
+                                    other.revealBlinkTime = 0.0f;
+                                other.revealAnchor =
+                                    glm::vec3(other.x, other.y, other.z);
+                            }
+                        }
+                        playSoundEffect("enemy_death",
+                                        feet + glm::vec3(0.0f, 1.1f, 0.0f),
+                                        0.85f);
+                    }
+                    skipMovement = true;
+                }
+            }
+
+            if (!skipMelee || !skipMovement) {
+                const bool inMelee = !undead::rangedAttacker(kind) &&
+                                     dist <= def.attackRange && sameFloor;
+                if (kind == undead::BLOATER) {
+                    if (inMelee && enemy.attackCooldown <= 0.0f) {
+                        enemy.attackCooldown = def.attackCooldown;
+                        enemy.anim.shoot = 1.0f;
+                        enemy.health = 0.0f;
+                        killEnemy(enemy);
+                    }
+                } else if (kind == undead::SCREAMER) {
+                    if (inMelee && enemy.fuseTimer <= 0.0f) {
+                        enemy.fuseTimer = 0.65f;
+                        enemy.anim.shoot = 1.0f;
+                    }
+                    if (enemy.fuseTimer > 0.0f) {
+                        enemy.fuseTimer -= deltaTime;
+                        skipMovement = true;
+                        if (enemy.fuseTimer <= 0.0f) {
+                            enemy.fuseTimer = 0.01f;   // mark as detonated
+                            enemy.health = 0.0f;
+                            killEnemy(enemy);
+                        }
+                    }
+                } else if (inMelee) {
+                    enemy.stuckTimer = 0.0f;
+                    if (enemy.attackCooldown <= 0.0f) {
+                        enemy.attackCooldown = def.attackCooldown;
+                        enemy.anim.shoot = 1.0f;
+                        const float damage =
+                            def.damage * undead::damageScale(undeadWave_) *
+                            damageMult;
+                        damagePlayer(damage, ammo::FMJ);
+                        if (kind == undead::STALKER) {
+                            enemy.forcedRevealTimer = std::max(
+                                enemy.forcedRevealTimer,
+                                undead::kRevealBlinkDuration);
+                            if (enemy.revealBlinkTime < 0.0f)
+                                enemy.revealBlinkTime = 0.0f;
+                            enemy.revealAnchor = feet;
+                        }
+                        if (kind == undead::GAS_GHOUL) {
+                            spawnUndeadGasCloud(feet, 1.8f, 2.5f,
+                                                def.damage *
+                                                    undead::damageScale(
+                                                        undeadWave_) *
+                                                    0.8f);
+                        }
+                        if (def.boss) {
+                            playSoundEffect("explosion",
+                                            feet + glm::vec3(0.0f, 0.4f, 0.0f),
+                                            0.55f);
+                        }
+                    }
+                } else if (!skipMovement &&
+                           (dist > 0.001f ||
+                            verticalGap > kUndeadAttackVerticalReach)) {
+                    // Update the geometry-aware path on a timer. A failed
+                    // search must also back off (never retry every frame).
+                    enemy.navRepathTimer -= deltaTime;
+                    const bool hadPath = !enemy.navPath.empty();
+                    const bool goalMoved =
+                        hadPath &&
+                        horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
+                    if ((enemy.navRepathTimer <= 0.0f || goalMoved) &&
+                        undeadPathBudget_ > 0) {
+                        --undeadPathBudget_;
+                        enemy.navGoal = playerPos;
+                        std::vector<glm::vec3> path;
+                        if (findUndeadPath(feet, playerPos, path)) {
+                            enemy.navPath = std::move(path);
+                            enemy.navIndex = 0;
+                            enemy.navRepathTimer = 0.90f + random01() * 0.45f;
+                        } else {
+                            enemy.navPath.clear();
+                            enemy.navIndex = 0;
+                            enemy.navRepathTimer = 2.0f + random01() * 1.5f;
+                        }
+                    }
+
+                    glm::vec3 moveDir(0.0f);
+                    bool followingPath = false;
+                    if (!enemy.navPath.empty()) {
+                        while (enemy.navIndex <
+                               static_cast<int>(enemy.navPath.size())) {
+                            const glm::vec3& waypoint =
+                                enemy.navPath[static_cast<size_t>(
+                                    enemy.navIndex)];
+                            const float wx = waypoint.x - enemy.x;
+                            const float wz = waypoint.z - enemy.z;
+                            const float wd = std::sqrt(wx * wx + wz * wz);
+                            if (wd < 0.40f &&
+                                std::abs(waypoint.y - enemy.y) < 1.15f) {
+                                ++enemy.navIndex;
+                                continue;
+                            }
+                            break;
+                        }
+                        if (enemy.navIndex <
+                            static_cast<int>(enemy.navPath.size())) {
+                            const glm::vec3& waypoint =
+                                enemy.navPath[static_cast<size_t>(
+                                    enemy.navIndex)];
+                            glm::vec3 dir(waypoint.x - enemy.x, 0.0f,
+                                          waypoint.z - enemy.z);
+                            const float len = glm::length(dir);
+                            if (len > 0.001f) {
+                                moveDir = dir / len;
+                                followingPath = true;
+                            }
+                        } else {
+                            enemy.navPath.clear();
+                            enemy.navIndex = 0;
+                        }
+                    }
+                    if (!followingPath && dist > 0.001f) {
+                        enemy.wanderTimer -= deltaTime;
+                        if (enemy.wanderTimer <= 0.0f) {
+                            enemy.wanderTimer = 0.9f + random01() * 1.4f;
+                            enemy.wanderSide =
+                                random01() < 0.5f ? -1.0f : 1.0f;
+                        }
+                        const glm::vec3 direct = toPlayer / dist;
+                        const glm::vec3 side(-direct.z, 0.0f, direct.x);
+                        moveDir = glm::normalize(
+                            direct + side * (0.55f * enemy.wanderSide));
+                    }
+
+                    // Stalker orbits / flanks around the player when close.
+                    if (kind == undead::STALKER && dist < 9.0f &&
+                        dist > def.attackRange && dist > 0.001f) {
+                        const glm::vec3 direct = toPlayer / dist;
+                        const glm::vec3 tangent(-direct.z, 0.0f, direct.x);
+                        const float side = enemy.wanderSide >= 0.0f ? 1.0f : -1.0f;
+                        const glm::vec3 mix =
+                            direct * 0.35f + tangent * (0.90f * side);
+                        if (glm::length(mix) > 0.001f) {
+                            moveDir = glm::normalize(mix);
+                        }
+                    }
+
+                    // Simple separation keeps packs from occupying one point.
+                    glm::vec3 separation(0.0f);
+                    for (int j = 0; j < MAX_ENEMIES; ++j) {
+                        if (j == i || !enemies[j].active ||
+                            !enemies[j].alive)
+                            continue;
+                        const glm::vec3 other(enemies[j].x, enemies[j].y,
+                                              enemies[j].z);
+                        glm::vec3 away(feet.x - other.x, 0.0f,
+                                       feet.z - other.z);
+                        const float d = glm::length(away);
+                        const float minGap =
+                            0.75f *
+                            (def.scale +
+                             undead::def(enemies[j].undeadKind).scale) *
+                            0.5f;
+                        if (d > 0.001f && d < minGap &&
+                            std::abs(other.y - enemy.y) < 1.2f) {
+                            separation += (away / d) * (1.0f - d / minGap);
+                        }
+                    }
+                    if (glm::length(separation) > 0.001f) {
+                        moveDir += separation * 0.55f;
+                        if (glm::length(moveDir) > 0.001f)
+                            moveDir = glm::normalize(moveDir);
+                    }
+
+                    const float speed =
+                        def.speed *
+                        (1.0f + std::min(0.25f, undeadWave_ * 0.005f)) *
+                        speedMult;
+                    const glm::vec3 desiredStep = moveDir * (speed * deltaTime);
+                    moveUndeadBody(enemy, desiredStep, deltaTime);
+
+                    if (enemy.active && glm::length(moveDir) > 0.5f) {
+                        float movedX = enemy.x - before.x;
+                        float movedZ = enemy.z - before.z;
+                        float moved =
+                            std::sqrt(movedX * movedX + movedZ * movedZ);
+                        const float expected = speed * deltaTime;
+                        if (moved < expected * 0.25f) {
+                            static constexpr float kSteerAngles[] = {
+                                55.0f, -55.0f, 90.0f, -90.0f};
+                            for (float angleDeg : kSteerAngles) {
+                                const float angle = glm::radians(angleDeg);
+                                const float cs = std::cos(angle);
+                                const float sn = std::sin(angle);
+                                const glm::vec3 steer(
+                                    (moveDir.x * cs - moveDir.z * sn) * speed *
+                                        deltaTime * 0.85f,
+                                    0.0f,
+                                    (moveDir.x * sn + moveDir.z * cs) * speed *
+                                        deltaTime * 0.85f);
+                                moveUndeadBody(enemy, steer, deltaTime);
+                                movedX = enemy.x - before.x;
+                                movedZ = enemy.z - before.z;
+                                moved = std::sqrt(movedX * movedX +
+                                                  movedZ * movedZ);
+                                if (moved >= expected * 0.25f) break;
+                            }
+                        }
+                    }
+
+                    if (enemy.active) {
+                        const float movedX = enemy.x - before.x;
+                        const float movedZ = enemy.z - before.z;
+                        const float moved =
+                            std::sqrt(movedX * movedX + movedZ * movedZ);
+                        const float expected = speed * deltaTime;
+                        if (moved < std::max(0.0015f, expected * 0.12f)) {
+                            enemy.stuckTimer += deltaTime;
+                        } else {
+                            enemy.stuckTimer =
+                                std::max(0.0f,
+                                         enemy.stuckTimer - deltaTime * 1.5f);
+                        }
+                        if (enemy.stuckTimer >= 1.0f &&
+                            !enemy.navPath.empty() &&
+                            enemy.navRepathTimer <= 0.0f) {
+                            enemy.navPath.clear();
+                            enemy.navIndex = 0;
+                            enemy.navRepathTimer = 0.0f;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!enemy.active || !enemy.alive) continue;
+
+        if (canHunt) {
             // Face / aim at the player from the updated position.
             glm::vec3 aim = playerPos - glm::vec3(enemy.x, enemy.y, enemy.z);
             aim.y = 0.0f;

@@ -60,6 +60,217 @@ bool weaponMagazineLook(int weaponId, MagazineLook& look) {
     }
 }
 
+
+const char* undeadShortDescription(undead::Kind kind) {
+    switch (kind) {
+        case undead::WALKER:
+            return "Standard shambler. Slow, steady and relentless.";
+        case undead::RUNNER:
+            return "Fast and fragile. Closes distance quickly.";
+        case undead::BRUTE:
+            return "Slow, tanky and hits hard in melee.";
+        case undead::BOSS:
+            return "Huge elite boss. Appears every fifth wave.";
+        case undead::CRAWLER:
+            return "Low crawler that leaps at you within grenade range.";
+        case undead::SPITTER:
+            return "Stops at mid-range and lobs acid.";
+        case undead::BLOATER:
+            return "Slow exploder. Bursts on contact or death.";
+        case undead::STALKER:
+            return "Fast flanker. Reveals briefly when sprinting or attacking.";
+        case undead::SHIELDER:
+            return "Front shield blocks body shots. Flank it or aim for the head.";
+        case undead::HOWLER:
+            return "Screams to enrage nearby undead.";
+        case undead::WRAITH:
+            return "Resists bullets unless revealed or burning.";
+        case undead::SCREAMER:
+            return "Runs in and explodes after a short fuse.";
+        case undead::JUGGERNAUT:
+            return "Heavy mini-boss with massive health.";
+        case undead::NECROMANCER:
+            return "Raises fallen Walkers and Runners.";
+        case undead::HOUND:
+            return "Very fast pack hunter in groups.";
+        case undead::GAS_GHOUL:
+            return "Leaves poison gas on death and attacks.";
+        case undead::BANSHEE:
+            return "Ranged scream reveals nearby undead and disorients.";
+        case undead::BEHEMOTH:
+            return "Mid-tier boss with a charging attack.";
+        case undead::THROWER:
+            return "Grabs small undead and hurls them at you.";
+        default:
+            return "";
+    }
+}
+
+/// Small blocky HUD portrait of an undead kind, built from flat quads so it
+/// works on every render backend. Tint and proportions follow the enemy def,
+/// with a few silhouette cues unique to each archetype.
+void drawUndeadPortrait(Renderer& renderer, float cx, float cy,
+                        undead::Kind kind) {
+    const undead::Def& def = undead::def(kind);
+    const glm::vec3 base = glm::clamp(
+        glm::vec3(def.r, def.g, def.b) * 1.55f + glm::vec3(0.05f), 0.0f, 1.0f);
+    const glm::vec3 dark(0.035f, 0.040f, 0.050f);
+    const glm::vec3 steel(0.62f, 0.68f, 0.74f);
+    const glm::vec3 accent(0.95f, 0.30f, 0.18f);
+
+    auto q = [&](float x, float y, float w, float h, const glm::vec3& color) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(cx + x, cy + y, 0.0f));
+        m = glm::scale(m, glm::vec3(w, h, 1.0f));
+        renderer.drawColoredQuad(m, color);
+    };
+
+    // Portrait backdrop and feet shadow.
+    q(0.0f, 0.0f, 46.0f, 50.0f, glm::vec3(0.025f, 0.032f, 0.042f));
+    q(0.0f, 21.0f, 30.0f, 3.0f, glm::vec3(0.07f, 0.08f, 0.10f));
+
+    const float s = glm::clamp(def.scale, 0.62f, 1.12f);
+    const float totalH = 34.0f * s;
+    const float top = -totalH * 0.5f - 1.0f;
+    const float headH = totalH * 0.19f;
+    const float torsoH = totalH * 0.34f;
+    const float legH = totalH * 0.44f;
+    const float w = 18.0f * s + 4.0f * (s - 0.62f) / 0.5f * 0.0f;
+    const float headY = top + headH * 0.5f;
+    const float torsoY = top + headH + torsoH * 0.5f;
+    const float legY = top + headH + torsoH + legH * 0.5f;
+
+    if (kind == undead::HOUND) {
+        // Four-legged silhouette.
+        q(-2.0f, torsoY - 4.0f, 26.0f * s, 9.0f * s, base);
+        q(13.0f * s, torsoY - 7.0f, 9.0f * s, 8.0f * s, base);
+        q(15.0f * s, torsoY - 8.0f, 3.0f, 3.0f, accent);
+        for (int i = 0; i < 2; ++i) {
+            q(-10.0f * s + static_cast<float>(i) * 18.0f * s,
+              torsoY + 9.0f, 3.5f, 8.0f, base * 0.85f);
+            q(-6.0f * s + static_cast<float>(i) * 18.0f * s,
+              torsoY + 9.0f, 3.5f, 8.0f, base * 0.75f);
+        }
+        return;
+    }
+
+    if (kind == undead::WRAITH || kind == undead::BANSHEE) {
+        // Pale spectral halo behind the body.
+        const glm::vec3 halo = kind == undead::WRAITH
+                                   ? glm::vec3(0.16f, 0.28f, 0.34f)
+                                   : glm::vec3(0.27f, 0.24f, 0.36f);
+        q(0.0f, torsoY - 2.0f, w * 1.35f, totalH * 0.85f, halo);
+    }
+
+    // Broad shoulders for the heavy archetypes.
+    const bool heavy = kind == undead::BRUTE || kind == undead::JUGGERNAUT ||
+                       kind == undead::BOSS || kind == undead::BEHEMOTH;
+    if (heavy) {
+        q(0.0f, torsoY - torsoH * 0.28f, w * 1.25f, torsoH * 0.38f, base * 0.85f);
+    }
+
+    // Torso, arms, legs and head.
+    const glm::vec3 bodyColor =
+        kind == undead::WRAITH ? base * 0.82f : base;
+    const float torsoW = w * (kind == undead::BLOATER ? 0.95f : 0.72f);
+    const float armW = w * (heavy ? 0.27f : 0.20f);
+    q(-torsoW * 0.5f - armW * 0.48f, torsoY + torsoH * 0.05f,
+      armW, torsoH * 0.78f, bodyColor * 0.86f);
+    q(torsoW * 0.5f + armW * 0.48f, torsoY + torsoH * 0.05f,
+      armW, torsoH * 0.78f, bodyColor * 0.86f);
+    q(0.0f, torsoY, torsoW, torsoH, bodyColor);
+    if (kind == undead::BLOATER) {
+        q(0.0f, torsoY + torsoH * 0.18f, w * 0.90f, torsoH * 0.62f,
+          base + glm::vec3(0.10f, 0.08f, 0.0f));
+    }
+    if (kind != undead::WRAITH && kind != undead::BANSHEE) {
+        q(-w * 0.21f, legY, w * 0.25f, legH, bodyColor * 0.90f);
+        q(w * 0.21f, legY, w * 0.25f, legH, bodyColor * 0.90f);
+    } else {
+        // Tattered lower strips instead of solid legs.
+        for (int i = -1; i <= 1; ++i) {
+            q(static_cast<float>(i) * w * 0.24f, legY - 1.0f,
+              w * 0.16f, legH * 0.82f, bodyColor * 0.70f);
+        }
+    }
+    q(0.0f, headY, w * 0.56f, headH, bodyColor * 1.06f);
+
+    // Archetype accents.
+    const float eyeY = headY - headH * 0.03f;
+    const float eyeX = w * 0.13f;
+    if (kind == undead::NECROMANCER) {
+        q(0.0f, headY - 1.0f, w * 0.78f, headH * 1.05f,
+          glm::vec3(0.20f, 0.14f, 0.34f));
+        q(w * 0.72f, torsoY - 2.0f, 2.2f, totalH * 0.72f,
+          glm::vec3(0.34f, 0.24f, 0.16f));
+        q(w * 0.72f, torsoY - totalH * 0.38f, 5.0f, 5.0f,
+          glm::vec3(0.55f, 0.85f, 0.55f));
+        q(-eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.65f, 1.0f, 0.60f));
+        q(eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.65f, 1.0f, 0.60f));
+    } else if (kind == undead::SHIELDER) {
+        // Shield plate held in front (right side of the portrait).
+        q(torsoW * 0.72f, torsoY + 1.0f, w * 0.24f, torsoH * 1.10f, steel);
+        q(torsoW * 0.72f, torsoY + 1.0f, w * 0.10f, torsoH * 0.65f,
+          steel * 0.75f);
+        q(-eyeX, eyeY, 2.2f, 2.2f, accent);
+        q(eyeX, eyeY, 2.2f, 2.2f, accent);
+    } else if (kind == undead::CRAWLER) {
+        q(-w * 0.58f, torsoY + torsoH * 0.45f, w * 0.42f, 3.0f, bodyColor * 0.8f);
+        q(w * 0.58f, torsoY + torsoH * 0.45f, w * 0.42f, 3.0f, bodyColor * 0.8f);
+        q(-eyeX, eyeY, 2.0f, 2.0f, accent);
+        q(eyeX, eyeY, 2.0f, 2.0f, accent);
+    } else if (kind == undead::THROWER) {
+        // Raised arms and a captured small body overhead.
+        q(-w * 0.62f, torsoY - torsoH * 0.45f, armW * 0.8f,
+          torsoH * 0.85f, bodyColor * 0.86f);
+        q(w * 0.62f, torsoY - torsoH * 0.45f, armW * 0.8f,
+          torsoH * 0.85f, bodyColor * 0.86f);
+        q(0.0f, torsoY - totalH * 0.32f, 6.0f, 7.0f,
+          glm::vec3(0.48f, 0.62f, 0.28f));
+        q(-eyeX, eyeY, 2.0f, 2.0f, accent);
+        q(eyeX, eyeY, 2.0f, 2.0f, accent);
+    } else if (kind == undead::SCREAMER || kind == undead::GAS_GHOUL) {
+        q(0.0f, torsoY, torsoW * 0.45f, torsoH * 0.45f,
+          kind == undead::SCREAMER ? glm::vec3(1.0f, 0.48f, 0.12f)
+                                   : glm::vec3(0.42f, 0.82f, 0.25f));
+        q(-eyeX, eyeY, 2.0f, 2.0f, accent);
+        q(eyeX, eyeY, 2.0f, 2.0f, accent);
+    } else if (kind == undead::SPITTER) {
+        q(0.0f, headY + headH * 0.32f, w * 0.34f, headH * 0.28f,
+          glm::vec3(0.55f, 0.95f, 0.20f));
+        q(-eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.75f, 1.0f, 0.30f));
+        q(eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.75f, 1.0f, 0.30f));
+    } else if (kind == undead::HOWLER) {
+        q(0.0f, headY + headH * 0.28f, w * 0.30f, headH * 0.34f, dark);
+        q(-eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.90f, 0.55f, 1.0f));
+        q(eyeX, eyeY, 2.0f, 2.0f, glm::vec3(0.90f, 0.55f, 1.0f));
+    } else if (kind == undead::BANSHEE) {
+        q(-w * 0.38f, headY - 1.0f, w * 0.14f, headH * 1.25f, base * 0.72f);
+        q(w * 0.38f, headY - 1.0f, w * 0.14f, headH * 1.25f, base * 0.72f);
+        q(-eyeX, eyeY, 2.0f, 2.0f, glm::vec3(1.0f, 0.95f, 1.0f));
+        q(eyeX, eyeY, 2.0f, 2.0f, glm::vec3(1.0f, 0.95f, 1.0f));
+    } else if (kind == undead::STALKER) {
+        q(-eyeX, eyeY, 2.6f, 1.7f, glm::vec3(0.85f, 0.50f, 1.0f));
+        q(eyeX, eyeY, 2.6f, 1.7f, glm::vec3(0.85f, 0.50f, 1.0f));
+    } else {
+        const glm::vec3 eyeColor =
+            (kind == undead::BOSS || kind == undead::JUGGERNAUT ||
+             kind == undead::BEHEMOTH || kind == undead::BRUTE)
+                ? glm::vec3(1.0f, 0.76f, 0.20f)
+                : accent;
+        q(-eyeX, eyeY, 2.2f, 2.2f, eyeColor);
+        q(eyeX, eyeY, 2.2f, 2.2f, eyeColor);
+        if (kind == undead::BRUTE || kind == undead::JUGGERNAUT ||
+            kind == undead::BEHEMOTH || kind == undead::BOSS) {
+            // Horns / tusks for the heavy bruisers.
+            const float hornW = w * 0.11f;
+            q(-w * 0.34f, headY - headH * 0.45f, hornW, headH * 0.75f,
+              dark + glm::vec3(0.10f, 0.07f, 0.05f));
+            q(w * 0.34f, headY - headH * 0.45f, hornW, headH * 0.75f,
+              dark + glm::vec3(0.10f, 0.07f, 0.05f));
+        }
+    }
+}
+
 } // namespace
 
 void Game::drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
@@ -206,11 +417,22 @@ void Game::renderEnemies() {
             enemyRoot = enemyRoot *
                         glm::scale(glm::mat4(1.0f), glm::vec3(enemyDef.scale));
         }
-        if (playerModel_ && enemyModelAnims[i].valid()) {
+        if (undeadMode) {
+            // Undead use the shared procedural base rig + per-kind layer stack
+            // so every archetype stays visually related and edits to the base
+            // body/limbs carry to all of them (and to future skins/clothes).
+            humanoid::render(renderer,
+                             glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
+                             enemies[i].yaw,
+                             bodyColor,
+                             healthPct, enemies[i].anim, 0.0f,
+                             false, 0,
+                             undead::look(kind), enemyDef.scale);
+        } else if (playerModel_ && enemyModelAnims[i].valid()) {
             posePlayerInstance(enemyModelAnims[i], enemies[i].anim);
             renderer.submitModel(playerModel_.get(), &enemyModelAnims[i], enemyRoot,
                                  bodyColor);
-            if (enemies[i].alive && !undeadMode) {
+            if (enemies[i].alive) {
                 renderActorWeapon(enemyRoot, enemyModelAnims[i], enemies[i].weaponId,
                                   enemies[i].yaw, enemies[i].pitch);
             }
@@ -889,6 +1111,8 @@ void Game::renderGameHUD() {
         }
     }
 
+    if (undeadMode) renderUndeadWaveIntro();
+
     // ── Match result overlay ────────────────────────────────────────────────
     if (matchOver_) {
         const float w = 340.0f, h = 108.0f;
@@ -916,6 +1140,109 @@ void Game::renderGameHUD() {
         renderer.drawTextCenteredColored(hint, cx,
                                          cy + h * 0.5f - 30.0f, 0.34f,
                                          glm::vec3(0.72f, 0.76f, 0.82f), w - 24.0f);
+    }
+}
+
+void Game::renderUndeadWaveIntro() {
+    if (!window || !isUndeadMode() || undeadWaveIntroTimer_ <= 0.0f ||
+        undeadIntroKinds_.empty()) {
+        return;
+    }
+    UIHelpers::setProjection(renderer, window);
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+
+    auto panel = [&](float cx, float cy, float w, float h, const glm::vec3& color) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(cx, cy, 0.0f));
+        m = glm::scale(m, glm::vec3(w, h, 1.0f));
+        renderer.drawColoredQuad(m, color);
+    };
+
+    const glm::vec3 kPanel(0.045f, 0.055f, 0.070f);
+    const glm::vec3 kRow(0.070f, 0.085f, 0.105f);
+    const glm::vec3 kPanelLine(0.12f, 0.14f, 0.17f);
+    const glm::vec3 kLabel(0.72f, 0.76f, 0.82f);
+    const glm::vec3 kGold(1.0f, 0.82f, 0.30f);
+
+    const float x = b.left + 14.0f;
+    const float y = b.top + 12.0f;
+    const float panelW = 236.0f;
+    const float portraitW = 46.0f;
+    const float pad = 8.0f;
+    const float descScale = 0.19f;
+    const float lineStep = 10.5f;
+    const float textX = x + pad + portraitW + pad;
+    const float descW = panelW - portraitW - pad * 3.0f;
+
+    struct IntroRow {
+        undead::Kind kind;
+        std::vector<std::string> lines;
+        float height = 50.0f;
+    };
+    std::vector<IntroRow> rows;
+    rows.reserve(undeadIntroKinds_.size());
+
+    auto wrap = [&](const std::string& text, float maxWidth) {
+        std::vector<std::string> lines;
+        std::string line;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t next = text.find(' ', pos);
+            const std::string word = text.substr(
+                pos, next == std::string::npos ? std::string::npos : next - pos);
+            const std::string candidate = line.empty() ? word : line + " " + word;
+            if (!line.empty() &&
+                renderer.getTextWidth(candidate, descScale) > maxWidth) {
+                lines.push_back(line);
+                line = word;
+            } else {
+                line = candidate;
+            }
+            if (next == std::string::npos) break;
+            pos = next + 1;
+        }
+        if (!line.empty()) lines.push_back(line);
+        return lines;
+    };
+
+    float rowsHeight = 0.0f;
+    for (undead::Kind kind : undeadIntroKinds_) {
+        IntroRow row;
+        row.kind = kind;
+        row.lines = wrap(undeadShortDescription(kind), descW);
+        row.height = std::max(50.0f,
+                              18.0f + static_cast<float>(row.lines.size()) * lineStep + 6.0f);
+        rowsHeight += row.height + 4.0f;
+        rows.push_back(std::move(row));
+    }
+    const float headerH = 24.0f;
+    const float panelH = headerH + rowsHeight + 6.0f;
+
+    panel(x + panelW * 0.5f, y + panelH * 0.5f, panelW, panelH, kPanel);
+    panel(x + 1.0f, y + panelH * 0.5f, 2.0f, panelH - 10.0f, kGold);
+    panel(x + panelW * 0.5f, y + 1.0f, panelW, 2.0f, kPanelLine);
+    renderer.drawTextColored("NEW UNDEAD THIS WAVE", x + pad + 2.0f, y + 6.0f,
+                             0.27f, kGold);
+
+    float rowY = y + headerH;
+    for (const IntroRow& row : rows) {
+        panel(x + panelW * 0.5f, rowY + row.height * 0.5f,
+              panelW - 14.0f, row.height, kRow);
+        const float portraitCx = x + pad + portraitW * 0.5f;
+        const float portraitCy = rowY + row.height * 0.5f;
+        drawUndeadPortrait(renderer, portraitCx, portraitCy, row.kind);
+
+        const undead::Def& def = undead::def(row.kind);
+        const glm::vec3 nameColor = glm::clamp(
+            glm::vec3(def.r, def.g, def.b) * 1.5f + glm::vec3(0.30f),
+            0.0f, 1.0f);
+        renderer.drawTextColored(undead::name(row.kind), textX, rowY + 4.0f,
+                                 0.25f, nameColor);
+        float lineY = rowY + 17.0f;
+        for (const std::string& line : row.lines) {
+            renderer.drawTextColored(line, textX, lineY, descScale, kLabel);
+            lineY += lineStep;
+        }
+        rowY += row.height + 4.0f;
     }
 }
 

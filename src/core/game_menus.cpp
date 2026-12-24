@@ -1945,7 +1945,7 @@ void Game::refreshTeamSetupRows() {
     if (isUndeadMode()) {
         page.add(menu::separator("UNDEAD"));
         page.add(menu::info("HOSTILE FORCE",
-                            "ENDLESS WAVES - WALKERS, RUNNERS, BRUTES AND BOSSES",
+                            "ENDLESS WAVES - 19 UNDEAD KINDS AND BOSSES",
                             "Survive, earn money and order gear by cargo drop"));
     } else {
     page.add(menu::separator("BOTS"));
