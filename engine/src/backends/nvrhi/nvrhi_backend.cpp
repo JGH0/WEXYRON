@@ -88,7 +88,7 @@ struct GltfDrawConstants {
     int32_t hasSkin;
     int32_t hasBaseColorTexture;
     int32_t hasEmissiveTexture;
-    int32_t pad;
+    int32_t thermal;
 };
 static_assert(sizeof(GltfDrawConstants) == 64 * (4 + 2 * kGltfMaxBones) + 16 * 6 + 32,
               "must match DrawBlock in engine/shaders/gltf.hlsl");
@@ -661,6 +661,7 @@ void NvrhiRenderBackend::drawModels(const std::vector<ModelDraw>* draws, const g
         const NvrhiGltfData& gpu = *static_cast<const NvrhiGltfData*>(model.gpuData());
         model.collectNodeDraws(*d.instance, d.transform, nodeDraws_);
         c.tint = glm::vec4(d.tint, 0.0f);
+        c.thermal = d.thermal ? 1 : 0;
 
         // Where these nodes were last frame; without history, where they are.
         PrevPose& prev = prevPoses_[d.instance];

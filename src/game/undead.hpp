@@ -40,7 +40,8 @@ enum Kind : uint8_t {
     BEHEMOTH = 17,   ///< mid-tier boss with a charge attack
     THROWER = 18,    ///< grabs small undead and throws them at the player
     GHOST_LADY = 19, ///< wave-10 boss: crawling, lunging spectral lady
-    KIND_COUNT = 20
+    PHIL_THE_STICK = 20, ///< wave-5 boss / wave-10+ normal stick-insect enemy
+    KIND_COUNT = 21
 };
 
 /// Animation clips used by the Ghost Lady boss (names match the glTF asset).
@@ -76,7 +77,51 @@ inline const char* bossAnimName(BossAnim anim) {
     }
 }
 
-inline bool isBossBarKind(Kind kind) { return kind == GHOST_LADY; }
+/// PSX horror stick-insect animations (clip names in phil_the_stick.glb).
+enum class StickAnim : uint8_t {
+    Idle = 0,
+    Walk,
+    Run,
+    Attack,
+    Damage,
+    Count
+};
+
+inline const char* stickAnimName(StickAnim anim) {
+    switch (anim) {
+        case StickAnim::Idle:   return "Idle";
+        case StickAnim::Walk:   return "Walk";
+        case StickAnim::Run:    return "Run";
+        case StickAnim::Attack: return "Attack";
+        case StickAnim::Damage: return "Damage";
+        default:                return "Idle";
+    }
+}
+
+/// Phil the Stick size variation: 1.0x (base size) up to 1.5x taller.
+inline constexpr float kPhilMinSizeScale = 1.0f;
+inline constexpr float kPhilMaxSizeScale = 1.5f;
+
+inline float philSizeFactor(float sizeScale) {
+    return std::clamp((sizeScale - kPhilMinSizeScale) /
+                          (kPhilMaxSizeScale - kPhilMinSizeScale),
+                      0.0f, 1.0f);
+}
+
+/// Larger Phil variants are tankier, faster and hit harder.
+inline float philSizeHealthMult(float sizeScale) {
+    return 1.0f + 0.80f * philSizeFactor(sizeScale);
+}
+inline float philSizeSpeedMult(float sizeScale) {
+    return 1.0f + 0.50f * philSizeFactor(sizeScale);
+}
+inline float philSizeDamageMult(float sizeScale) {
+    return 1.0f + 0.60f * philSizeFactor(sizeScale);
+}
+
+inline bool isBossBarKind(Kind kind) {
+    return kind == GHOST_LADY || kind == PHIL_THE_STICK;
+}
 
 struct Def {
     const char* name;
@@ -114,6 +159,7 @@ inline const Def& def(Kind kind) {
         {"BEHEMOTH",   700.0f, 1.10f, 40.0f, 2.10f, 1.80f, 1.55f, 350, 0.32f, 0.18f, 0.16f, true},
         {"THROWER",    120.0f, 1.90f, 10.0f, 1.50f, 1.80f, 1.05f, 150, 0.48f, 0.38f, 0.28f, false},
         {"GHOST LADY", 1600.0f, 2.10f, 32.0f, 2.40f, 2.40f, 1.45f, 500, 0.68f, 0.80f, 0.98f, true},
+        {"PHIL THE STICK", 430.0f, 1.60f, 24.0f, 2.35f, 1.90f, 1.45f, 280, 0.50f, 0.62f, 0.28f, false},
     };
     const int index = static_cast<int>(kind);
     return kDefs[(index >= 0 && index < KIND_COUNT) ? index : WALKER];
@@ -130,7 +176,7 @@ inline const char* modelStem(Kind kind) {
         "walker", "runner", "brute", "boss", "crawler", "spitter",
         "bloater", "stalker", "shielder", "howler", "wraith", "screamer",
         "juggernaut", "necromancer", "hound", "gas_ghoul", "banshee",
-        "behemoth", "thrower", "ghost_lady"
+        "behemoth", "thrower", "ghost_lady", "phil_the_stick"
     };
     const int index = static_cast<int>(kind);
     return kStems[(index >= 0 && index < KIND_COUNT) ? index : 0];
@@ -298,6 +344,14 @@ inline character::Look look(Kind kind) {
             l.armScale = 1.02f;
             accent(0.72f, 0.88f, 1.0f);
             break;
+        case PHIL_THE_STICK:
+            layers(Horns | Claws | GlowEyes | Spikes);
+            l.hunchDeg = 12.0f;
+            l.torsoScaleX = 0.78f;
+            l.torsoScaleZ = 0.78f;
+            l.armScale = 1.28f;
+            accent(0.78f, 1.0f, 0.32f);
+            break;
         default:
             layers(ClothWrap);
             break;
@@ -359,21 +413,29 @@ struct WaveComposition {
     int behemoths = 0;
     int throwers = 0;
     int ghostLadies = 0;
+    int phils = 0;
     int total() const {
         return walkers + runners + brutes + bosses + crawlers + spitters +
                bloaters + stalkers + shielders + howlers + wraiths +
                screamers + juggernauts + necromancers + hounds + gasGhouls +
-               banshees + behemoths + throwers + ghostLadies;
+               banshees + behemoths + throwers + ghostLadies + phils;
     }
 };
 
 inline WaveComposition composition(int wave) {
     const int w = std::max(1, wave);
-    // Wave 10 is the dedicated Ghost Lady boss encounter: she is the only
-    // enemy that spawns, with no accompanying horde.
+    // Wave 5 is the dedicated Phil the Stick boss encounter; wave 10 is the
+    // Ghost Lady boss encounter, with Phil also joining as a normal enemy from
+    // round 10 onwards.
+    if (w == 5) {
+        WaveComposition bossOnly;
+        bossOnly.phils = 1;
+        return bossOnly;
+    }
     if (w == 10) {
         WaveComposition bossOnly;
         bossOnly.ghostLadies = 1;
+        bossOnly.phils = 1;
         return bossOnly;
     }
     WaveComposition c;
@@ -392,7 +454,7 @@ inline WaveComposition composition(int wave) {
     if (w >= 7) { c.howlers = 1; c.gasGhouls = 1; }
     if (w >= 8) { c.necromancers = 1; c.banshees = 1; }
     if (w >= 9) c.juggernauts = 1;
-    if (w >= 10) c.behemoths = 1;
+    if (w >= 10) { c.behemoths = 1; c.phils = 1 + (w - 10) / 10; }
     if (w % 5 == 0) c.bosses = std::min(3, 1 + w / 15);
 
     auto weightedCost = [](const WaveComposition& x) {
@@ -401,7 +463,7 @@ inline WaveComposition composition(int wave) {
                x.screamers + x.necromancers + x.hounds + x.gasGhouls +
                x.banshees + x.throwers +
                2 * x.brutes + 2 * x.juggernauts + 2 * x.behemoths +
-               3 * x.bosses + 5 * x.ghostLadies;
+               3 * x.bosses + 5 * x.ghostLadies + 3 * x.phils;
     };
 
     int remaining = budget - weightedCost(c);

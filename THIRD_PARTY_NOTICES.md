@@ -282,6 +282,42 @@ model listed below.
   crawling melee attack. Full cloth/hair keyframes are preserved to prevent
   clipping through the body. Textures, materials, likeness and the remaining
   original animation clips were preserved.
+### Phil the Stick — Stickbug (Animated) PSX Analog Creature
+
+- Asset: **Stickbug (Animated) - PSX Analog Creature**
+  (`assets/models/undead_phil_the_stick.glb`)
+- Creator: **RunBun Studios** — <https://sketchfab.com/RunBunStudios>
+- Source: <https://sketchfab.com/3d-models/stickbug-animated-psx-analog-creature-cb914b8577e14dfcb78fe25ea9168bdf>
+- License: **Creative Commons Attribution 4.0 International (CC BY 4.0)** —
+  <http://creativecommons.org/licenses/by/4.0/>
+- Changes: clip names normalized, nearest/point texture filtering applied, root
+  scale normalized to the project's 1.8 m character bind height, and the skinned
+  mesh node detached to an identity scene root for upright runtime rendering.
+  Geometry, rig, texture and animation data were preserved.
+
+### Placeable prop packs
+
+The models under `assets/models/props/` are extracted from Sketchfab
+collections and licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0) — <http://creativecommons.org/licenses/by/4.0/>:
+
+- **Barn Day1 3December2022challenge** by **buresin.eduard** —
+  <https://sketchfab.com/3d-models/barn-day1-3december2022challenge-3e5914d846d84d1995e8d73575fbf615>
+- **Various Forest Assets Pack** by **dariiiii** —
+  <https://sketchfab.com/3d-models/various-forest-assets-pack-cf138b8eb2d340cda643ed59f824989c>
+- **Medieval Wall of Bricks Assets** by **nathan.arditti** —
+  <https://sketchfab.com/3d-models/medieval-wall-of-bricks-assets-3ca0a433138c4c4299da7a2b03eecc28>
+- **Stylised Rocks Asset Pack** by **Bl4ckGh0st** —
+  <https://sketchfab.com/3d-models/stylised-rocks-asset-pack-d17f102674e84593831f80bc4a451d4d>
+- **Construction School** by **Stasgunko** —
+  <https://sketchfab.com/3d-models/construction-school-eb4b7a91e0ad4106a2fe787ac74b0598>
+- **Abandoned Metro Station - Backrooms Subway** by **syedabbas0815** —
+  <https://sketchfab.com/3d-models/abandoned-metro-station-backrooms-subway-e2967505d53e4fd8b6c8c4b2dd8a0dc3>
+
+Changes: collections split into individual models, normalised to bottom-centre
+metre units, unused texture channels removed, spec-gloss materials converted
+to metallic-roughness, and heavy meshes decimated for real-time use.
+
 See also `docs/ATTRIBUTION.md`.
 
 ## SpatialKit

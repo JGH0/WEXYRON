@@ -25,6 +25,7 @@
 #include "humanoid.hpp"
 #include "engine/map.hpp"
 #include "engine/map_loader.hpp"
+#include "prop_library.hpp"
 #include "engine/thread_pool.hpp"
 #include <memory>
 #include "../ui/menu.hpp"
@@ -630,6 +631,15 @@ public:
         }
         return true;
     }
+    bool debugPhilStickClipsReadyForTest() const {
+        const auto& model = undeadModels_[undead::PHIL_THE_STICK];
+        if (!model || !model->isLoaded()) return false;
+        for (int i = 0; i < static_cast<int>(undead::StickAnim::Count); ++i) {
+            if (model->findAnimation(undead::stickAnimName(
+                    static_cast<undead::StickAnim>(i))) < 0) return false;
+        }
+        return true;
+    }
     float debugEnemyBurnForTest(int index) const {
         if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
         return enemies[index].burnTime;
@@ -704,6 +714,10 @@ public:
     float debugEnemyMaxHealthForTest(int index) const {
         if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
         return enemies[index].maxHealth;
+    }
+    float debugEnemySizeScaleForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
+        return enemies[index].sizeScale;
     }
     void debugSpawnUndeadForTest(int kind, const glm::vec3& at) {
         spawnUndead(static_cast<undead::Kind>(kind), at);
@@ -1633,7 +1647,9 @@ private:
         uint8_t bossMode = 0;        ///< 0 standing, 1 crawling
         uint8_t bossAction = 0;      ///< active one-shot clip + 1, 0 = none
         uint8_t bossPending = 0;     ///< queued one-shot clip + 1
-        uint8_t bossFlags = 0;       ///< hit applied / intro / pratfall / transition
+        uint8_t bossFlags = 0;       ///< hit applied / intro / transition
+        bool showBossBar = false;    ///< wave-5 Phil / wave-10 Ghost Lady boss bar
+        float sizeScale = 1.0f;      ///< per-enemy size variation (Phil the Stick)
     };
 
     /// One node of the undead navigation grid. Nodes exist per walkable
@@ -2149,6 +2165,7 @@ private:
     GltfInstance undeadModelAnims_[MAX_ENEMIES];
     int undeadModelAnimKind_[MAX_ENEMIES] = {};
     GltfInstance bombModelAnim_;
+    PropLibrary propLibrary_;
     GltfInstance weaponModelAnims_[weapon_defs::kWeaponCount];
     /// Model-space bounds, used to fit each weapon into a buy-menu tile.
     glm::vec3 weaponModelMin_[weapon_defs::kWeaponCount]{};
@@ -2335,6 +2352,11 @@ private:
     glm::vec3 editorGridPos = glm::vec3(0.0f);
     glm::vec3 editorBlockSize = glm::vec3(2.0f, 2.0f, 2.0f);
     int editorSelectedTexture = 1;
+    int editorPropIndex = 0;      ///< selected prop model in the current filter
+    int editorPropScroll = 0;     ///< first visible row in the prop list
+    std::string editorPropCategory = "forest";  ///< selected prop main type
+    std::string editorRockVariation = "plain";  ///< rocks material variation
+    std::string editorRockKind = "small";       ///< rocks size/type
     bool editorShowGrid = true;
     float editorGridSize = 1.0f;
     float editorBlockOffset = 5.0f;  // Distance in front of player for block placement
@@ -2345,9 +2367,10 @@ private:
     enum class EditorTool {
         Build,   ///< place a block (the brush)
         Paint,   ///< recolor the aimed block with the selected texture
-        Erase,   ///< delete the aimed block / spawn point
+        Erase,   ///< delete the aimed block / spawn point / prop
         Pick,    ///< copy the aimed block into the brush
-        Spawn    ///< place spawn points / bomb sites
+        Spawn,   ///< place spawn points / bomb sites
+        Prop     ///< place a glTF prop model from the catalog
     };
     EditorTool editorTool = EditorTool::Build;
 
@@ -2394,6 +2417,7 @@ private:
     bool editorAimValid_ = false;
     bool editorAimHit_ = false;
     int editorAimBlock_ = -1;
+    int editorAimProp_ = -1;
     glm::vec3 editorAimPoint_{0.0f};
     glm::vec3 editorAimNormal_{0.0f, 1.0f, 0.0f};
     /// True while the editor has dropped into the map for a quick playtest.
@@ -2411,6 +2435,7 @@ private:
     /// A complete, restorable copy of the editable map data.
     struct EditorSnapshot {
         std::vector<MapBlock> blocks;
+        std::vector<MapProp> props;
         std::vector<SpawnPoint> spawnPoints;
         std::vector<TeamSpawn> teamSpawns;
         std::vector<BombSiteData> bombSites;
@@ -2449,6 +2474,8 @@ private:
     void editorRedo();
     /// Rebuild the GPU world batch after geometry edits.
     void editorRebuildWorld();
+    /// Queue the glTF props of `map` for this frame.
+    void renderMapProps(Map* map);
     /// True on the frame `key` went down (editor input).
     bool editorKeyPressed(int key) const;
     /// True while `key` is held.
@@ -3127,6 +3154,13 @@ private:
                              float dist, const glm::vec3& targetPos,
                              float damageMult, bool& locked, bool& holdYaw,
                              float& speedMult);
+    float undeadStickClipDuration(undead::StickAnim anim) const;
+    float undeadStickClipSpeed(undead::StickAnim anim) const;
+    void startUndeadStickAction(Enemy& enemy, undead::StickAnim anim);
+    void updatePhilStickEnemy(Enemy& enemy, float deltaTime, bool canHunt,
+                              float dist, const glm::vec3& targetPos,
+                              float damageMult, bool& locked, bool& holdYaw,
+                              float& speedMult);
     const Enemy* activeUndeadBoss() const;
     void renderUndeadBossBar();
 

@@ -109,6 +109,8 @@ const MixEntry kMix[] = {
     {"undead_ghost_lady_voice", 0.92f},
     {"undead_ghost_lady_cackle",0.96f},
     {"undead_ghost_lady_lunge", 0.98f},
+    {"undead_phil_voice",       0.90f},
+    {"undead_phil_attack",      0.96f},
     {"supply_plane",      0.72f},
     {"supply_radio",      0.62f},
     {"ammo_pickup",       0.72f},
@@ -226,7 +228,7 @@ void Game::updateUnderwater() {
     // footsteps turn into splashes (slower/deeper) and nothing else changes.
     bool under = false;
     if (currentMap) {
-        const std::vector<MapBlock>& blocks = currentMap->getBlocks();
+        const std::vector<MapBlock>& blocks = currentMap->getCollisionBlocks();
         for (const MapBlock& block : blocks) {
             if (!block.solid) continue;
             const glm::vec3 half = block.scale * 0.5f;

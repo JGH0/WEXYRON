@@ -941,6 +941,38 @@ def synth_undead_ghost_lady_lunge():
     return saturate(_echo(buf, 0.09, 0.20), 2.0)
 
 
+def synth_undead_phil_voice():
+    """Dry stick-insect chitter with a low woody body resonance."""
+    dur = 1.15
+    buf = np.zeros(int(RATE * dur))
+    for i in range(11):
+        at = 0.02 + i * 0.085
+        click = highpass(noise(0.055), 1800.0) * exp_env(0.055, 0.0, 0.010, 1.6)
+        click += sine(1450.0 + (i % 4) * 220.0, 0.055) * exp_env(0.055, 0.0, 0.014, 2.0) * 0.30
+        place(buf, click * (0.85 - i * 0.04), at)
+    body = _growl(128.0, 92.0, dur, wobble_hz=17.0, rasp=0.55, attack=0.03,
+                  release=0.35, curve=0.9)
+    wood = bandpass(noise(dur), 260.0, 1500.0) * adsr(dur, 0.03, 0.20, 0.40, 0.35)
+    return saturate(buf * 0.72 + body * 0.38 + wood * 0.25, 1.9)
+
+
+def synth_undead_phil_attack():
+    """Mantis-style rearing hiss, jaw click and forward lunge snap."""
+    dur = 0.9
+    buf = np.zeros(int(RATE * dur))
+    rise = _growl(240.0, 720.0, 0.52, wobble_hz=20.0, rasp=0.52, attack=0.01,
+                  release=0.18, curve=1.6)
+    place(buf, rise * 0.82, 0.0)
+    tt = t(0.55)
+    snap = bandpass(noise(0.55), 360.0, 4200.0) * np.sin(math.pi * np.clip(tt / 0.55, 0, 1)) ** 1.2
+    place(buf, snap * 0.65, 0.25)
+    for at in (0.30, 0.39):
+        place(buf, synth_click(2200.0, 0.06, 0.010) * 0.8, at)
+    place(buf, sine(sweep(150.0, 55.0, 0.4, 1.8), 0.4) *
+          exp_env(0.4, 0.0, 0.09, 1.5) * 0.55, 0.32)
+    return saturate(buf, 1.9)
+
+
 # ---------------------------------------------------------------------------
 # Undead unique voice/action synthesis, isolated from the legacy RNG stream so
 # existing generated effects and music remain byte-identical.
@@ -1288,6 +1320,8 @@ EFFECTS = {
     "undead_ghost_lady_voice": lambda: isolated_sound(5126, synth_undead_ghost_lady_voice),
     "undead_ghost_lady_cackle":lambda: isolated_sound(5127, synth_undead_ghost_lady_cackle),
     "undead_ghost_lady_lunge": lambda: isolated_sound(5128, synth_undead_ghost_lady_lunge),
+    "undead_phil_voice":       lambda: isolated_sound(5130, synth_undead_phil_voice),
+    "undead_phil_attack":      lambda: isolated_sound(5131, synth_undead_phil_attack),
 }
 
 

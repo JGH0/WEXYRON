@@ -24,6 +24,7 @@ uniform vec3 uLightDir;
 uniform vec3 uLightColor;
 uniform vec3 uCameraPos;
 uniform int uAlphaMode;
+uniform int uThermal;
 uniform float uAlphaCutoff;
 
 void main() {
@@ -34,6 +35,9 @@ void main() {
     base.rgb *= uTint;
 
     if (uAlphaMode == 1 && base.a < uAlphaCutoff) discard;
+    // In thermal view foliage cards use hard cutout edges, matching the
+    // opaque grayscale world surfaces instead of sorting alpha cards.
+    if (uThermal != 0 && uAlphaMode == 2 && base.a < 0.35) discard;
 
     vec3 N = normalize(vNormal);
     vec3 L = normalize(uLightDir);
@@ -63,5 +67,12 @@ void main() {
         color += uEmissiveFactor;
     }
 
-    FragColor = vec4(color, base.a);
+    if (uThermal != 0) {
+        float lum = clamp(dot(color, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+        float gray = pow(lum, 0.75);
+        color = vec3(gray);
+        FragColor = vec4(color, 1.0);
+    } else {
+        FragColor = vec4(color, base.a);
+    }
 }

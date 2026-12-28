@@ -140,6 +140,12 @@ public:
                      const glm::mat4& transform,
                      const glm::vec3& tint = glm::vec3(1.0f));
 
+    /// Queue a static map prop model. Unlike actor models, map props stay
+    /// visible in the thermal scope (rendered as grayscale surfaces).
+    void submitMapModel(GltfModel* model, GltfInstance* instance,
+                        const glm::mat4& transform,
+                        const glm::vec3& tint = glm::vec3(1.0f));
+
     /// Queue a glTF model for the first-person viewmodel pass (drawn into a
     /// cleared depth buffer, in viewmodel camera space).
     void submitViewModelModel(GltfModel* model, GltfInstance* instance,

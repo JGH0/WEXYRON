@@ -463,6 +463,7 @@ void GlRenderBackend::drawModel(const ModelDraw& d, const glm::mat4& viewProject
     shader.setVec3("uLightColor", glm::vec3(0.95f));
     shader.setInt("uBaseColorTexture", 0);
     shader.setInt("uEmissiveTexture", 1);
+    shader.setInt("uThermal", d.thermal ? 1 : 0);
 
     const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
     const glm::vec4 camera = inverseViewProjection * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);

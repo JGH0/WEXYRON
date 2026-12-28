@@ -140,6 +140,35 @@ bool Map::parseMapData(const std::string& data) {
             if (label != 'A' && label != 'B') label = 'A';
             addBombSite(BombSiteData(glm::vec3(x, y, z), label));
         }
+        else if (command == "prop") {
+            // glTF prop: prop model x y z yaw scale solid colW colH colD
+            MapProp prop;
+            float x, y, z, yaw = 0.0f, scale = 1.0f;
+            int solid = 1;
+            float cw = 0.0f, ch = 0.0f, cd = 0.0f;
+            if (lineStream >> prop.model >> x >> y >> z >> yaw >> scale) {
+                if (!(lineStream >> solid)) solid = 1;
+                if (!(lineStream >> cw >> ch >> cd)) {
+                    cw = ch = cd = 0.0f;
+                }
+                prop.position = glm::vec3(x, y, z);
+                prop.yaw = yaw;
+                prop.scale = scale;
+                prop.solid = solid != 0;
+                prop.collisionSize = glm::vec3(cw, ch, cd);
+                props.push_back(prop);
+            }
+        }
+        else if (command == "prop_box") {
+            // Extra local collision box: prop_box <propIndex> cx cy cz sx sy sz
+            int propIndex = -1;
+            float cx, cy, cz, sx, sy, sz;
+            if ((lineStream >> propIndex >> cx >> cy >> cz >> sx >> sy >> sz) &&
+                propIndex >= 0 && static_cast<size_t>(propIndex) < props.size()) {
+                props[static_cast<size_t>(propIndex)].collisionBoxes.emplace_back(
+                    glm::vec3(cx, cy, cz), glm::vec3(sx, sy, sz));
+            }
+        }
         else if (command == "cover" || command == "cover_image") {
             // Map-selection cover image camera: cover x y z yaw pitch
             float x, y, z, yaw, pitch;
@@ -149,7 +178,9 @@ bool Map::parseMapData(const std::string& data) {
         }
     }
 
+    rebuildPropColliders();
     std::cout << "Loaded map: " << mapName << " with " << blocks.size() << " blocks, "
+              << props.size() << " props, "
               << spawnPoints.size() << " DM spawns, " << teamSpawns.size() << " team spawns, "
               << bombSites.size() << " bomb sites" << std::endl;
     return true;
@@ -173,13 +204,15 @@ bool Map::loadTexture(const std::string& texturePath, int textureId) {
 }
 
 void Map::addBlock(const MapBlock& block) {
+    if (block.collisionOnly) return;
     blocks.push_back(block);
     blocks.back().updateBoundsCache();
-    rebuildCollisionGrid();
+    rebuildPropColliders();
 }
 
 int Map::findBlockAt(const glm::vec3& position, float tolerance) const {
     for (int i = 0; i < (int)blocks.size(); ++i) {
+        if (blocks[i].collisionOnly) continue;
         glm::vec3 blockMin = blocks[i].position - blocks[i].scale * 0.5f - glm::vec3(tolerance);
         glm::vec3 blockMax = blocks[i].position + blocks[i].scale * 0.5f + glm::vec3(tolerance);
         if (position.x >= blockMin.x && position.x <= blockMax.x &&
@@ -195,6 +228,7 @@ bool Map::deleteBlockAt(const glm::vec3& position, float tolerance) {
     int idx = findBlockAt(position, tolerance);
     if (idx >= 0) {
         blocks.erase(blocks.begin() + idx);
+        rebuildPropColliders();
         return true;
     }
     return false;
@@ -202,6 +236,7 @@ bool Map::deleteBlockAt(const glm::vec3& position, float tolerance) {
 
 bool Map::deleteBlockExact(const glm::vec3& position, const glm::vec3& scale, float rotation, float pitch, float tolerance) {
     for (int i = 0; i < (int)blocks.size(); ++i) {
+        if (blocks[i].collisionOnly) continue;
         // Check position match (with tolerance)
         glm::vec3 posDiff = glm::abs(blocks[i].position - position);
         if (posDiff.x <= tolerance && posDiff.y <= tolerance && posDiff.z <= tolerance) {
@@ -216,6 +251,7 @@ bool Map::deleteBlockExact(const glm::vec3& position, const glm::vec3& scale, fl
 
                 if (rotDiff <= 5.0f && pitchDiff <= 5.0f) {
                     blocks.erase(blocks.begin() + i);
+                    rebuildPropColliders();
                     return true;
                 }
             }
@@ -228,6 +264,7 @@ bool Map::replaceTextureAt(const glm::vec3& position, int newTextureId) {
     int idx = findBlockAt(position, 0.15f);
     if (idx >= 0) {
         blocks[idx].textureId = newTextureId;
+        rebuildPropColliders();
         return true;
     }
     return false;
@@ -245,7 +282,7 @@ Texture* Map::getTexture(int textureId) {
 }
 
 bool Map::checkCollision(const glm::vec3& position, float radius) const {
-    for (const auto& block : blocks) {
+    for (const auto& block : collisionBlocks_) {
         if (!block.solid) continue;
 
         // Transform player position into block's local space to account for rotation
@@ -275,7 +312,7 @@ bool Map::getGroundAt(const glm::vec3& position, float radius, float& groundHeig
     groundNormal = glm::vec3(0.0f, 1.0f, 0.0f);
     bool foundGround = false;
 
-    for (const auto& block : blocks) {
+    for (const auto& block : collisionBlocks_) {
         if (!block.solid) continue;
 
         // Transform player position into block's local space
@@ -329,7 +366,7 @@ bool Map::getFloorBelow(const glm::vec3& position, float radius, float maxDrop,
     float best = -1000000.0f;
     const float epsilon = 0.01f;   // surfaces this far above the feet still count
 
-    for (const auto& block : blocks) {
+    for (const auto& block : collisionBlocks_) {
         if (!block.solid) continue;
 
         glm::mat4 invRotation = glm::mat4(1.0f);
@@ -370,6 +407,8 @@ glm::vec3 Map::getDimensions() const {
 
 void Map::clear() {
     blocks.clear();
+    props.clear();
+    collisionBlocks_.clear();
     rebuildCollisionGrid();
     spawnPoints.clear();
     teamSpawns.clear();
@@ -386,9 +425,68 @@ void Map::clear() {
 }
 
 void Map::setBlocks(const std::vector<MapBlock>& newBlocks) {
-    blocks = newBlocks;
-    for (MapBlock& block : blocks) block.updateBoundsCache();
+    blocks.clear();
+    for (const MapBlock& block : newBlocks) {
+        if (!block.collisionOnly) blocks.push_back(block);
+    }
+    rebuildPropColliders();
+}
+
+void Map::rebuildPropColliders() {
+    collisionBlocks_ = blocks;
+    for (size_t i = 0; i < props.size(); ++i) {
+        const MapProp& prop = props[i];
+        if (!prop.solid) continue;
+        const float yawRad = glm::radians(prop.yaw);
+        const float cy = std::cos(yawRad);
+        const float sy = std::sin(yawRad);
+        auto addHull = [&](const glm::vec3& localCenter, const glm::vec3& localSize) {
+            const glm::vec3 cs = localSize * prop.scale;
+            if (cs.x <= 0.001f || cs.y <= 0.001f || cs.z <= 0.001f) return;
+            const glm::vec3 lc = localCenter * prop.scale;
+            const glm::vec3 centre = prop.position +
+                glm::vec3(lc.x * cy + lc.z * sy, lc.y, -lc.x * sy + lc.z * cy);
+            MapBlock hull(centre, cs, 0, 1, true, glm::vec3(0.5f),
+                          prop.yaw, 0.0f, true, static_cast<int>(i));
+            hull.updateBoundsCache();
+            collisionBlocks_.push_back(hull);
+        };
+        if (!prop.collisionBoxes.empty()) {
+            for (const MapCollisionBox& box : prop.collisionBoxes) {
+                addHull(box.center, box.size);
+            }
+        } else {
+            const glm::vec3 cs = prop.collisionSize;
+            if (cs.x <= 0.0f || cs.y <= 0.0f || cs.z <= 0.0f) continue;
+            addHull(glm::vec3(0.0f, cs.y * 0.5f, 0.0f), cs);
+        }
+    }
+    for (MapBlock& block : collisionBlocks_) block.updateBoundsCache();
     rebuildCollisionGrid();
+}
+
+void Map::addProp(const MapProp& prop) {
+    props.push_back(prop);
+    rebuildPropColliders();
+}
+
+bool Map::removePropAt(size_t index) {
+    if (index >= props.size()) return false;
+    props.erase(props.begin() + static_cast<std::ptrdiff_t>(index));
+    rebuildPropColliders();
+    return true;
+}
+
+void Map::removePropByIndex(int index) {
+    if (index >= 0 && static_cast<size_t>(index) < props.size()) {
+        props.erase(props.begin() + index);
+        rebuildPropColliders();
+    }
+}
+
+void Map::setProps(const std::vector<MapProp>& newProps) {
+    props = newProps;
+    rebuildPropColliders();
 }
 
 void Map::setSpawnPoints(const std::vector<SpawnPoint>& newSpawns) {
@@ -645,8 +743,8 @@ void Map::ensureGrid() const {
     grid_.clear();
     gridDirty_ = false;
 
-    for (size_t i = 0; i < blocks.size(); ++i) {
-        const MapBlock& b = blocks[i];
+    for (size_t i = 0; i < collisionBlocks_.size(); ++i) {
+        const MapBlock& b = collisionBlocks_[i];
         b.updateBoundsCache();   // mutable cache: const map, lazy fill
         if (!b.solid) continue;
 
@@ -698,7 +796,7 @@ void Map::forEachBlockNear(const glm::vec3& mn, const glm::vec3& mx, Fn&& fn) co
                     }
                     if (visitStamp[static_cast<size_t>(index)] == stamp) continue;
                     visitStamp[static_cast<size_t>(index)] = stamp;
-                    if (!fn(blocks[static_cast<size_t>(index)])) return;
+                    if (!fn(collisionBlocks_[static_cast<size_t>(index)])) return;
                 }
             }
         }

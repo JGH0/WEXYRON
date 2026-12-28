@@ -1387,9 +1387,9 @@ UNDEAD_MODEL_NAMES = [
     "walker", "runner", "brute", "boss", "crawler", "spitter", "bloater",
     "stalker", "shielder", "howler", "wraith", "screamer", "juggernaut",
     "necromancer", "hound", "gas_ghoul", "banshee", "behemoth", "thrower",
-    # Wave-10 boss: a baked external CC-BY model (see docs/ATTRIBUTION.md),
-    # preserved by the generator unless --force is passed.
-    "ghost_lady",
+    # External CC-BY boss/monster models (see docs/ATTRIBUTION.md), preserved
+    # by the generator unless --force is passed.
+    "ghost_lady", "phil_the_stick",
 ]
 
 

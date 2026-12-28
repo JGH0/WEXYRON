@@ -23,3 +23,49 @@
 
 The original model is also embedded with its Sketchfab attribution metadata
 in the glTF `asset.extras` (author, title, source URL and CC-BY-4.0 license).
+
+## Phil the Stick — Stickbug (Animated) PSX Analog Creature
+
+- Asset: **Stickbug (Animated) - PSX Analog Creature**
+- Creator: **RunBun Studios** — https://sketchfab.com/RunBunStudios
+- Source: https://sketchfab.com/3d-models/stickbug-animated-psx-analog-creature-cb914b8577e14dfcb78fe25ea9168bdf
+- License: **Creative Commons Attribution 4.0 International (CC BY 4.0)**
+  — http://creativecommons.org/licenses/by/4.0/
+- Project file: `assets/models/undead_phil_the_stick.glb`
+- Modifications: normalized animation clip names (removed the
+  `Creature_Rig|` prefix), set texture filtering to nearest/point for the
+  intended PSX look, normalized the root scale to the project's 1.8 m bind
+  height, and detached the skinned mesh node to an identity scene root so it
+  renders upright in the runtime. Geometry, rig, textures and animation data
+  were preserved.
+- Optimization script: `tools/optimize_phil_stick.py`
+
+## Placeable prop packs
+
+The extracted props live under `assets/models/props/` and were split from the
+source collections in `tmp/` with `tools/extract_props.py`. Models are
+normalised (bottom-centre origin, metres), stripped of unused texture channels
+and optionally decimated with `tools/decimate_props.py`. Each retains the
+original author attribution in its glTF `asset.extras`.
+
+- **Barn Day1 3December2022challenge** — author **buresin.eduard** —
+  https://sketchfab.com/3d-models/barn-day1-3december2022challenge-3e5914d846d84d1995e8d73575fbf615
+  — CC BY 4.0 — used as `assets/models/props/barn/barn.glb` and in
+  `assets/maps/barn_in_the_woods.map`.
+- **Various Forest Assets Pack** — author **dariiiii** —
+  https://sketchfab.com/3d-models/various-forest-assets-pack-cf138b8eb2d340cda643ed59f824989c
+  — CC BY 4.0 — split into `assets/models/props/forest/*.glb`.
+- **Medieval Wall of Bricks Assets** — author **nathan.arditti** —
+  https://sketchfab.com/3d-models/medieval-wall-of-bricks-assets-3ca0a433138c4c4299da7a2b03eecc28
+  — CC BY 4.0 — split into `assets/models/props/medieval/*.glb`.
+- **Stylised Rocks Asset Pack** — author **Bl4ckGh0st** —
+  https://sketchfab.com/3d-models/stylised-rocks-asset-pack-d17f102674e84593831f80bc4a451d4d
+  — CC BY 4.0 — split into `assets/models/props/rocks/*.glb`.
+- **Construction School** — author **Stasgunko** —
+  https://sketchfab.com/3d-models/construction-school-eb4b7a91e0ad4106a2fe787ac74b0598
+  — CC BY 4.0 — used as
+  `assets/models/props/construction/construction_school.glb`.
+- **Abandoned Metro Station - Backrooms Subway** — author **syedabbas0815** —
+  https://sketchfab.com/3d-models/abandoned-metro-station-backrooms-subway-e2967505d53e4fd8b6c8c4b2dd8a0dc3
+  — CC BY 4.0 — split into `assets/models/props/subway/*.glb` and composed
+  into `assets/maps/subway.map`.

@@ -37,7 +37,7 @@ tool, so it only shows settings that matter.
 | Left mouse | Apply the active tool at the cursor |
 | Wheel | Placement distance (when nothing is under the cursor) |
 | `Ctrl` + wheel | Cycle textures |
-| `B`, `P`, `X`, `I`, `M` | Build / Paint / Erase / Pick / Spawn tool |
+| `B`, `P`, `X`, `I`, `M`, `O` | Build / Paint / Erase / Pick / Spawn / Prop tool |
 | `1` - `8` | Choose texture |
 | `[` / `]` | Shrink / grow the brush uniformly (0.1 steps under 1 unit) |
 | `R` | Reset brush rotation |
@@ -67,6 +67,17 @@ movement or field of view.
 - **Spawn** — places deathmatch, team A/B spawns or bomb sites A/B.
   Spawn markers are drawn in the world with their colours; `SHOW SPAWNS` (or
   the `SPAWNS` view toggle) hides them without changing the map.
+- **Prop** — places a glTF prop model from the catalog
+  (`assets/models/props/catalog.txt`). Choose a main type first (`BARN`,
+  `CONSTRUCTION`, `FOREST`, `MEDIEVAL`, `ROCKS`). For `ROCKS`, pick the material
+  variation (`PLAIN`, `MOSSY`, `SNOWY`, `DESERT`) and then the size/type
+  (`SMALL` individual rock or `LARGE` boulder). The list below shows the
+  matching models (`PREV` / `NEXT` or `Ctrl` + wheel cycles them); click a row
+  to select one. Props use the current yaw rotation, snap to the grid on X/Z,
+  and are saved with their collision box. The barn, forest, medieval ruins,
+  rocks and construction school packs are placeable; the subway station pieces
+  are used by the built-in `subway.map` instead. Static prop collision is used
+  by the player, bots, bullets and the editor's erase tool.
 
 ## Building maps faster
 
@@ -92,10 +103,22 @@ dimensions <width> <height> <depth>
 block <x> <y> <z> <sx> <sy> <sz> <texture> <type> <solid> \
       <r> <g> <b> <yaw> <pitch>
 
+prop <model> <x> <y> <z> <yaw> <scale> <solid> <colW> <colH> <colD>
+prop_box <propIndex> <cx> <cy> <cz> <sx> <sy> <sz>
+
 spawn <x> <y> <z> <yaw> <pitch>
 team_spawn <x> <y> <z> <team> <yaw> <pitch>
 bomb_site <x> <y> <z> <A|B>
 ```
+
+A `prop`'s origin is its bottom-centre in metres (the model files are
+normalised that way). `colW`/`colH`/`colD` describe a local collision box
+centred on X/Z and resting on Y=0; it is rotated by `yaw` and scaled by
+`scale`. `solid 0` creates a decorative prop with no collision (used for some
+station shells). Optional `prop_box` lines after a prop replace the default
+box with an explicit list of local collision boxes (walls, floor, roof);
+enterable models such as the barn and subway cars use this so their doorways
+stay open.
 
 The eight stock textures (0-7) are grass, stone, brick, metal, wood, sand, ice
 and dirt. They are loaded automatically for every map.

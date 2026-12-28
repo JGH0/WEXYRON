@@ -80,6 +80,17 @@ bool BotMap::load(const std::string& path) {
     name = path;
     dimensions = glm::vec3(0.0f);
 
+    struct ParsedPropBox { glm::vec3 center{0.0f}; glm::vec3 size{0.0f}; };
+    struct ParsedProp {
+        glm::vec3 position{0.0f};
+        float yaw = 0.0f;
+        float scale = 1.0f;
+        bool solid = true;
+        glm::vec3 collisionSize{0.0f};
+        std::vector<ParsedPropBox> boxes;
+    };
+    std::vector<ParsedProp> parsedProps;
+
     std::string line;
     while (std::getline(in, line)) {
         // Comments and blank lines.
@@ -120,6 +131,29 @@ bool BotMap::load(const std::string& path) {
                 half.y *= 1.2f;
             }
             blocks.push_back({centre - half, centre + half});
+        } else if (command == "prop") {
+            // glTF prop: prop model x y z yaw scale solid colW colH colD
+            std::string model;
+            ParsedProp prop;
+            float x, y, z;
+            int solid = 1;
+            float cw = 0.0f, ch = 0.0f, cd = 0.0f;
+            if ((ls >> model >> x >> y >> z >> prop.yaw >> prop.scale)) {
+                ls >> solid >> cw >> ch >> cd;
+                prop.position = glm::vec3(x, y, z);
+                prop.solid = solid != 0;
+                prop.collisionSize = glm::vec3(cw, ch, cd);
+                parsedProps.push_back(prop);
+            }
+        } else if (command == "prop_box") {
+            // Extra local collision box of the previous prop definition.
+            int propIndex = -1;
+            float cx, cy, cz, sx, sy, sz;
+            if ((ls >> propIndex >> cx >> cy >> cz >> sx >> sy >> sz) &&
+                propIndex >= 0 && static_cast<size_t>(propIndex) < parsedProps.size()) {
+                parsedProps[static_cast<size_t>(propIndex)].boxes.push_back(
+                    {glm::vec3(cx, cy, cz), glm::vec3(sx, sy, sz)});
+            }
         } else if (command == "dimensions") {
             float w, h, d;
             if (ls >> w >> h >> d) dimensions = glm::vec3(std::abs(w), std::abs(h), std::abs(d));
@@ -146,6 +180,34 @@ bool BotMap::load(const std::string& path) {
                 ls >> label;
                 const char site = (!label.empty() && std::toupper(static_cast<unsigned char>(label[0])) == 'B') ? 'B' : 'A';
                 bombSites.push_back({glm::vec3(x, y, z), site});
+            }
+        }
+    }
+
+    // Turn placed props (shell boxes or the default box) into conservative AABBs.
+    for (const ParsedProp& prop : parsedProps) {
+        if (!prop.solid) continue;
+        const float rad = glm::radians(prop.yaw);
+        const float c = std::abs(std::cos(rad));
+        const float s = std::abs(std::sin(rad));
+        auto addPropBox = [&](const glm::vec3& localCenter, const glm::vec3& localSize) {
+            const glm::vec3 size = localSize * prop.scale;
+            if (size.x <= 0.001f || size.y <= 0.001f || size.z <= 0.001f) return;
+            const glm::vec3 lc = localCenter * prop.scale;
+            const glm::vec3 centre(prop.position.x + lc.x * c + lc.z * s,
+                                   prop.position.y + lc.y,
+                                   prop.position.z - lc.x * s + lc.z * c);
+            const glm::vec3 half(std::abs(size.x * 0.5f * c) + std::abs(size.z * 0.5f * s),
+                                 size.y * 0.5f,
+                                 std::abs(size.x * 0.5f * s) + std::abs(size.z * 0.5f * c));
+            blocks.push_back({centre - half, centre + half});
+        };
+        if (!prop.boxes.empty()) {
+            for (const ParsedPropBox& box : prop.boxes) addPropBox(box.center, box.size);
+        } else {
+            const glm::vec3& cs = prop.collisionSize;
+            if (cs.x > 0.0f && cs.y > 0.0f && cs.z > 0.0f) {
+                addPropBox(glm::vec3(0.0f, cs.y * 0.5f, 0.0f), cs);
             }
         }
     }

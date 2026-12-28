@@ -709,7 +709,7 @@ struct Loader {
             material.hasEmissiveTexture = material.emissiveTexture >= 0;
 
             const std::string alpha = lowerCopy(source["alphaMode"].asStringOr("OPAQUE"));
-            material.alphaMode = alpha == "MASK" ? 1 : (alpha == "BLEND" ? 2 : 0);
+            material.alphaMode = alpha == "mask" ? 1 : (alpha == "blend" ? 2 : 0);
             material.alphaCutoff = source["alphaCutoff"].asFloat(0.5f);
             material.doubleSided = source["doubleSided"].asBool(false);
             materials.push_back(material);

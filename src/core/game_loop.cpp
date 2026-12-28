@@ -359,6 +359,7 @@ void Game::render() {
         glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom),
                                                 (float)fbW / (float)fbH, 0.1f, farPlane);
         renderer.setCamera(view, projection);
+        if (currentMap) renderMapProps(currentMap);
 
         // Map geometry is persistent in the WORLD_OPAQUE batch and is drawn
         // once by endFrame(). Do not draw the map here as well: the frame is
@@ -571,6 +572,9 @@ void Game::render() {
                 glm::radians(coverCam.Zoom), static_cast<float>(fbW) / static_cast<float>(fbH),
                 0.05f, farPlane);
             renderer.setCamera(view, projection);
+            renderMapProps(preview);
+        } else if (currentMap) {
+            renderMapProps(currentMap);
         }
 
         // All menu screens are drawn by the menu framework (ui/menu.hpp);

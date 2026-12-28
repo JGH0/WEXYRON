@@ -1270,9 +1270,9 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
     // Legacy practice targets (only present on maps that spawn them) / undead.
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         if (!enemies[i].active || !enemies[i].alive) continue;
-        const float scale = isUndeadMode()
-                                ? undead::def(enemies[i].undeadKind).scale
-                                : 1.0f;
+        const float scale =
+            (isUndeadMode() ? undead::def(enemies[i].undeadKind).scale : 1.0f) *
+            std::max(0.25f, enemies[i].sizeScale);
         const glm::vec3 chest(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (!facing(chest)) continue;
         float applied = damage;
@@ -1347,9 +1347,9 @@ void Game::lungeMineAttack() {
     // Legacy practice targets / undead.
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         if (!enemies[i].active || !enemies[i].alive) continue;
-        const float scale = isUndeadMode()
-                                ? undead::def(enemies[i].undeadKind).scale
-                                : 1.0f;
+        const float scale =
+            (isUndeadMode() ? undead::def(enemies[i].undeadKind).scale : 1.0f) *
+            std::max(0.25f, enemies[i].sizeScale);
         const glm::vec3 centre(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (glm::length(centre - blast) >= kBlastRadius) continue;
         applyEnemyDamage(enemies[i], kBlastDamage);
@@ -2377,7 +2377,7 @@ void Game::updateProjectiles(float deltaTime) {
             
             // Check map block collisions for grenades/flashbangs (they should bounce, not stick)
             if ((isGrenade || isFlashbang || isRpg || isSmoke) && currentMap) {
-                const std::vector<MapBlock>& blocks = currentMap->getBlocks();
+                const std::vector<MapBlock>& blocks = currentMap->getCollisionBlocks();
                 glm::vec3 rayDir = projectiles[i].position - prevPos;
                 float rayLength = glm::length(rayDir);
                 
@@ -2639,7 +2639,7 @@ bool Game::emitFlamethrowerJet(float spreadScale) {
         if (len > 0.001f) {
             const glm::vec3 dir = seg / len;
             float nearest = len;
-            for (const MapBlock& block : currentMap->getBlocks()) {
+            for (const MapBlock& block : currentMap->getCollisionBlocks()) {
                 if (!block.solid) continue;
                 const MapBlockRayHit hit =
                     intersectMapBlockRay(block, camera.Position, dir, len);
@@ -2914,7 +2914,7 @@ void Game::updateFlameParticle(int index, float deltaTime) {
         float nearestT = std::numeric_limits<float>::infinity();
         MapBlockRayHit nearestHit;
         const MapBlock* hitBlock = nullptr;
-        for (const MapBlock& block : currentMap->getBlocks()) {
+        for (const MapBlock& block : currentMap->getCollisionBlocks()) {
             if (!block.solid) continue;
             const MapBlockRayHit hit =
                 intersectMapBlockRay(block, prevPos, dir, stepLength);
@@ -3031,8 +3031,10 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     for (int j = 0; j < MAX_ENEMIES; j++) {
         if (enemies[j].active && enemies[j].alive) {
             glm::vec3 enemyFeet(enemies[j].x, enemies[j].y, enemies[j].z);
-            const float enemyHeight = bodyHeight *
-                (isUndeadMode() ? undead::def(enemies[j].undeadKind).scale : 1.0f);
+            const float enemyHeight =
+                bodyHeight *
+                (isUndeadMode() ? undead::def(enemies[j].undeadKind).scale : 1.0f) *
+                std::max(0.25f, enemies[j].sizeScale);
             float distance = distanceToBody(position, enemyFeet, enemyHeight);
             if (distance < explosionRadius) {
                 float scaleMult = 1.0f;
@@ -3115,7 +3117,7 @@ void Game::createFlashbangEffect(glm::vec3 position, bool blindLocal) {
         glm::vec3 toFlash = position - eye;
         const float rayLength = glm::length(toFlash);
         glm::vec3 rayDir = rayLength > 0.001f ? toFlash / rayLength : glm::vec3(0.0f);
-        const std::vector<MapBlock>& blocks = currentMap->getBlocks();
+        const std::vector<MapBlock>& blocks = currentMap->getCollisionBlocks();
 
         for (const MapBlock& block : blocks) {
             if (!block.solid) continue;
@@ -3587,7 +3589,7 @@ float Game::wallThicknessBetween(const glm::vec3& from,
     const glm::vec3 dir = segment / length;
 
     float total = 0.0f;
-    for (const MapBlock& block : currentMap->getBlocks()) {
+    for (const MapBlock& block : currentMap->getCollisionBlocks()) {
         if (!block.solid) continue;
         const MapBlockRayHit hit = intersectMapBlockRay(block, from, dir, length);
         if (!hit.hit || hit.distance < 0.05f) continue;
@@ -3606,7 +3608,7 @@ bool Game::projectileWallBetween(Projectile& projectile, const glm::vec3& from,
 
     float totalCost = 0.0f;
     int walls = 0;
-    for (const MapBlock& block : currentMap->getBlocks()) {
+    for (const MapBlock& block : currentMap->getCollisionBlocks()) {
         if (!block.solid) continue;
         const MapBlockRayHit hit = intersectMapBlockRay(block, from, dir, length);
         if (!hit.hit || hit.distance < 0.05f) continue;
@@ -3658,7 +3660,7 @@ bool Game::checkProjectileCollision(Projectile& projectile) {
 
     // Check collision with map blocks if map is loaded
     if (currentMap && (!localShot || distanceFromPlayer > 0.5f)) {
-        const std::vector<MapBlock>& blocks = currentMap->getBlocks();
+        const std::vector<MapBlock>& blocks = currentMap->getCollisionBlocks();
 
         // Use class-member tracking instead of statics so slot-reuse doesn't
         // cause stale prev-positions from a previous projectile on this slot.
@@ -3967,9 +3969,9 @@ void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impac
         if (i == excludeEnemy) continue;
         Enemy& enemy = enemies[i];
         if (!enemy.active || !enemy.alive) continue;
-        const float scale = isUndeadMode()
-                                ? undead::def(enemy.undeadKind).scale
-                                : 1.0f;
+        const float scale =
+            (isUndeadMode() ? undead::def(enemy.undeadKind).scale : 1.0f) *
+            std::max(0.25f, enemy.sizeScale);
         float factor = 0.0f;
         if (!inCone(glm::vec3(enemy.x, enemy.y + 0.9f * scale, enemy.z), factor)) continue;
         applyEnemyDamage(enemy, baseDamage * factor);
@@ -4135,9 +4137,9 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
         // Enemies stand with their feet on their spawn position.
         const glm::vec3 enemyFeet(enemies[i].x, enemies[i].y, enemies[i].z);
         const float enemyHeight =
-            bodyHeight * (isUndeadMode()
-                              ? undead::def(enemies[i].undeadKind).scale
-                              : 1.0f);
+            bodyHeight *
+            (isUndeadMode() ? undead::def(enemies[i].undeadKind).scale : 1.0f) *
+            std::max(0.25f, enemies[i].sizeScale);
         const ProjectileSweepHit hit = sweepProjectileAgainstBody(
             from, projectile.position, enemyFeet, bodyHitSlack, enemyHeight);
         if (hit.hit && (!best.hit || hit.t < best.t)) {

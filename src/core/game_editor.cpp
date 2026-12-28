@@ -151,18 +151,23 @@ const char* const kTextureNames[8] = {
 struct EditorLayout {
     Rect top, left, right, bottom;
     Rect newBtn, openBtn, saveBtn, helpBtn, exitBtn, testBtn;
-    Rect tool[5];
+    Rect tool[6];
     Rect undoBtn, redoBtn;
     Rect sizeMinus[3], sizePlus[3];
     Rect yawMinus, yawPlus, pitchMinus, pitchPlus;
     Rect texture[8];
     Rect spawn[5];
+    Rect propCategory[6];
+    Rect propVariation[4];
+    Rect propKind[2];
+    Rect propRow[5];
+    Rect propPrev, propNext;
     Rect gridBtn, spawnsBtn, snapBtn;
     Rect speedMinus, speedPlus;
     Rect coverSetBtn, coverPreviewBtn;
 };
 
-EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel) {
+EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel, bool propPanel) {
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
     EditorLayout l;
 
@@ -199,7 +204,7 @@ EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel) {
     float y = l.left.y + 34.0f;
     const float toolX = l.left.x + 12.0f;
     const float toolW = l.left.w - 24.0f;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         l.tool[i] = {toolX, y, toolW, 36.0f};
         y += 42.0f;
     }
@@ -226,6 +231,34 @@ EditorLayout computeLayout(GLFWwindow* window, bool spawnPanel) {
             ry += 36.0f;
         }
         l.spawnsBtn = {rx, ry + 10.0f, rw, 28.0f};
+    } else if (propPanel) {
+        ry += 22.0f;  // "PROP MODELS" header
+        const float halfW = (rw - 6.0f) * 0.5f;
+        // Main prop type (category).
+        for (int i = 0; i < 6; ++i) {
+            const int col = i % 2, row = i / 2;
+            l.propCategory[i] = {rx + col * (halfW + 6.0f),
+                                 ry + row * 26.0f, halfW, 22.0f};
+        }
+        ry += 3.0f * 26.0f + 4.0f;
+        // Rocks variation (plain/mossy/snowy/desert).
+        for (int i = 0; i < 4; ++i) {
+            const int col = i % 2, row = i / 2;
+            l.propVariation[i] = {rx + col * (halfW + 6.0f),
+                                  ry + row * 24.0f, halfW, 20.0f};
+        }
+        ry += 2.0f * 24.0f + 4.0f;
+        // Rocks size/type (small/large).
+        l.propKind[0] = {rx, ry, halfW, 22.0f};
+        l.propKind[1] = {rx + halfW + 6.0f, ry, halfW, 22.0f};
+        ry += 26.0f;
+        // Model list for the selected type/variation/size.
+        for (int i = 0; i < 5; ++i) {
+            l.propRow[i] = {rx, ry, rw, 22.0f};
+            ry += 24.0f;
+        }
+        l.propPrev = {rx, ry + 4.0f, halfW, 24.0f};
+        l.propNext = {rx + halfW + 6.0f, ry + 4.0f, halfW, 24.0f};
     } else {
         ry += 22.0f;  // "BRUSH" header
         for (int i = 0; i < 3; ++i) {
@@ -290,7 +323,7 @@ DialogLayout dialogLayout(const UIHelpers::UIBounds& b, int kind, int optionCoun
             break;
         }
         case DIALOG_CONFIRM: w = 480.0f; h = 226.0f; break;
-        case DIALOG_HELP:    w = 620.0f; h = 512.0f; break;
+        case DIALOG_HELP:    w = 620.0f; h = 540.0f; break;
         default:             w = 440.0f; h = 250.0f; break;
     }
     d.card = centred(b, w, h);
@@ -373,10 +406,69 @@ void drawBoxEdges(Renderer& r, const glm::vec3& centre, const glm::vec3& size,
 struct AimResult {
     bool hit = false;
     int index = -1;
+    int propIndex = -1;
     glm::vec3 point{0.0f};
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
     glm::vec3 place{0.0f};
 };
+
+/// Main prop categories shown in the editor's prop selector.
+struct PropCategoryUi { const char* id; const char* label; };
+const PropCategoryUi kPropCategories[5] = {
+    {"barn", "BARN"}, {"construction", "CONSTRUCTION"},
+    {"forest", "FOREST"}, {"medieval", "MEDIEVAL"}, {"rocks", "ROCKS"},
+};
+constexpr int kPropCategoryCount = 5;
+const char* const kRockVariationIds[4] = {"plain", "mossy", "snowy", "desert"};
+const char* const kRockVariationLabels[4] = {"PLAIN", "MOSSY", "SNOWY", "DESERT"};
+const char* const kRockKindIds[2] = {"small", "large"};
+const char* const kRockKindLabels[2] = {"SMALL", "LARGE"};
+constexpr int kRockVariationCount = 4;
+constexpr int kRockKindCount = 2;
+constexpr int kPropListRows = 5;
+
+/// Indices of placeable models matching the current category / variation / size.
+std::vector<int> filteredPropIndices(const PropLibrary& library,
+                                     const std::string& category,
+                                     const std::string& rockVariation,
+                                     const std::string& rockKind) {
+    std::vector<int> out;
+    const auto& infos = library.infos();
+    for (int i = 0; i < static_cast<int>(infos.size()); ++i) {
+        const PropModelInfo& info = infos[static_cast<size_t>(i)];
+        if (!info.placeable) continue;
+        if (info.category != category) continue;
+        if (category == "rocks") {
+            if (!rockVariation.empty() && info.variation != rockVariation) continue;
+            if (!rockKind.empty() && info.kind != rockKind) continue;
+        }
+        out.push_back(i);
+    }
+    return out;
+}
+
+std::string propRowLabel(const PropModelInfo& info) {
+    if (info.category == "rocks") {
+        const std::string prefix = "rock_" + info.variation + "_";
+        std::string suffix = info.id;
+        if (suffix.rfind(prefix, 0) == 0) suffix = suffix.substr(prefix.size());
+        if (suffix.rfind("group_", 0) == 0) return "LARGE " + suffix.substr(6);
+        return "SMALL " + suffix;
+    }
+    return info.id;
+}
+
+/// x/z-snapped placement position for a prop (its origin is bottom-centre).
+glm::vec3 propPlacementPoint(bool aimValid, bool aimHit, const glm::vec3& aimPoint,
+                             const glm::vec3& aimNormal, const glm::vec3& gridPos,
+                             bool snap, float grid) {
+    glm::vec3 p = (aimValid && aimHit) ? aimPoint + aimNormal * 0.01f : gridPos;
+    if (snap && grid > 0.001f) {
+        p.x = glm::round(p.x / grid) * grid;
+        p.z = glm::round(p.z / grid) * grid;
+    }
+    return p;
+}
 
 /// Ray cast against every block's oriented bounds. Axis-aligned blocks use the
 /// cheap slab test; rotated ones hit their real faces (so a pitched block's
@@ -399,7 +491,7 @@ AimResult castAim(Map* map, const glm::vec3& origin, const glm::vec3& dir,
     }
 
     if (map) {
-        const auto& blocks = map->getBlocks();
+        const auto& blocks = map->getCollisionBlocks();
         for (int i = 0; i < static_cast<int>(blocks.size()); ++i) {
             const MapBlock& block = blocks[i];
             const MapBlockRayHit hit =
@@ -410,6 +502,7 @@ AimResult castAim(Map* map, const glm::vec3& origin, const glm::vec3& dir,
             bestT = hit.distance;
             best.hit = true;
             best.index = i;
+            best.propIndex = block.propIndex;
             best.point = hit.point;
             best.normal = hit.normal;
 
@@ -523,6 +616,7 @@ void Game::enterEditor() {
     editorAimValid_ = false;
     editorAimHit_ = false;
     editorAimBlock_ = -1;
+    editorAimProp_ = -1;
     editorPlaytesting_ = false;
     editorUndo_.clear();
     editorRedo_.clear();
@@ -531,6 +625,11 @@ void Game::enterEditor() {
     editorSnapToGrid = true;
     editorBlockSize = glm::vec3(2.0f, 2.0f, 2.0f);
     editorSelectedTexture = 1;
+    editorPropIndex = 0;
+    editorPropScroll = 0;
+    editorPropCategory = "forest";
+    editorRockVariation = "plain";
+    editorRockKind = "small";
     editorBlockRotation = 0.0f;
     editorBlockPitch = 0.0f;
     editorBlockOffset = 6.0f;
@@ -673,6 +772,7 @@ Game::EditorSnapshot Game::editorCaptureState() const {
     EditorSnapshot s;
     if (!currentMap) return s;
     s.blocks = currentMap->getBlocks();
+    s.props = currentMap->getProps();
     s.spawnPoints = currentMap->getSpawnPoints();
     s.teamSpawns = currentMap->getTeamSpawns();
     s.bombSites = currentMap->getBombSites();
@@ -686,6 +786,7 @@ Game::EditorSnapshot Game::editorCaptureState() const {
 
 void Game::editorRestoreState(const EditorSnapshot& s) {
     if (!currentMap) return;
+    currentMap->setProps(s.props);
     currentMap->setBlocks(s.blocks);
     currentMap->setSpawnPoints(s.spawnPoints);
     currentMap->setTeamSpawns(s.teamSpawns);
@@ -951,7 +1052,7 @@ void Game::editorApplyTool() {
 
     auto blockAtAim = [&]() -> const MapBlock* {
         if (editorAimBlock_ < 0) return nullptr;
-        const auto& blocks = currentMap->getBlocks();
+        const auto& blocks = currentMap->getCollisionBlocks();
         if (editorAimBlock_ >= static_cast<int>(blocks.size())) return nullptr;
         return &blocks[editorAimBlock_];
     };
@@ -984,7 +1085,7 @@ void Game::editorApplyTool() {
         }
         case EditorTool::Paint: {
             const MapBlock* b = blockAtAim();
-            if (!b) return;
+            if (!b || b->collisionOnly) return;
             if (b->textureId != editorSelectedTexture) {
                 currentMap->replaceTextureAt(b->position, editorSelectedTexture);
                 editorDirty = true;
@@ -1021,7 +1122,10 @@ void Game::editorApplyTool() {
 
             if (!removed) {
                 const MapBlock* b = blockAtAim();
-                if (b) {
+                if (b && b->collisionOnly && b->propIndex >= 0) {
+                    currentMap->removePropByIndex(b->propIndex);
+                    removed = true;
+                } else if (b && !b->collisionOnly) {
                     removed = currentMap->deleteBlockExact(b->position, b->scale,
                                                            b->rotation, b->pitch, 0.05f);
                     if (!removed) removed = currentMap->deleteBlockAt(editorAimPoint_, 0.25f);
@@ -1035,7 +1139,7 @@ void Game::editorApplyTool() {
         }
         case EditorTool::Pick: {
             const MapBlock* b = blockAtAim();
-            if (!b) return;
+            if (!b || b->collisionOnly) return;
             editorBlockSize = b->scale;
             editorBlockRotation = b->rotation;
             editorBlockPitch = b->pitch;
@@ -1087,6 +1191,26 @@ void Game::editorApplyTool() {
             editorDirty = true;
             break;
         }
+        case EditorTool::Prop: {
+            const std::vector<int> placeable = filteredPropIndices(
+                propLibrary_, editorPropCategory, editorRockVariation, editorRockKind);
+            if (placeable.empty()) return;
+            editorPropIndex = std::max(0, std::min(editorPropIndex,
+                                                   static_cast<int>(placeable.size()) - 1));
+            const PropModelInfo* info = propLibrary_.infoAt(placeable[editorPropIndex]);
+            if (!info) return;
+            const glm::vec3 position = propPlacementPoint(
+                editorAimValid_, editorAimHit_, editorAimPoint_, editorAimNormal_,
+                editorGridPos, editorSnapToGrid, editorGridSize);
+            MapProp placed(info->id, position, editorBlockRotation,
+                           1.0f, info->solid, info->collisionSize);
+            placed.collisionBoxes = info->collisionBoxes;
+            currentMap->addProp(placed);
+            editorDirty = true;
+            editorRebuildWorld();
+            editorShowToast("PLACED " + info->id, 1.5);
+            break;
+        }
     }
 }
 
@@ -1096,7 +1220,8 @@ void Game::processEditorInput(float deltaTime) {
     editorBlink += deltaTime;
 
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
-    const EditorLayout layout = computeLayout(window, editorTool == EditorTool::Spawn);
+    const EditorLayout layout = computeLayout(window, editorTool == EditorTool::Spawn,
+                                               editorTool == EditorTool::Prop);
     const float mx = mouseGUIPosX;
     const float my = mouseGUIPosY;
 
@@ -1287,6 +1412,7 @@ void Game::processEditorInput(float deltaTime) {
         editorTool = EditorTool::Spawn;
         if (editorSpawnMode == SPAWN_NONE) editorSpawnMode = SPAWN_DEATHMATCH;
     }
+    if (editorKeyPressed(GLFW_KEY_O)) editorTool = EditorTool::Prop;
     for (int i = 0; i < 8; ++i) {
         if (editorKeyPressed(GLFW_KEY_1 + i)) editorSelectedTexture = i;
     }
@@ -1318,7 +1444,14 @@ void Game::processEditorInput(float deltaTime) {
     while (pendingEditorScroll_ != 0) {
         const int dir = pendingEditorScroll_ > 0 ? 1 : -1;
         pendingEditorScroll_ -= dir;
-        if (ctrl) {
+        if (ctrl && editorTool == EditorTool::Prop) {
+            const std::vector<int> placeable = filteredPropIndices(
+                propLibrary_, editorPropCategory, editorRockVariation, editorRockKind);
+            if (!placeable.empty()) {
+                editorPropIndex = (editorPropIndex + dir + static_cast<int>(placeable.size())) %
+                                  static_cast<int>(placeable.size());
+            }
+        } else if (ctrl) {
             editorSelectedTexture = (editorSelectedTexture + dir + 8) % 8;
         } else {
             editorBlockOffset = glm::clamp(editorBlockOffset + 0.5f * dir, 1.0f, 50.0f);
@@ -1352,6 +1485,7 @@ void Game::processEditorInput(float deltaTime) {
         editorAimValid_ = true;
         editorAimHit_ = aim.hit;
         editorAimBlock_ = aim.index;
+        editorAimProp_ = aim.propIndex;
         editorAimPoint_ = aim.point;
         editorAimNormal_ = aim.normal;
         editorGridPos = aim.place;
@@ -1390,7 +1524,7 @@ void Game::processEditorInput(float deltaTime) {
                 } else handled = false;
             } else if (layout.left.contains(mx, my)) {
                 bool hit = false;
-                for (int i = 0; i < 5; ++i) {
+                for (int i = 0; i < 6; ++i) {
                     if (!layout.tool[i].contains(mx, my)) continue;
                     hit = true;
                     switch (i) {
@@ -1398,10 +1532,13 @@ void Game::processEditorInput(float deltaTime) {
                         case 1: editorTool = EditorTool::Paint; break;
                         case 2: editorTool = EditorTool::Erase; break;
                         case 3: editorTool = EditorTool::Pick; break;
-                        default:
+                        case 4:
                             editorTool = EditorTool::Spawn;
                             if (editorSpawnMode == SPAWN_NONE)
                                 editorSpawnMode = SPAWN_DEATHMATCH;
+                            break;
+                        default:
+                            editorTool = EditorTool::Prop;
                             break;
                     }
                 }
@@ -1444,6 +1581,58 @@ void Game::processEditorInput(float deltaTime) {
                     }
                     if (layout.spawnsBtn.contains(mx, my)) {
                         editorShowSpawns = !editorShowSpawns;
+                        hit = true;
+                    }
+                } else if (editorTool == EditorTool::Prop) {
+                    bool filterChanged = false;
+                    for (int i = 0; i < kPropCategoryCount; ++i) {
+                        if (layout.propCategory[i].contains(mx, my)) {
+                            editorPropCategory = kPropCategories[i].id;
+                            filterChanged = true;
+                            hit = true;
+                        }
+                    }
+                    if (editorPropCategory == "rocks") {
+                        for (int i = 0; i < kRockVariationCount; ++i) {
+                            if (layout.propVariation[i].contains(mx, my)) {
+                                editorRockVariation = kRockVariationIds[i];
+                                filterChanged = true;
+                                hit = true;
+                            }
+                        }
+                        for (int i = 0; i < kRockKindCount; ++i) {
+                            if (layout.propKind[i].contains(mx, my)) {
+                                editorRockKind = kRockKindIds[i];
+                                filterChanged = true;
+                                hit = true;
+                            }
+                        }
+                    }
+                    if (filterChanged) {
+                        editorPropIndex = 0;
+                        editorPropScroll = 0;
+                    }
+                    const std::vector<int> placeable = filteredPropIndices(
+                        propLibrary_, editorPropCategory, editorRockVariation, editorRockKind);
+                    const int count = static_cast<int>(placeable.size());
+                    editorPropIndex = std::max(0, std::min(editorPropIndex, std::max(0, count - 1)));
+                    const int visible = std::min(count, kPropListRows);
+                    const int first = std::max(0, std::min(editorPropIndex - visible / 2,
+                                                           count - visible));
+                    editorPropScroll = first;
+                    for (int i = 0; i < visible; ++i) {
+                        if (layout.propRow[i].contains(mx, my)) {
+                            editorPropIndex = first + i;
+                            hit = true;
+                        }
+                    }
+                    if (layout.propPrev.contains(mx, my)) {
+                        editorPropIndex = std::max(0, editorPropIndex - kPropListRows);
+                        hit = true;
+                    }
+                    if (layout.propNext.contains(mx, my)) {
+                        editorPropIndex = std::min(std::max(0, count - 1),
+                                                   editorPropIndex + kPropListRows);
                         hit = true;
                     }
                 } else {
@@ -1584,6 +1773,7 @@ bool Game::saveMap(const std::string& filename, const std::string& mapName) {
 
     const auto& blocks = currentMap->getBlocks();
     for (const auto& block : blocks) {
+        if (block.collisionOnly) continue;
         file << "block "
              << block.position.x << " "
              << block.position.y << " "
@@ -1599,6 +1789,24 @@ bool Game::saveMap(const std::string& filename, const std::string& mapName) {
              << block.color.b    << " "
              << block.rotation   << " "
              << block.pitch      << "\n";
+    }
+
+    const auto& props = currentMap->getProps();
+    if (!props.empty()) {
+        file << "\n# glTF props (model x y z yaw scale solid colW colH colD)\n";
+        for (size_t pi = 0; pi < props.size(); ++pi) {
+            const auto& prop = props[pi];
+            file << "prop " << prop.model << " "
+                 << prop.position.x << " " << prop.position.y << " " << prop.position.z << " "
+                 << prop.yaw << " " << prop.scale << " " << (prop.solid ? 1 : 0) << " "
+                 << prop.collisionSize.x << " " << prop.collisionSize.y << " "
+                 << prop.collisionSize.z << "\n";
+            for (const MapCollisionBox& box : prop.collisionBoxes) {
+                file << "prop_box " << pi << " "
+                     << box.center.x << " " << box.center.y << " " << box.center.z << " "
+                     << box.size.x << " " << box.size.y << " " << box.size.z << "\n";
+            }
+        }
     }
 
     const auto& spawns = currentMap->getSpawnPoints();
@@ -1655,6 +1863,7 @@ void Game::renderEditor() {
     // ── World ─────────────────────────────────────────────────────────────
     if (currentMap) {
         renderer.renderMap(currentMap);
+        renderMapProps(currentMap);
         if (editorShowSpawns) renderer.renderSpawnPoints(currentMap, true);
     }
 
@@ -1688,7 +1897,7 @@ void Game::renderEditor() {
     // Aim preview: green ghost for the brush, highlighted target for the
     // paint / erase / pick tools, and a marker for spawn placement.
     if (editorAimValid_ && currentMap) {
-        const auto& blocks = currentMap->getBlocks();
+        const auto& blocks = currentMap->getCollisionBlocks();
         const MapBlock* aimed = nullptr;
         if (editorAimBlock_ >= 0 && editorAimBlock_ < static_cast<int>(blocks.size()))
             aimed = &blocks[editorAimBlock_];
@@ -1721,10 +1930,28 @@ void Game::renderEditor() {
                 drawBoxEdges(renderer, aimed->position, aimed->scale,
                              aimed->rotation, aimed->pitch, kDanger, 0.045f);
             }
-        } else if ((editorTool == EditorTool::Paint || editorTool == EditorTool::Pick) && aimed) {
+        } else if ((editorTool == EditorTool::Paint || editorTool == EditorTool::Pick) &&
+                   aimed && !aimed->collisionOnly) {
             const glm::vec3 color = editorTool == EditorTool::Paint ? kPaint : kPick;
             drawBoxEdges(renderer, aimed->position, aimed->scale,
                          aimed->rotation, aimed->pitch, color, 0.045f);
+        } else if (editorTool == EditorTool::Prop) {
+            const std::vector<int> placeable = filteredPropIndices(
+                propLibrary_, editorPropCategory, editorRockVariation, editorRockKind);
+            if (!placeable.empty()) {
+                const int sel = std::max(0, std::min(editorPropIndex,
+                                                      static_cast<int>(placeable.size()) - 1));
+                const PropModelInfo* info = propLibrary_.infoAt(placeable[sel]);
+                if (info) {
+                    const glm::vec3 pos = propPlacementPoint(
+                        editorAimValid_, editorAimHit_, editorAimPoint_, editorAimNormal_,
+                        editorGridPos, editorSnapToGrid, editorGridSize);
+                    const glm::vec3 centre = pos + glm::vec3(0.0f, info->modelSize.y * 0.5f, 0.0f);
+                    const glm::vec3 color = editorAimHit_ ? kBuild : glm::vec3(0.35f, 0.85f, 1.0f);
+                    drawBoxEdges(renderer, centre, info->modelSize,
+                                 editorBlockRotation, 0.0f, color, 0.04f);
+                }
+            }
         } else if (editorTool == EditorTool::Spawn) {
             glm::vec3 color = glm::vec3(1.0f, 1.0f, 0.0f);
             switch (editorSpawnMode) {
@@ -1743,7 +1970,8 @@ void Game::renderEditor() {
 
     // ── Panels ────────────────────────────────────────────────────────────
     UIHelpers::setProjection(renderer, window);
-    const EditorLayout layout = computeLayout(window, editorTool == EditorTool::Spawn);
+    const EditorLayout layout = computeLayout(window, editorTool == EditorTool::Spawn,
+                                               editorTool == EditorTool::Prop);
     const float mx = mouseGUIPosX;
     const float my = mouseGUIPosY;
     auto hover = [&](const Rect& r) { return r.contains(mx, my); };
@@ -1784,10 +2012,11 @@ void Game::renderEditor() {
     // Left rail.
     sectionHeader(renderer, "TOOLS", layout.left.x + 12.0f, layout.left.y + 10.0f,
                   layout.left.w - 24.0f, kAccentSoft);
-    static const char* const kToolLabels[5] = {
-        "BUILD  [B]", "PAINT  [P]", "ERASE  [X]", "PICK   [I]", "SPAWN  [M]"
+    static const char* const kToolLabels[6] = {
+        "BUILD  [B]", "PAINT  [P]", "ERASE  [X]", "PICK   [I]", "SPAWN  [M]",
+        "PROP   [O]"
     };
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
         const bool active = static_cast<int>(editorTool) == i;
         button(renderer, layout.tool[i], kToolLabels[i], active, hover(layout.tool[i]));
     }
@@ -1829,6 +2058,62 @@ void Game::renderEditor() {
         const float hintY = layout.spawnsBtn.y + layout.spawnsBtn.h + 14.0f;
         renderer.drawTextFit("CLICK IN THE WORLD TO PLACE", rx, hintY, rw, 0.32f);
         renderer.drawTextFit("ERASE TOOL REMOVES MARKERS", rx, hintY + 20.0f, rw, 0.32f);
+    } else if (editorTool == EditorTool::Prop) {
+        sectionHeader(renderer, "PROP MODELS", rx, layout.right.y + 10.0f, rw, kAccentSoft);
+        // Main type (category).
+        for (int i = 0; i < kPropCategoryCount; ++i) {
+            const bool selected = editorPropCategory == kPropCategories[i].id;
+            button(renderer, layout.propCategory[i], kPropCategories[i].label,
+                   selected, hover(layout.propCategory[i]));
+        }
+        // Rocks variation + size/type filters.
+        if (editorPropCategory == "rocks") {
+            for (int i = 0; i < kRockVariationCount; ++i) {
+                const bool selected = editorRockVariation == kRockVariationIds[i];
+                button(renderer, layout.propVariation[i], kRockVariationLabels[i],
+                       selected, hover(layout.propVariation[i]));
+            }
+            for (int i = 0; i < kRockKindCount; ++i) {
+                const bool selected = editorRockKind == kRockKindIds[i];
+                button(renderer, layout.propKind[i], kRockKindLabels[i],
+                       selected, hover(layout.propKind[i]));
+            }
+        }
+        const std::vector<int> placeable = filteredPropIndices(
+            propLibrary_, editorPropCategory, editorRockVariation, editorRockKind);
+        const int count = static_cast<int>(placeable.size());
+        if (count == 0) {
+            renderer.drawTextFit("NO MODELS IN THIS TYPE", rx, layout.propRow[0].y, rw, 0.30f);
+        } else {
+            editorPropIndex = std::max(0, std::min(editorPropIndex, count - 1));
+            const int visible = std::min(count, kPropListRows);
+            const int first = std::max(0, std::min(editorPropIndex - visible / 2,
+                                                   count - visible));
+            editorPropScroll = first;
+            for (int i = 0; i < visible; ++i) {
+                const int idx = first + i;
+                const PropModelInfo* info = propLibrary_.infoAt(placeable[idx]);
+                if (!info) continue;
+                const bool selected = idx == editorPropIndex;
+                button(renderer, layout.propRow[i], propRowLabel(*info),
+                       selected, hover(layout.propRow[i]));
+            }
+            button(renderer, layout.propPrev, "PREV", false, hover(layout.propPrev),
+                   false, editorPropIndex > 0);
+            button(renderer, layout.propNext, "NEXT", false, hover(layout.propNext),
+                   false, editorPropIndex + 1 < count);
+            const PropModelInfo* sel = propLibrary_.infoAt(placeable[editorPropIndex]);
+            if (sel) {
+                char line[128];
+                std::snprintf(line, sizeof(line), "%d / %d  %.2f x %.2f x %.2f M%s",
+                              editorPropIndex + 1, count,
+                              sel->modelSize.x, sel->modelSize.y, sel->modelSize.z,
+                              sel->solid ? "" : "  DECOR");
+                renderer.drawTextFit(line, rx, layout.propNext.y + 30.0f, rw, 0.28f);
+            }
+        }
+        renderer.drawTextFit("LMB PLACE  CTRL+WHEEL CYCLE  R ROTATE  X ERASE",
+                             rx, layout.propNext.y + 48.0f, rw, 0.25f);
     } else {
         float y = layout.right.y + 10.0f;
         sectionHeader(renderer, "BRUSH", rx, y, rw, kAccentSoft);
@@ -1900,8 +2185,9 @@ void Game::renderEditor() {
     // Map statistics, anchored to the bottom of the inspector.
     if (currentMap) {
         char stats[128];
-        std::snprintf(stats, sizeof(stats), "BLOCKS %d",
-                      static_cast<int>(currentMap->getBlocks().size()));
+        std::snprintf(stats, sizeof(stats), "BLOCKS %d   PROPS %d",
+                      static_cast<int>(currentMap->getBlocks().size()),
+                      static_cast<int>(currentMap->getProps().size()));
         renderer.drawTextFit(stats, rx, layout.right.y + layout.right.h - 58.0f,
                              rw, 0.30f);
         std::snprintf(stats, sizeof(stats), "DM %d   TEAM %d",
@@ -1922,7 +2208,7 @@ void Game::renderEditor() {
             "LMB TOOL   RMB LOOK   WASD MOVE   Q/E UP-DOWN   SHIFT FAST",
             layout.bottom.x + 12.0f, layout.bottom.y + 6.0f, textW, 0.29f);
         renderer.drawTextFit(
-            "1-8 TEX   B P X I M TOOLS   F5 TEST   CTRL+Z/Y UNDO   CTRL+S SAVE   F1 HELP",
+            "1-8 TEX   B P X I M O TOOLS   F5 TEST   CTRL+Z/Y UNDO   CTRL+S SAVE   F1 HELP",
             layout.bottom.x + 12.0f, layout.bottom.y + 25.0f, textW, 0.29f);
     }
 
@@ -2055,7 +2341,8 @@ void Game::renderEditor() {
             "WHEEL         PLACEMENT DISTANCE",
             "CTRL + WHEEL  CYCLE TEXTURE",
             "SET COVER / PREVIEW  MAP SELECTION CAMERA",
-            "B / P / X / I / M   BUILD / PAINT / ERASE / PICK / SPAWN",
+            "B / P / X / I / M / O   BUILD / PAINT / ERASE / PICK / SPAWN / PROP",
+            "PROP PANEL    MAIN TYPE > ROCKS VARIATION > SIZE / TYPE > MODEL",
             "1 - 8         SELECT TEXTURE",
             "[ / ]         BRUSH SIZE",
             "R             RESET ROTATION",

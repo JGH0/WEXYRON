@@ -1,0 +1,290 @@
+# id file category placeable solid colW colH colD modelW modelH modelD
+barn barn/barn.glb barn 1 1 11.3095 6.7934 22.7669 11.3095 6.7934 22.7669 - -
+box barn 0.0000 0.0200 0.0000 11.3095 0.0400 22.7669
+box barn 0.0000 5.1967 0.0000 11.3095 3.1934 22.7669
+box barn -5.4797 1.8000 0.0000 0.3500 3.6000 22.7669
+box barn 5.4797 1.8000 0.0000 0.3500 3.6000 22.7669
+box barn -3.3524 1.8000 11.2084 4.6047 3.6000 0.3500
+box barn 3.3524 1.8000 11.2084 4.6047 3.6000 0.3500
+box barn 0.0000 3.0750 11.2084 2.1000 1.0500 0.3500
+box barn -3.3524 1.8000 -11.2084 4.6047 3.6000 0.3500
+box barn 3.3524 1.8000 -11.2084 4.6047 3.6000 0.3500
+box barn 0.0000 3.0750 -11.2084 2.1000 1.0500 0.3500
+construction_school construction/construction_school.glb construction 1 1 50.4000 13.0950 35.1641 50.4000 13.0950 35.1641 - -
+apple_tree forest/apple_tree.glb forest 1 1 0.8000 9.0770 0.8000 9.0243 9.0770 8.0253 - -
+ash_tree forest/ash_tree.glb forest 1 1 0.8000 9.9093 0.8000 5.9630 9.9093 5.9816 - -
+cherry_tree forest/cherry_tree.glb forest 1 1 0.8000 6.8421 0.8000 6.5226 6.8421 6.4034 - -
+plum_tree forest/plum_tree.glb forest 1 1 0.8000 7.7788 0.8000 6.4714 7.7788 6.9835 - -
+holly_shrub forest/holly_shrub.glb forest 1 1 0.8500 3.6734 0.8500 5.3905 3.6734 5.2300 - -
+raspberry_shrub forest/raspberry_shrub.glb forest 1 1 0.8500 3.1779 0.8500 3.8108 3.1779 3.6116 - -
+boulder_mossy_large forest/boulder_mossy_large.glb forest 1 1 2.3784 2.0197 2.3490 2.3784 2.0197 2.3490 - -
+boulder_outcrop_mossy_large forest/boulder_outcrop_mossy_large.glb forest 1 1 5.0824 3.2877 4.3895 5.0824 3.2877 4.3895 - -
+boulder_outcrop_mossy_medium forest/boulder_outcrop_mossy_medium.glb forest 1 1 3.6560 2.6152 4.1120 3.6560 2.6152 4.1120 - -
+boulder_outcrop_plain_large forest/boulder_outcrop_plain_large.glb forest 1 1 4.4499 3.2877 5.2086 4.4499 3.2877 5.2086 - -
+boulder_outcrop_plain_medium forest/boulder_outcrop_plain_medium.glb forest 1 1 3.6560 2.6152 4.1120 3.6560 2.6152 4.1120 - -
+boulder_plain_large forest/boulder_plain_large.glb forest 1 1 2.3784 2.0197 2.3490 2.3784 2.0197 2.3490 - -
+coniferous_dead_log forest/coniferous_dead_log.glb forest 1 1 5.3133 0.5442 0.5461 5.3133 0.5442 0.5461 - -
+coniferous_dead_tree forest/coniferous_dead_tree.glb forest 1 1 0.8000 11.3292 0.8000 5.5486 11.3292 5.7141 - -
+coniferous_dead_tree_2 forest/coniferous_dead_tree_2.glb forest 1 1 0.8000 6.8414 0.8000 2.9137 6.8414 2.0971 - -
+coniferous_sapling forest/coniferous_sapling.glb forest 1 1 0.5000 2.3949 0.5000 1.3415 2.3949 1.4213 - -
+coniferous_shrub forest/coniferous_shrub.glb forest 1 1 0.8500 5.5476 0.8500 5.7413 5.5476 6.0164 - -
+fir_tree forest/fir_tree.glb forest 1 1 0.8000 12.3460 0.8000 5.7518 12.3460 5.7727 - -
+noble_fir_tree forest/noble_fir_tree.glb forest 1 1 0.8000 5.2250 0.8000 3.6906 5.2250 3.5321 - -
+pine_tree forest/pine_tree.glb forest 1 1 0.8000 12.3661 0.8000 7.9294 12.3661 7.7589 - -
+birch1 forest/birch1.glb forest 1 1 0.8000 12.0291 0.8000 6.3986 12.0291 6.7968 - -
+birch2 forest/birch2.glb forest 1 1 0.8000 15.5058 0.8000 6.8596 15.5058 7.1012 - -
+birch_orange1 forest/birch_orange1.glb forest 1 1 0.8000 13.2673 0.8000 6.2661 13.2673 5.8700 - -
+birch_orange2 forest/birch_orange2.glb forest 1 1 0.8000 11.3414 0.8000 6.6160 11.3414 6.3678 - -
+maple forest/maple.glb forest 1 1 0.8000 13.7829 0.8000 12.3611 13.7829 12.0927 - -
+oak forest/oak.glb forest 1 1 0.8000 13.2501 0.8000 13.1172 13.2501 13.5197 - -
+birch3 forest/birch3.glb forest 1 1 0.8000 15.1370 0.8000 8.9477 15.1370 8.4068 - -
+deciduous_shrub forest/deciduous_shrub.glb forest 1 1 0.8500 4.5071 0.8500 5.6218 4.5071 5.9710 - -
+deciduous_dead2 forest/deciduous_dead2.glb forest 1 1 0.8000 9.4551 0.8000 0.9944 9.4551 0.9344 - -
+deciduous_dead1 forest/deciduous_dead1.glb forest 1 1 0.8000 10.0238 0.8000 6.4522 10.0238 5.5736 - -
+deciduous_log forest/deciduous_log.glb forest 1 1 4.8415 0.5494 0.5208 4.8415 0.5494 0.5208 - -
+deciduous_shrub2 forest/deciduous_shrub2.glb forest 1 1 0.8500 10.3655 0.8500 7.6066 10.3655 6.4016 - -
+deciduous_sapling forest/deciduous_sapling.glb forest 1 1 0.5000 2.3766 0.5000 2.4674 2.3766 2.4474 - -
+deciduous_sapling2 forest/deciduous_sapling2.glb forest 1 1 0.5000 3.2280 0.5000 2.6249 3.2280 3.3748 - -
+medieval_wall_large medieval/medieval_wall_large.glb medieval 1 1 14.0476 6.0632 6.4432 14.0476 6.0632 6.4432 - -
+medieval_wall_broken medieval/medieval_wall_broken.glb medieval 1 1 4.1270 3.1661 3.5080 4.1270 3.1661 3.5080 - -
+medieval_rubble_small medieval/medieval_rubble_small.glb medieval 1 1 1.7392 1.1237 1.4082 1.7392 1.1237 1.4082 - -
+medieval_wall_thin medieval/medieval_wall_thin.glb medieval 1 1 3.5757 2.6387 0.3290 3.5757 2.6387 0.3290 - -
+medieval_arch_ruin medieval/medieval_arch_ruin.glb medieval 1 1 2.9589 3.4677 4.5819 2.9589 3.4677 4.5819 - -
+medieval_ruin_a medieval/medieval_ruin_a.glb medieval 1 1 4.9339 3.5931 2.7636 4.9339 3.5931 2.7636 - -
+medieval_floor_slab medieval/medieval_floor_slab.glb medieval 1 1 12.9854 0.6296 12.9004 12.9854 0.6296 12.9004 - -
+medieval_rubble_pile medieval/medieval_rubble_pile.glb medieval 1 1 3.7791 0.8506 3.2187 3.7791 0.8506 3.2187 - -
+medieval_column_tall medieval/medieval_column_tall.glb medieval 1 1 2.3025 11.6266 2.3119 2.3025 11.6266 2.3119 - -
+medieval_wall_tall medieval/medieval_wall_tall.glb medieval 1 1 8.1150 9.7654 0.4612 8.1150 9.7654 0.4612 - -
+medieval_column_wide medieval/medieval_column_wide.glb medieval 1 1 3.1868 12.0939 3.2113 3.1868 12.0939 3.2113 - -
+medieval_wall_short medieval/medieval_wall_short.glb medieval 1 1 2.2945 1.9572 0.3290 2.2945 1.9572 0.3290 - -
+medieval_tower_ruin medieval/medieval_tower_ruin.glb medieval 1 1 2.7642 5.9707 2.7636 2.7642 5.9707 2.7636 - -
+rock_plain_01 rocks/rock_plain_01.glb rocks 1 1 0.5216 0.8891 0.4578 0.5216 0.8891 0.4578 plain small
+rock_plain_02 rocks/rock_plain_02.glb rocks 1 1 0.6542 0.8555 0.4366 0.6542 0.8555 0.4366 plain small
+rock_plain_03 rocks/rock_plain_03.glb rocks 1 1 0.5328 0.8878 0.3648 0.5328 0.8878 0.3648 plain small
+rock_plain_04 rocks/rock_plain_04.glb rocks 1 1 0.5384 0.7355 0.5580 0.5384 0.7355 0.5580 plain small
+rock_plain_05 rocks/rock_plain_05.glb rocks 1 1 0.6095 0.8769 0.5189 0.6095 0.8769 0.5189 plain small
+rock_plain_06 rocks/rock_plain_06.glb rocks 1 1 0.5664 0.8482 0.5140 0.5664 0.8482 0.5140 plain small
+rock_plain_07 rocks/rock_plain_07.glb rocks 1 1 0.5679 1.0690 0.4976 0.5679 1.0690 0.4976 plain small
+rock_plain_08 rocks/rock_plain_08.glb rocks 1 1 0.7084 1.0326 0.8115 0.7084 1.0326 0.8115 plain small
+rock_plain_09 rocks/rock_plain_09.glb rocks 1 1 0.6936 0.9023 0.5678 0.6936 0.9023 0.5678 plain small
+rock_plain_10 rocks/rock_plain_10.glb rocks 1 1 0.6218 0.7218 0.4710 0.6218 0.7218 0.4710 plain small
+rock_plain_11 rocks/rock_plain_11.glb rocks 1 1 0.5672 0.9124 0.3450 0.5672 0.9124 0.3450 plain small
+rock_plain_12 rocks/rock_plain_12.glb rocks 1 1 0.5922 1.0092 0.4552 0.5922 1.0092 0.4552 plain small
+rock_plain_13 rocks/rock_plain_13.glb rocks 1 1 0.5635 0.8265 0.5096 0.5635 0.8265 0.5096 plain small
+rock_plain_14 rocks/rock_plain_14.glb rocks 1 1 0.6208 0.6974 0.4808 0.6208 0.6974 0.4808 plain small
+rock_plain_15 rocks/rock_plain_15.glb rocks 1 1 0.7411 0.7460 0.7569 0.7411 0.7460 0.7569 plain small
+rock_plain_16 rocks/rock_plain_16.glb rocks 1 1 0.7104 0.5424 0.5473 0.7104 0.5424 0.5473 plain small
+rock_plain_17 rocks/rock_plain_17.glb rocks 1 1 0.7723 0.3683 0.4895 0.7723 0.3683 0.4895 plain small
+rock_plain_18 rocks/rock_plain_18.glb rocks 1 1 0.6004 0.3432 0.5952 0.6004 0.3432 0.5952 plain small
+rock_plain_19 rocks/rock_plain_19.glb rocks 1 1 0.6494 0.3363 0.5322 0.6494 0.3363 0.5322 plain small
+rock_plain_20 rocks/rock_plain_20.glb rocks 1 1 0.6911 0.4249 0.6939 0.6911 0.4249 0.6939 plain small
+rock_plain_21 rocks/rock_plain_21.glb rocks 1 1 0.5285 0.3348 0.6887 0.5285 0.3348 0.6887 plain small
+rock_plain_22 rocks/rock_plain_22.glb rocks 1 1 0.7506 0.2911 0.5845 0.7506 0.2911 0.5845 plain small
+rock_plain_23 rocks/rock_plain_23.glb rocks 1 1 0.7006 0.2991 0.6298 0.7006 0.2991 0.6298 plain small
+rock_plain_24 rocks/rock_plain_24.glb rocks 1 1 0.6760 0.2690 0.6611 0.6760 0.2690 0.6611 plain small
+rock_plain_25 rocks/rock_plain_25.glb rocks 1 1 0.5310 0.4179 0.5962 0.5310 0.4179 0.5962 plain small
+rock_plain_26 rocks/rock_plain_26.glb rocks 1 1 0.5228 0.3371 0.5976 0.5228 0.3371 0.5976 plain small
+rock_plain_27 rocks/rock_plain_27.glb rocks 1 1 0.5677 0.4985 0.4540 0.5677 0.4985 0.4540 plain small
+rock_plain_28 rocks/rock_plain_28.glb rocks 1 1 0.5272 0.6850 0.6346 0.5272 0.6850 0.6346 plain small
+rock_plain_29 rocks/rock_plain_29.glb rocks 1 1 0.5100 0.5461 0.5430 0.5100 0.5461 0.5430 plain small
+rock_plain_30 rocks/rock_plain_30.glb rocks 1 1 0.5001 0.5604 0.5038 0.5001 0.5604 0.5038 plain small
+rock_plain_31 rocks/rock_plain_31.glb rocks 1 1 0.5356 0.4900 0.5847 0.5356 0.4900 0.5847 plain small
+rock_plain_32 rocks/rock_plain_32.glb rocks 1 1 0.5752 0.3922 0.4523 0.5752 0.3922 0.4523 plain small
+rock_plain_group_01 rocks/rock_plain_group_01.glb rocks 1 1 1.4150 1.0691 1.3003 1.4150 1.0691 1.3003 plain large
+rock_plain_group_02 rocks/rock_plain_group_02.glb rocks 1 1 1.5505 1.3112 1.4617 1.5505 1.3112 1.4617 plain large
+rock_plain_group_03 rocks/rock_plain_group_03.glb rocks 1 1 1.4722 1.4691 1.5384 1.4722 1.4691 1.5384 plain large
+rock_plain_group_04 rocks/rock_plain_group_04.glb rocks 1 1 1.4721 2.2012 1.5580 1.4721 2.2012 1.5580 plain large
+rock_plain_group_05 rocks/rock_plain_group_05.glb rocks 1 1 1.5252 2.2744 1.5834 1.5252 2.2744 1.5834 plain large
+rock_plain_group_06 rocks/rock_plain_group_06.glb rocks 1 1 1.5388 1.9290 1.6874 1.5388 1.9290 1.6874 plain large
+rock_plain_group_07 rocks/rock_plain_group_07.glb rocks 1 1 1.9697 2.9528 2.0667 1.9697 2.9528 2.0667 plain large
+rock_plain_group_08 rocks/rock_plain_group_08.glb rocks 1 1 1.4011 0.7962 1.4861 1.4011 0.7962 1.4861 plain large
+rock_plain_group_09 rocks/rock_plain_group_09.glb rocks 1 1 1.5552 0.6434 1.5861 1.5552 0.6434 1.5861 plain large
+rock_plain_group_10 rocks/rock_plain_group_10.glb rocks 1 1 1.4610 0.8904 1.1937 1.4610 0.8904 1.1937 plain large
+rock_plain_group_11 rocks/rock_plain_group_11.glb rocks 1 1 1.4435 0.8283 1.4287 1.4435 0.8283 1.4287 plain large
+rock_plain_group_12 rocks/rock_plain_group_12.glb rocks 1 1 1.2021 1.3570 1.2055 1.2021 1.3570 1.2055 plain large
+rock_plain_group_13 rocks/rock_plain_group_13.glb rocks 1 1 1.6639 1.5666 1.6519 1.6639 1.5666 1.6519 plain large
+rock_plain_group_14 rocks/rock_plain_group_14.glb rocks 1 1 1.5045 1.6050 1.4963 1.5045 1.6050 1.4963 plain large
+rock_mossy_01 rocks/rock_mossy_01.glb rocks 1 1 0.5216 0.8891 0.4578 0.5216 0.8891 0.4578 mossy small
+rock_mossy_02 rocks/rock_mossy_02.glb rocks 1 1 0.6542 0.8555 0.4366 0.6542 0.8555 0.4366 mossy small
+rock_mossy_03 rocks/rock_mossy_03.glb rocks 1 1 0.5328 0.8878 0.3648 0.5328 0.8878 0.3648 mossy small
+rock_mossy_04 rocks/rock_mossy_04.glb rocks 1 1 0.5384 0.7355 0.5580 0.5384 0.7355 0.5580 mossy small
+rock_mossy_05 rocks/rock_mossy_05.glb rocks 1 1 0.6095 0.8769 0.5189 0.6095 0.8769 0.5189 mossy small
+rock_mossy_06 rocks/rock_mossy_06.glb rocks 1 1 0.5664 0.8482 0.5140 0.5664 0.8482 0.5140 mossy small
+rock_mossy_07 rocks/rock_mossy_07.glb rocks 1 1 0.5679 1.0690 0.4976 0.5679 1.0690 0.4976 mossy small
+rock_mossy_08 rocks/rock_mossy_08.glb rocks 1 1 0.7084 1.0326 0.8115 0.7084 1.0326 0.8115 mossy small
+rock_mossy_09 rocks/rock_mossy_09.glb rocks 1 1 0.6936 0.9023 0.5678 0.6936 0.9023 0.5678 mossy small
+rock_mossy_10 rocks/rock_mossy_10.glb rocks 1 1 0.6218 0.7218 0.4710 0.6218 0.7218 0.4710 mossy small
+rock_mossy_11 rocks/rock_mossy_11.glb rocks 1 1 0.5672 0.9124 0.3450 0.5672 0.9124 0.3450 mossy small
+rock_mossy_12 rocks/rock_mossy_12.glb rocks 1 1 0.5922 1.0092 0.4552 0.5922 1.0092 0.4552 mossy small
+rock_mossy_13 rocks/rock_mossy_13.glb rocks 1 1 0.5635 0.8265 0.5096 0.5635 0.8265 0.5096 mossy small
+rock_mossy_14 rocks/rock_mossy_14.glb rocks 1 1 0.6208 0.6974 0.4808 0.6208 0.6974 0.4808 mossy small
+rock_mossy_15 rocks/rock_mossy_15.glb rocks 1 1 0.7411 0.7460 0.7569 0.7411 0.7460 0.7569 mossy small
+rock_mossy_16 rocks/rock_mossy_16.glb rocks 1 1 0.7104 0.5424 0.5473 0.7104 0.5424 0.5473 mossy small
+rock_mossy_17 rocks/rock_mossy_17.glb rocks 1 1 0.7723 0.3683 0.4895 0.7723 0.3683 0.4895 mossy small
+rock_mossy_18 rocks/rock_mossy_18.glb rocks 1 1 0.6004 0.3432 0.5952 0.6004 0.3432 0.5952 mossy small
+rock_mossy_19 rocks/rock_mossy_19.glb rocks 1 1 0.6494 0.3363 0.5322 0.6494 0.3363 0.5322 mossy small
+rock_mossy_20 rocks/rock_mossy_20.glb rocks 1 1 0.6911 0.4249 0.6939 0.6911 0.4249 0.6939 mossy small
+rock_mossy_21 rocks/rock_mossy_21.glb rocks 1 1 0.5285 0.3348 0.6887 0.5285 0.3348 0.6887 mossy small
+rock_mossy_22 rocks/rock_mossy_22.glb rocks 1 1 0.7506 0.2911 0.5845 0.7506 0.2911 0.5845 mossy small
+rock_mossy_23 rocks/rock_mossy_23.glb rocks 1 1 0.7006 0.2991 0.6298 0.7006 0.2991 0.6298 mossy small
+rock_mossy_24 rocks/rock_mossy_24.glb rocks 1 1 0.6760 0.2690 0.6611 0.6760 0.2690 0.6611 mossy small
+rock_mossy_25 rocks/rock_mossy_25.glb rocks 1 1 0.5310 0.4179 0.5962 0.5310 0.4179 0.5962 mossy small
+rock_mossy_26 rocks/rock_mossy_26.glb rocks 1 1 0.5228 0.3371 0.5976 0.5228 0.3371 0.5976 mossy small
+rock_mossy_27 rocks/rock_mossy_27.glb rocks 1 1 0.5677 0.4985 0.4540 0.5677 0.4985 0.4540 mossy small
+rock_mossy_28 rocks/rock_mossy_28.glb rocks 1 1 0.5272 0.6850 0.6346 0.5272 0.6850 0.6346 mossy small
+rock_mossy_29 rocks/rock_mossy_29.glb rocks 1 1 0.5100 0.5461 0.5430 0.5100 0.5461 0.5430 mossy small
+rock_mossy_30 rocks/rock_mossy_30.glb rocks 1 1 0.5001 0.5604 0.5038 0.5001 0.5604 0.5038 mossy small
+rock_mossy_31 rocks/rock_mossy_31.glb rocks 1 1 0.5356 0.4900 0.5847 0.5356 0.4900 0.5847 mossy small
+rock_mossy_32 rocks/rock_mossy_32.glb rocks 1 1 0.5752 0.3922 0.4523 0.5752 0.3922 0.4523 mossy small
+rock_mossy_group_01 rocks/rock_mossy_group_01.glb rocks 1 1 1.4150 1.0691 1.3003 1.4150 1.0691 1.3003 mossy large
+rock_mossy_group_02 rocks/rock_mossy_group_02.glb rocks 1 1 1.5505 1.3112 1.4617 1.5505 1.3112 1.4617 mossy large
+rock_mossy_group_03 rocks/rock_mossy_group_03.glb rocks 1 1 1.4722 1.4691 1.5384 1.4722 1.4691 1.5384 mossy large
+rock_mossy_group_04 rocks/rock_mossy_group_04.glb rocks 1 1 1.4721 2.2012 1.5580 1.4721 2.2012 1.5580 mossy large
+rock_mossy_group_05 rocks/rock_mossy_group_05.glb rocks 1 1 1.5252 2.2744 1.5834 1.5252 2.2744 1.5834 mossy large
+rock_mossy_group_06 rocks/rock_mossy_group_06.glb rocks 1 1 1.5388 1.9290 1.6874 1.5388 1.9290 1.6874 mossy large
+rock_mossy_group_07 rocks/rock_mossy_group_07.glb rocks 1 1 1.9697 2.9528 2.0667 1.9697 2.9528 2.0667 mossy large
+rock_mossy_group_08 rocks/rock_mossy_group_08.glb rocks 1 1 1.4011 0.7962 1.4861 1.4011 0.7962 1.4861 mossy large
+rock_mossy_group_09 rocks/rock_mossy_group_09.glb rocks 1 1 1.5552 0.6434 1.5861 1.5552 0.6434 1.5861 mossy large
+rock_mossy_group_10 rocks/rock_mossy_group_10.glb rocks 1 1 1.4610 0.8904 1.1937 1.4610 0.8904 1.1937 mossy large
+rock_mossy_group_11 rocks/rock_mossy_group_11.glb rocks 1 1 1.4435 0.8283 1.4287 1.4435 0.8283 1.4287 mossy large
+rock_mossy_group_12 rocks/rock_mossy_group_12.glb rocks 1 1 1.2021 1.3570 1.2055 1.2021 1.3570 1.2055 mossy large
+rock_mossy_group_13 rocks/rock_mossy_group_13.glb rocks 1 1 1.6639 1.5666 1.6519 1.6639 1.5666 1.6519 mossy large
+rock_mossy_group_14 rocks/rock_mossy_group_14.glb rocks 1 1 1.5045 1.6050 1.4963 1.5045 1.6050 1.4963 mossy large
+rock_snowy_01 rocks/rock_snowy_01.glb rocks 1 1 0.5216 0.8891 0.4578 0.5216 0.8891 0.4578 snowy small
+rock_snowy_02 rocks/rock_snowy_02.glb rocks 1 1 0.6542 0.8555 0.4366 0.6542 0.8555 0.4366 snowy small
+rock_snowy_03 rocks/rock_snowy_03.glb rocks 1 1 0.5328 0.8878 0.3648 0.5328 0.8878 0.3648 snowy small
+rock_snowy_04 rocks/rock_snowy_04.glb rocks 1 1 0.5384 0.7355 0.5580 0.5384 0.7355 0.5580 snowy small
+rock_snowy_05 rocks/rock_snowy_05.glb rocks 1 1 0.6095 0.8769 0.5189 0.6095 0.8769 0.5189 snowy small
+rock_snowy_06 rocks/rock_snowy_06.glb rocks 1 1 0.5664 0.8482 0.5140 0.5664 0.8482 0.5140 snowy small
+rock_snowy_07 rocks/rock_snowy_07.glb rocks 1 1 0.5679 1.0690 0.4976 0.5679 1.0690 0.4976 snowy small
+rock_snowy_08 rocks/rock_snowy_08.glb rocks 1 1 0.7084 1.0326 0.8115 0.7084 1.0326 0.8115 snowy small
+rock_snowy_09 rocks/rock_snowy_09.glb rocks 1 1 0.6936 0.9023 0.5678 0.6936 0.9023 0.5678 snowy small
+rock_snowy_10 rocks/rock_snowy_10.glb rocks 1 1 0.6218 0.7218 0.4710 0.6218 0.7218 0.4710 snowy small
+rock_snowy_11 rocks/rock_snowy_11.glb rocks 1 1 0.5672 0.9124 0.3450 0.5672 0.9124 0.3450 snowy small
+rock_snowy_12 rocks/rock_snowy_12.glb rocks 1 1 0.5922 1.0092 0.4552 0.5922 1.0092 0.4552 snowy small
+rock_snowy_13 rocks/rock_snowy_13.glb rocks 1 1 0.5635 0.8265 0.5096 0.5635 0.8265 0.5096 snowy small
+rock_snowy_14 rocks/rock_snowy_14.glb rocks 1 1 0.6208 0.6974 0.4808 0.6208 0.6974 0.4808 snowy small
+rock_snowy_15 rocks/rock_snowy_15.glb rocks 1 1 0.7411 0.7460 0.7569 0.7411 0.7460 0.7569 snowy small
+rock_snowy_16 rocks/rock_snowy_16.glb rocks 1 1 0.7104 0.5424 0.5473 0.7104 0.5424 0.5473 snowy small
+rock_snowy_17 rocks/rock_snowy_17.glb rocks 1 1 0.7723 0.3683 0.4895 0.7723 0.3683 0.4895 snowy small
+rock_snowy_18 rocks/rock_snowy_18.glb rocks 1 1 0.6004 0.3432 0.5952 0.6004 0.3432 0.5952 snowy small
+rock_snowy_19 rocks/rock_snowy_19.glb rocks 1 1 0.6494 0.3363 0.5322 0.6494 0.3363 0.5322 snowy small
+rock_snowy_20 rocks/rock_snowy_20.glb rocks 1 1 0.6911 0.4249 0.6939 0.6911 0.4249 0.6939 snowy small
+rock_snowy_21 rocks/rock_snowy_21.glb rocks 1 1 0.5285 0.3348 0.6887 0.5285 0.3348 0.6887 snowy small
+rock_snowy_22 rocks/rock_snowy_22.glb rocks 1 1 0.7506 0.2911 0.5845 0.7506 0.2911 0.5845 snowy small
+rock_snowy_23 rocks/rock_snowy_23.glb rocks 1 1 0.7006 0.2991 0.6298 0.7006 0.2991 0.6298 snowy small
+rock_snowy_24 rocks/rock_snowy_24.glb rocks 1 1 0.6760 0.2690 0.6611 0.6760 0.2690 0.6611 snowy small
+rock_snowy_25 rocks/rock_snowy_25.glb rocks 1 1 0.5310 0.4179 0.5962 0.5310 0.4179 0.5962 snowy small
+rock_snowy_26 rocks/rock_snowy_26.glb rocks 1 1 0.5228 0.3371 0.5976 0.5228 0.3371 0.5976 snowy small
+rock_snowy_27 rocks/rock_snowy_27.glb rocks 1 1 0.5677 0.4985 0.4540 0.5677 0.4985 0.4540 snowy small
+rock_snowy_28 rocks/rock_snowy_28.glb rocks 1 1 0.5272 0.6850 0.6346 0.5272 0.6850 0.6346 snowy small
+rock_snowy_29 rocks/rock_snowy_29.glb rocks 1 1 0.5100 0.5461 0.5430 0.5100 0.5461 0.5430 snowy small
+rock_snowy_30 rocks/rock_snowy_30.glb rocks 1 1 0.5001 0.5604 0.5038 0.5001 0.5604 0.5038 snowy small
+rock_snowy_31 rocks/rock_snowy_31.glb rocks 1 1 0.5356 0.4900 0.5847 0.5356 0.4900 0.5847 snowy small
+rock_snowy_32 rocks/rock_snowy_32.glb rocks 1 1 0.5752 0.3922 0.4523 0.5752 0.3922 0.4523 snowy small
+rock_snowy_group_01 rocks/rock_snowy_group_01.glb rocks 1 1 1.4150 1.0691 1.3003 1.4150 1.0691 1.3003 snowy large
+rock_snowy_group_02 rocks/rock_snowy_group_02.glb rocks 1 1 1.5505 1.3112 1.4617 1.5505 1.3112 1.4617 snowy large
+rock_snowy_group_03 rocks/rock_snowy_group_03.glb rocks 1 1 1.4722 1.4691 1.5384 1.4722 1.4691 1.5384 snowy large
+rock_snowy_group_04 rocks/rock_snowy_group_04.glb rocks 1 1 1.4721 2.2012 1.5580 1.4721 2.2012 1.5580 snowy large
+rock_snowy_group_05 rocks/rock_snowy_group_05.glb rocks 1 1 1.5252 2.2744 1.5834 1.5252 2.2744 1.5834 snowy large
+rock_snowy_group_06 rocks/rock_snowy_group_06.glb rocks 1 1 1.5388 1.9290 1.6874 1.5388 1.9290 1.6874 snowy large
+rock_snowy_group_07 rocks/rock_snowy_group_07.glb rocks 1 1 1.9697 2.9528 2.0667 1.9697 2.9528 2.0667 snowy large
+rock_snowy_group_08 rocks/rock_snowy_group_08.glb rocks 1 1 1.4011 0.7962 1.4861 1.4011 0.7962 1.4861 snowy large
+rock_snowy_group_09 rocks/rock_snowy_group_09.glb rocks 1 1 1.5552 0.6434 1.5861 1.5552 0.6434 1.5861 snowy large
+rock_snowy_group_10 rocks/rock_snowy_group_10.glb rocks 1 1 1.4610 0.8904 1.1937 1.4610 0.8904 1.1937 snowy large
+rock_snowy_group_11 rocks/rock_snowy_group_11.glb rocks 1 1 1.4435 0.8283 1.4287 1.4435 0.8283 1.4287 snowy large
+rock_snowy_group_12 rocks/rock_snowy_group_12.glb rocks 1 1 1.2021 1.3570 1.2055 1.2021 1.3570 1.2055 snowy large
+rock_snowy_group_13 rocks/rock_snowy_group_13.glb rocks 1 1 1.6639 1.5666 1.6519 1.6639 1.5666 1.6519 snowy large
+rock_snowy_group_14 rocks/rock_snowy_group_14.glb rocks 1 1 1.5045 1.6050 1.4963 1.5045 1.6050 1.4963 snowy large
+rock_desert_01 rocks/rock_desert_01.glb rocks 1 1 0.5216 0.8891 0.4578 0.5216 0.8891 0.4578 desert small
+rock_desert_02 rocks/rock_desert_02.glb rocks 1 1 0.6542 0.8555 0.4366 0.6542 0.8555 0.4366 desert small
+rock_desert_03 rocks/rock_desert_03.glb rocks 1 1 0.5328 0.8878 0.3648 0.5328 0.8878 0.3648 desert small
+rock_desert_04 rocks/rock_desert_04.glb rocks 1 1 0.5384 0.7355 0.5580 0.5384 0.7355 0.5580 desert small
+rock_desert_05 rocks/rock_desert_05.glb rocks 1 1 0.6095 0.8769 0.5189 0.6095 0.8769 0.5189 desert small
+rock_desert_06 rocks/rock_desert_06.glb rocks 1 1 0.5664 0.8482 0.5140 0.5664 0.8482 0.5140 desert small
+rock_desert_07 rocks/rock_desert_07.glb rocks 1 1 0.5679 1.0690 0.4976 0.5679 1.0690 0.4976 desert small
+rock_desert_08 rocks/rock_desert_08.glb rocks 1 1 0.7084 1.0326 0.8115 0.7084 1.0326 0.8115 desert small
+rock_desert_09 rocks/rock_desert_09.glb rocks 1 1 0.6936 0.9023 0.5678 0.6936 0.9023 0.5678 desert small
+rock_desert_10 rocks/rock_desert_10.glb rocks 1 1 0.6218 0.7218 0.4710 0.6218 0.7218 0.4710 desert small
+rock_desert_11 rocks/rock_desert_11.glb rocks 1 1 0.5672 0.9124 0.3450 0.5672 0.9124 0.3450 desert small
+rock_desert_12 rocks/rock_desert_12.glb rocks 1 1 0.5922 1.0092 0.4552 0.5922 1.0092 0.4552 desert small
+rock_desert_13 rocks/rock_desert_13.glb rocks 1 1 0.5635 0.8265 0.5096 0.5635 0.8265 0.5096 desert small
+rock_desert_14 rocks/rock_desert_14.glb rocks 1 1 0.6208 0.6974 0.4808 0.6208 0.6974 0.4808 desert small
+rock_desert_15 rocks/rock_desert_15.glb rocks 1 1 0.7411 0.7460 0.7569 0.7411 0.7460 0.7569 desert small
+rock_desert_16 rocks/rock_desert_16.glb rocks 1 1 0.7104 0.5424 0.5473 0.7104 0.5424 0.5473 desert small
+rock_desert_17 rocks/rock_desert_17.glb rocks 1 1 0.7723 0.3683 0.4895 0.7723 0.3683 0.4895 desert small
+rock_desert_18 rocks/rock_desert_18.glb rocks 1 1 0.6004 0.3432 0.5952 0.6004 0.3432 0.5952 desert small
+rock_desert_19 rocks/rock_desert_19.glb rocks 1 1 0.6494 0.3363 0.5322 0.6494 0.3363 0.5322 desert small
+rock_desert_20 rocks/rock_desert_20.glb rocks 1 1 0.6911 0.4249 0.6939 0.6911 0.4249 0.6939 desert small
+rock_desert_21 rocks/rock_desert_21.glb rocks 1 1 0.5285 0.3348 0.6887 0.5285 0.3348 0.6887 desert small
+rock_desert_22 rocks/rock_desert_22.glb rocks 1 1 0.7506 0.2911 0.5845 0.7506 0.2911 0.5845 desert small
+rock_desert_23 rocks/rock_desert_23.glb rocks 1 1 0.7006 0.2991 0.6298 0.7006 0.2991 0.6298 desert small
+rock_desert_24 rocks/rock_desert_24.glb rocks 1 1 0.6760 0.2690 0.6611 0.6760 0.2690 0.6611 desert small
+rock_desert_25 rocks/rock_desert_25.glb rocks 1 1 0.5310 0.4179 0.5962 0.5310 0.4179 0.5962 desert small
+rock_desert_26 rocks/rock_desert_26.glb rocks 1 1 0.5228 0.3371 0.5976 0.5228 0.3371 0.5976 desert small
+rock_desert_27 rocks/rock_desert_27.glb rocks 1 1 0.5677 0.4985 0.4540 0.5677 0.4985 0.4540 desert small
+rock_desert_28 rocks/rock_desert_28.glb rocks 1 1 0.5272 0.6850 0.6346 0.5272 0.6850 0.6346 desert small
+rock_desert_29 rocks/rock_desert_29.glb rocks 1 1 0.5100 0.5461 0.5430 0.5100 0.5461 0.5430 desert small
+rock_desert_30 rocks/rock_desert_30.glb rocks 1 1 0.5001 0.5604 0.5038 0.5001 0.5604 0.5038 desert small
+rock_desert_31 rocks/rock_desert_31.glb rocks 1 1 0.5356 0.4900 0.5847 0.5356 0.4900 0.5847 desert small
+rock_desert_32 rocks/rock_desert_32.glb rocks 1 1 0.5752 0.3922 0.4523 0.5752 0.3922 0.4523 desert small
+rock_desert_group_01 rocks/rock_desert_group_01.glb rocks 1 1 1.4150 1.0691 1.3003 1.4150 1.0691 1.3003 desert large
+rock_desert_group_02 rocks/rock_desert_group_02.glb rocks 1 1 1.5505 1.3112 1.4617 1.5505 1.3112 1.4617 desert large
+rock_desert_group_03 rocks/rock_desert_group_03.glb rocks 1 1 1.4722 1.4691 1.5384 1.4722 1.4691 1.5384 desert large
+rock_desert_group_04 rocks/rock_desert_group_04.glb rocks 1 1 1.4721 2.2012 1.5580 1.4721 2.2012 1.5580 desert large
+rock_desert_group_05 rocks/rock_desert_group_05.glb rocks 1 1 1.5252 2.2744 1.5834 1.5252 2.2744 1.5834 desert large
+rock_desert_group_06 rocks/rock_desert_group_06.glb rocks 1 1 1.5388 1.9290 1.6874 1.5388 1.9290 1.6874 desert large
+rock_desert_group_07 rocks/rock_desert_group_07.glb rocks 1 1 1.9697 2.9528 2.0667 1.9697 2.9528 2.0667 desert large
+rock_desert_group_08 rocks/rock_desert_group_08.glb rocks 1 1 1.4011 0.7962 1.4861 1.4011 0.7962 1.4861 desert large
+rock_desert_group_09 rocks/rock_desert_group_09.glb rocks 1 1 1.5552 0.6434 1.5861 1.5552 0.6434 1.5861 desert large
+rock_desert_group_10 rocks/rock_desert_group_10.glb rocks 1 1 1.4610 0.8904 1.1937 1.4610 0.8904 1.1937 desert large
+rock_desert_group_11 rocks/rock_desert_group_11.glb rocks 1 1 1.4435 0.8283 1.4287 1.4435 0.8283 1.4287 desert large
+rock_desert_group_12 rocks/rock_desert_group_12.glb rocks 1 1 1.2021 1.3570 1.2055 1.2021 1.3570 1.2055 desert large
+rock_desert_group_13 rocks/rock_desert_group_13.glb rocks 1 1 1.6639 1.5666 1.6519 1.6639 1.5666 1.6519 desert large
+rock_desert_group_14 rocks/rock_desert_group_14.glb rocks 1 1 1.5045 1.6050 1.4963 1.5045 1.6050 1.4963 desert large
+subway_concourse subway/subway_concourse.glb subway 0 1 13.0600 5.8150 23.3750 13.0600 5.8150 23.3750 - -
+subway_metro_car_01 subway/subway_metro_car_01.glb subway 0 1 3.1700 3.6796 18.5900 3.1700 3.6796 18.5900 - -
+box subway_metro_car_01 0.0000 0.7850 0.0000 3.1700 0.1600 18.3900
+box subway_metro_car_01 0.0000 3.3548 0.0000 3.1700 0.6496 18.5900
+box subway_metro_car_01 -1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_01 1.4950 1.5150 -6.1625 0.1800 3.0300 6.2650
+box subway_metro_car_01 1.4950 1.5150 2.2800 0.1800 3.0300 7.4600
+box subway_metro_car_01 1.4950 1.5150 8.4425 0.1800 3.0300 1.7050
+box subway_metro_car_01 0.0000 1.5150 9.2050 3.1700 3.0300 0.1800
+box subway_metro_car_01 0.0000 1.5150 -9.2050 3.1700 3.0300 0.1800
+subway_metro_car_02 subway/subway_metro_car_02.glb subway 0 1 3.1700 3.6796 18.5900 3.1700 3.6796 18.5900 - -
+box subway_metro_car_02 0.0000 0.7850 0.0000 3.1700 0.1600 18.3900
+box subway_metro_car_02 0.0000 3.3548 0.0000 3.1700 0.6496 18.5900
+box subway_metro_car_02 -1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_02 1.4950 1.5150 -3.9225 0.1800 3.0300 10.7450
+box subway_metro_car_02 1.4950 1.5150 6.1625 0.1800 3.0300 6.2650
+box subway_metro_car_02 0.0000 1.5150 9.2050 3.1700 3.0300 0.1800
+box subway_metro_car_02 0.0000 1.5150 -9.2050 3.1700 3.0300 0.1800
+subway_metro_car_03 subway/subway_metro_car_03.glb subway 0 1 3.1700 3.6796 18.5900 3.1700 3.6796 18.5900 - -
+box subway_metro_car_03 0.0000 0.7850 0.0000 3.1700 0.1600 18.3900
+box subway_metro_car_03 0.0000 3.3548 0.0000 3.1700 0.6496 18.5900
+box subway_metro_car_03 -1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_03 1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_03 0.0000 1.5150 9.2050 3.1700 3.0300 0.1800
+box subway_metro_car_03 0.0000 1.5150 -9.2050 3.1700 3.0300 0.1800
+subway_metro_car_04 subway/subway_metro_car_04.glb subway 0 1 3.1700 3.6796 18.5900 3.1700 3.6796 18.5900 - -
+box subway_metro_car_04 0.0000 0.7850 0.0000 3.1700 0.1600 18.3900
+box subway_metro_car_04 0.0000 3.3548 0.0000 3.1700 0.6496 18.5900
+box subway_metro_car_04 -1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_04 1.4950 1.5150 -3.9225 0.1800 3.0300 10.7450
+box subway_metro_car_04 1.4950 1.5150 6.1625 0.1800 3.0300 6.2650
+box subway_metro_car_04 0.0000 1.5150 9.2050 3.1700 3.0300 0.1800
+box subway_metro_car_04 0.0000 1.5150 -9.2050 3.1700 3.0300 0.1800
+subway_metro_car_05 subway/subway_metro_car_05.glb subway 0 1 3.1700 3.6796 18.5900 3.1700 3.6796 18.5900 - -
+box subway_metro_car_05 0.0000 0.7850 0.0000 3.1700 0.1600 18.3900
+box subway_metro_car_05 0.0000 3.3548 0.0000 3.1700 0.6496 18.5900
+box subway_metro_car_05 -1.4950 1.5150 0.0000 0.1800 3.0300 18.5900
+box subway_metro_car_05 1.4950 1.5150 -3.9225 0.1800 3.0300 10.7450
+box subway_metro_car_05 1.4950 1.5150 6.1625 0.1800 3.0300 6.2650
+box subway_metro_car_05 0.0000 1.5150 9.2050 3.1700 3.0300 0.1800
+box subway_metro_car_05 0.0000 1.5150 -9.2050 3.1700 3.0300 0.1800
+subway_platform_floor subway/subway_platform_floor.glb subway 0 1 5.4650 1.1630 95.9000 5.4650 1.1630 95.9000 - -
+subway_platform_structure subway/subway_platform_structure.glb subway 0 0 8.0750 3.4100 96.2500 8.0750 3.4100 96.2500 - -
+subway_station_furniture subway/subway_station_furniture.glb subway 0 0 3.4925 3.1530 92.9325 3.4925 3.1530 92.9325 - -
+subway_track_tunnel subway/subway_track_tunnel.glb subway 0 0 3.8250 4.6700 110.6050 3.8250 4.6700 110.6050 - -
+subway_train_trim subway/subway_train_trim.glb subway 0 0 2.8650 0.9680 88.5020 2.8650 0.9680 88.5020 - -

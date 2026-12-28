@@ -78,6 +78,7 @@ const char* Game::undeadVoiceSound(undead::Kind kind) const {
         case undead::BEHEMOTH:   return "undead_behemoth_roar";
         case undead::THROWER:    return "undead_thrower_growl";
         case undead::GHOST_LADY: return "undead_ghost_lady_voice";
+        case undead::PHIL_THE_STICK: return "undead_phil_voice";
         default:                 return "undead_groan_1";
     }
 }
@@ -105,6 +106,7 @@ const char* Game::undeadAttackSound(undead::Kind kind) const {
         case undead::STALKER:    return "undead_stalker_dash";
         case undead::RUNNER:     return "undead_runner_screech";
         case undead::GHOST_LADY: return "undead_ghost_lady_lunge";
+        case undead::PHIL_THE_STICK: return "undead_phil_attack";
         default:                 return "undead_attack";
     }
 }
@@ -121,6 +123,8 @@ float Game::undeadVoiceVolume(undead::Kind kind) const {
         case undead::HOUND:
         case undead::RUNNER:
             return 0.58f;
+        case undead::PHIL_THE_STICK:
+            return 0.78f;
         default:
             return 0.66f;
     }
@@ -164,7 +168,8 @@ void Game::startUndeadWave() {
         plan.crawlers, plan.spitters, plan.bloaters, plan.stalkers,
         plan.shielders, plan.howlers, plan.wraiths, plan.screamers,
         plan.juggernauts, plan.necromancers, plan.hounds, plan.gasGhouls,
-        plan.banshees, plan.behemoths, plan.throwers, plan.ghostLadies
+        plan.banshees, plan.behemoths, plan.throwers, plan.ghostLadies,
+        plan.phils
     };
     undeadIntroKinds_.clear();
     for (int k = 0; k < undead::KIND_COUNT; ++k) {
@@ -189,8 +194,8 @@ void Game::startUndeadWave() {
               << plan.total() << " undead (" << plan.walkers << " walkers, "
               << plan.runners << " runners, " << plan.brutes << " brutes, "
               << plan.bosses << " boss(es), " << plan.ghostLadies
-              << " ghost lady)";
-    if (undeadWave_ == 10) std::cout << " - BOSS WAVE";
+              << " ghost lady, " << plan.phils << " phil)";
+    if (undeadWave_ == 5 || undeadWave_ == 10) std::cout << " - BOSS WAVE";
     std::cout << std::endl;
     playUiSound("round_start");
 }
@@ -248,7 +253,17 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].x = feet.x;
         enemies[i].y = feet.y;
         enemies[i].z = feet.z;
-        enemies[i].maxHealth = def.health * undead::healthScale(undeadWave_);
+        float sizeScale = 1.0f;
+        if (kind == undead::PHIL_THE_STICK) {
+            const float u = std::clamp(random01(), 0.0f, 1.0f);
+            sizeScale = undead::kPhilMinSizeScale +
+                        (undead::kPhilMaxSizeScale - undead::kPhilMinSizeScale) * u;
+        }
+        enemies[i].sizeScale = sizeScale;
+        enemies[i].maxHealth = def.health * undead::healthScale(undeadWave_) *
+                               (kind == undead::PHIL_THE_STICK
+                                    ? undead::philSizeHealthMult(sizeScale)
+                                    : 1.0f);
         enemies[i].health = enemies[i].maxHealth;
         enemies[i].active = true;
         enemies[i].alive = true;
@@ -308,6 +323,10 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].bossAction = 0;
         enemies[i].bossPending = 0;
         enemies[i].bossFlags = 0;
+        enemies[i].showBossBar =
+            isUndeadMode() &&
+            ((kind == undead::GHOST_LADY && undeadWave_ == 10) ||
+             (kind == undead::PHIL_THE_STICK && undeadWave_ == 5));
         if (kind == undead::THROWER) enemies[i].specialTimer = 0.45f;
         if (kind == undead::CRAWLER) enemies[i].specialTimer = 0.35f;
         if (kind == undead::NECROMANCER) enemies[i].specialTimer = 0.35f;
@@ -335,7 +354,13 @@ void Game::applyEnemyDamage(Enemy& enemy, float damage) {
     }
     enemy.health -= damage;
     enemy.anim.damage = 1.0f;
-    if (enemy.health <= 0.0f) killEnemy(enemy);
+    if (enemy.health <= 0.0f) {
+        killEnemy(enemy);
+    } else if (enemy.undeadKind == undead::PHIL_THE_STICK &&
+               enemy.bossAction == 0 && enemy.bossTurnCooldown <= 0.0f) {
+        startUndeadStickAction(enemy, undead::StickAnim::Damage);
+        enemy.bossTurnCooldown = 3.6f;
+    }
 }
 
 void Game::updateUndeadReveals(float deltaTime) {
@@ -611,6 +636,7 @@ void Game::sendUndeadNetworkSnapshot() {
         if (enemy.airborne) out.flags |= 2;
         if (enemy.thrownAirborne) out.flags |= 4;
         if (enemy.fuseTimer > 0.0f) out.flags |= 8;
+        if (enemy.showBossBar) out.flags |= 16;
         out.x = enemy.x; out.y = enemy.y; out.z = enemy.z;
         out.yaw = enemy.yaw; out.pitch = enemy.pitch;
         out.health = enemy.health; out.maxHealth = enemy.maxHealth;
@@ -626,6 +652,7 @@ void Game::sendUndeadNetworkSnapshot() {
         out.burnDps = enemy.burnDps;
         out.bossAnim = static_cast<uint8_t>(enemy.bossAnim);
         out.bossAnimTime = enemy.bossAnimTime;
+        out.sizeScale = enemy.sizeScale;
     }
     state.enemyCount = count;
     networkClient->sendUndeadState(state);
@@ -715,6 +742,8 @@ void Game::applyUndeadNetworkState(const UndeadStatePacket& packet) {
         enemy.yaw = in.yaw; enemy.pitch = in.pitch;
         enemy.maxHealth = std::max(1.0f, in.maxHealth);
         enemy.health = in.health;
+        enemy.sizeScale = std::clamp(in.sizeScale > 0.0f ? in.sizeScale : 1.0f,
+                                     0.25f, 3.0f);
         enemy.anim = humanoid::Anim{};
         enemy.anim.walkPhase = in.walkPhase;
         enemy.anim.walkBlend = in.walkBlend;
@@ -728,6 +757,7 @@ void Game::applyUndeadNetworkState(const UndeadStatePacket& packet) {
         enemy.revealStationaryTime = 0.0f;
         enemy.airborne = (in.flags & 2u) != 0u;
         enemy.thrownAirborne = (in.flags & 4u) != 0u;
+        enemy.showBossBar = (in.flags & 16u) != 0u;
         enemy.deathTimer = enemy.alive ? 0.0f : 2.8f;
         enemy.burnTime = in.burnTime;
         enemy.burnDps = in.burnDps;
@@ -838,7 +868,7 @@ void Game::buildUndeadNavigation() {
     // bounds cover a cell. The actual height is then resolved with the map's
     // oriented raycast, so yawed and pitched blocks produce their real surface
     // instead of a conservative AABB.
-    for (const MapBlock& block : currentMap->getBlocks()) {
+    for (const MapBlock& block : currentMap->getCollisionBlocks()) {
         if (!block.solid) continue;
         glm::vec3 bmn, bmx;
         block.worldBounds(bmn, bmx);
@@ -1126,8 +1156,9 @@ bool Game::undeadSameAreaAsPlayer(const glm::vec3& feet) const {
 
 void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) {
     const undead::Def& def = undead::def(enemy.undeadKind);
-    const float half = 0.32f * def.scale;
-    const float height = 1.72f * def.scale;
+    const float bodyScale = def.scale * std::max(0.25f, enemy.sizeScale);
+    const float half = 0.32f * bodyScale;
+    const float height = 1.72f * bodyScale;
     glm::vec3 feet(enemy.x, enemy.y, enemy.z);
 
     if (!currentMap) {
@@ -1553,6 +1584,155 @@ void Game::tryNecromancerRaise(Enemy& necromancer) {
                     glm::vec3(revived.x, revived.y + 0.8f, revived.z), 0.78f);
 }
 
+float Game::undeadStickClipDuration(undead::StickAnim anim) const {
+    const auto& model = undeadModels_[undead::PHIL_THE_STICK];
+    if (model && model->isLoaded()) {
+        const int clip = model->findAnimation(undead::stickAnimName(anim));
+        if (clip >= 0) return std::max(0.10f, model->animationDuration(clip));
+    }
+    switch (anim) {
+        case undead::StickAnim::Idle:   return 5.0f;
+        case undead::StickAnim::Walk:   return 2.167f;
+        case undead::StickAnim::Run:    return 0.917f;
+        case undead::StickAnim::Attack: return 2.667f;
+        case undead::StickAnim::Damage: return 1.917f;
+        default:                        return 1.0f;
+    }
+}
+
+float Game::undeadStickClipSpeed(undead::StickAnim anim) const {
+    switch (anim) {
+        case undead::StickAnim::Walk:   return 1.35f;
+        case undead::StickAnim::Attack: return 1.70f;
+        case undead::StickAnim::Damage: return 1.55f;
+        default:                        return 1.0f;
+    }
+}
+
+void Game::startUndeadStickAction(Enemy& enemy, undead::StickAnim anim) {
+    const float full = undeadStickClipDuration(anim);
+    const float speed = std::max(0.1f, undeadStickClipSpeed(anim));
+    const float duration = std::max(0.10f, full / speed);
+    enemy.bossAnim = static_cast<undead::BossAnim>(static_cast<uint8_t>(anim));
+    enemy.bossAnimTime = 0.0f;
+    enemy.bossActionTimer = duration;
+    enemy.bossActionDuration = duration;
+    enemy.bossAction = static_cast<uint8_t>(anim) + 1u;
+    enemy.bossFlags &= static_cast<uint8_t>(~kBossFlagHitApplied);
+    const glm::vec3 voicePos(enemy.x, enemy.y + 1.1f, enemy.z);
+    if (anim == undead::StickAnim::Attack) {
+        playSoundEffect("undead_phil_attack", voicePos, 0.88f,
+                        0.94f + random01() * 0.10f);
+    } else if (anim == undead::StickAnim::Damage) {
+        playSoundEffect("undead_phil_voice", voicePos, 0.78f,
+                        1.10f + random01() * 0.10f);
+    }
+}
+
+void Game::updatePhilStickEnemy(Enemy& enemy, float deltaTime, bool canHunt,
+                                float dist, const glm::vec3& targetPos,
+                                float damageMult, bool& locked, bool& holdYaw,
+                                float& speedMult) {
+    const undead::Kind kind = undead::PHIL_THE_STICK;
+    const undead::Def& def = undead::def(kind);
+    if (enemy.bossActionCooldown > 0.0f) enemy.bossActionCooldown -= deltaTime;
+    if (enemy.bossTurnCooldown > 0.0f) enemy.bossTurnCooldown -= deltaTime;
+
+    auto currentAction = [&]() -> undead::StickAnim {
+        if (enemy.bossAction == 0) return undead::StickAnim::Idle;
+        const int index = static_cast<int>(enemy.bossAction) - 1;
+        if (index < 0 || index >= static_cast<int>(undead::StickAnim::Count))
+            return undead::StickAnim::Idle;
+        return static_cast<undead::StickAnim>(index);
+    };
+    auto currentLoop = [&]() -> undead::StickAnim {
+        const int index = static_cast<int>(enemy.bossAnim);
+        if (index < 0 || index >= static_cast<int>(undead::StickAnim::Count))
+            return undead::StickAnim::Idle;
+        return static_cast<undead::StickAnim>(index);
+    };
+    float animSpeed = enemy.bossAction != 0
+                          ? undeadStickClipSpeed(currentAction())
+                          : undeadStickClipSpeed(currentLoop());
+    if (enemy.bossAction == 0) {
+        const undead::StickAnim loop = currentLoop();
+        if (loop == undead::StickAnim::Walk || loop == undead::StickAnim::Run) {
+            animSpeed *= undead::philSizeSpeedMult(enemy.sizeScale);
+        }
+    }
+    enemy.bossAnimTime += deltaTime * animSpeed;
+
+    auto setLoop = [&](undead::StickAnim loopAnim) {
+        if (static_cast<undead::StickAnim>(enemy.bossAnim) != loopAnim) {
+            enemy.bossAnim = static_cast<undead::BossAnim>(
+                static_cast<uint8_t>(loopAnim));
+            enemy.bossAnimTime = 0.0f;
+        }
+    };
+
+    if (enemy.bossAction != 0) {
+        const undead::StickAnim action = currentAction();
+        locked = true;
+        holdYaw = true;
+        if (action == undead::StickAnim::Attack &&
+            (enemy.bossFlags & kBossFlagHitApplied) == 0u) {
+            const float elapsed = enemy.bossActionDuration - enemy.bossActionTimer;
+            if (elapsed >= enemy.bossActionDuration * 0.45f) {
+                enemy.bossFlags |= kBossFlagHitApplied;
+                const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+                if (canHunt && undeadTargetAlive_ &&
+                    horizontalDistance(feet, targetPos) <= def.attackRange + 1.0f &&
+                    std::abs(enemy.y - targetPos.y) <= 2.6f) {
+                    damageUndeadHuntTarget(
+                        def.damage * undead::damageScale(undeadWave_) *
+                            damageMult * 1.15f *
+                            undead::philSizeDamageMult(enemy.sizeScale),
+                        feet, true);
+                }
+            }
+        }
+        enemy.bossActionTimer -= deltaTime;
+        if (enemy.bossActionTimer <= 0.0f) {
+            enemy.bossActionTimer = 0.0f;
+            enemy.bossAction = 0;
+            enemy.bossActionDuration = 0.0f;
+            if (action == undead::StickAnim::Attack) {
+                enemy.bossActionCooldown = 0.75f;
+            }
+            setLoop(undead::StickAnim::Idle);
+        }
+        return;
+    }
+
+    if (!canHunt) {
+        setLoop(undead::StickAnim::Idle);
+        locked = true;
+        return;
+    }
+
+    if (dist <= def.attackRange + 0.45f) {
+        if (enemy.bossActionCooldown <= 0.0f) {
+            startUndeadStickAction(enemy, undead::StickAnim::Attack);
+        } else {
+            setLoop(undead::StickAnim::Idle);
+            locked = true;
+        }
+        return;
+    }
+
+    const float fraction =
+        enemy.maxHealth > 0.0f ? enemy.health / enemy.maxHealth : 1.0f;
+    const bool running = fraction <= 0.45f || dist > 10.0f;
+    if (running) {
+        setLoop(undead::StickAnim::Run);
+        speedMult *= 2.10f;
+    } else {
+        setLoop(undead::StickAnim::Walk);
+        speedMult *= 1.0f;
+    }
+    speedMult *= undead::philSizeSpeedMult(enemy.sizeScale);
+}
+
 float Game::undeadBossClipDuration(undead::BossAnim anim) const {
     const auto& model = undeadModels_[undead::GHOST_LADY];
     if (model && model->isLoaded()) {
@@ -1903,8 +2083,11 @@ void Game::updateUndeadEnemies(float deltaTime) {
     // the synced boss clip clock moving between snapshots.
     if (!undeadIsHost()) {
         for (int i = 0; i < MAX_ENEMIES; ++i) {
-            if (enemies[i].active && enemies[i].undeadKind == undead::GHOST_LADY)
+            if (enemies[i].active &&
+                (enemies[i].undeadKind == undead::GHOST_LADY ||
+                 enemies[i].undeadKind == undead::PHIL_THE_STICK)) {
                 enemies[i].bossAnimTime += deltaTime;
+            }
         }
         return;
     }
@@ -1974,6 +2157,10 @@ void Game::updateUndeadEnemies(float deltaTime) {
             updateGhostLadyBoss(enemy, deltaTime, canHunt, dist, targetPos,
                                 damageMult, ghostBossLocked, ghostBossHoldYaw,
                                 speedMult);
+        } else if (kind == undead::PHIL_THE_STICK) {
+            updatePhilStickEnemy(enemy, deltaTime, canHunt, dist, targetPos,
+                                 damageMult, ghostBossLocked, ghostBossHoldYaw,
+                                 speedMult);
         }
 
         // ── Ballistic leap / thrown body flight ────────────────────────────
@@ -2005,9 +2192,10 @@ void Game::updateUndeadEnemies(float deltaTime) {
             if (canHunt && !enemy.airHitUsed) {
                 const float hd = horizontalDistance(next, targetPos);
                 const float vertical = std::abs(next.y - targetPos.y);
+                const float airScale = def.scale * std::max(0.25f, enemy.sizeScale);
                 const float reach = enemy.thrownAirborne
-                                        ? 0.95f * def.scale + 0.35f
-                                        : 0.80f * def.scale + 0.35f;
+                                        ? 0.95f * airScale + 0.35f
+                                        : 0.80f * airScale + 0.35f;
                 if (hd <= reach && vertical <= 1.6f) {
                     enemy.airHitUsed = true;
                     float damage = def.damage * undead::damageScale(undeadWave_) *
@@ -2217,7 +2405,8 @@ void Game::updateUndeadEnemies(float deltaTime) {
             const float verticalGap = std::abs(enemy.y - targetPos.y);
             const bool sameFloor = verticalGap <= kUndeadAttackVerticalReach;
             bool skipMelee = undead::rangedAttacker(kind) ||
-                             kind == undead::GHOST_LADY;
+                             kind == undead::GHOST_LADY ||
+                             kind == undead::PHIL_THE_STICK;
             bool skipMovement = ghostBossLocked;
 
             // Ranged specials: Spitter spits acid, Banshee screams.
@@ -2295,6 +2484,7 @@ void Game::updateUndeadEnemies(float deltaTime) {
 
             if (!skipMelee || !skipMovement) {
                 const bool inMelee = kind != undead::GHOST_LADY &&
+                                     kind != undead::PHIL_THE_STICK &&
                                      !undead::rangedAttacker(kind) &&
                                      dist <= def.attackRange && sameFloor;
                 if (kind == undead::BLOATER && inMelee) {
@@ -2464,8 +2654,9 @@ void Game::updateUndeadEnemies(float deltaTime) {
                         const float d = glm::length(away);
                         const float minGap =
                             0.75f *
-                            (def.scale +
-                             undead::def(enemies[j].undeadKind).scale) *
+                            (def.scale * std::max(0.25f, enemy.sizeScale) +
+                             undead::def(enemies[j].undeadKind).scale *
+                                 std::max(0.25f, enemies[j].sizeScale)) *
                             0.5f;
                         if (d > 0.001f && d < minGap &&
                             std::abs(other.y - enemy.y) < 1.2f) {
@@ -2541,7 +2732,8 @@ void Game::updateUndeadEnemies(float deltaTime) {
 
         if (!enemy.active || !enemy.alive) continue;
 
-        if (canHunt && !(kind == undead::GHOST_LADY && ghostBossHoldYaw)) {
+        if (canHunt && !((kind == undead::GHOST_LADY ||
+                          kind == undead::PHIL_THE_STICK) && ghostBossHoldYaw)) {
             // Face / aim at the hunt target from the updated position.
             glm::vec3 aim = targetPos - glm::vec3(enemy.x, enemy.y, enemy.z);
             aim.y = 0.0f;
@@ -2549,7 +2741,9 @@ void Game::updateUndeadEnemies(float deltaTime) {
             if (aimDist > 0.001f) {
                 const float yawRad = std::atan2(aim.z, aim.x);
                 enemy.yaw = glm::degrees(yawRad);
-                const float eyeY = enemy.y + 1.25f * def.scale;
+                const float eyeY =
+                    enemy.y + 1.25f * def.scale *
+                                  std::max(0.25f, enemy.sizeScale);
                 const float targetY = targetPos.y + targetCenterY;
                 const float lookY = targetY - eyeY;
                 enemy.pitch = glm::degrees(std::atan2(lookY, aimDist));

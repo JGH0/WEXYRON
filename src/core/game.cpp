@@ -606,6 +606,7 @@ void Game::init() {
     std::cout << "Renderer initialized." << std::endl;
 
     initModels();
+    propLibrary_.loadCatalog("assets/models/props/catalog.txt");
 
     // Scan maps folder for available maps
     scanMapsFolder();
@@ -643,6 +644,11 @@ void Game::init() {
 
     std::cout << "[init] done" << std::endl;
     std::cout << "Game initialization complete." << std::endl;
+}
+
+void Game::renderMapProps(Map* map) {
+    if (!map) return;
+    propLibrary_.submit(renderer, *map);
 }
 
 void Game::initModels() {

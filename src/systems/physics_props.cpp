@@ -75,7 +75,7 @@ void Game::initPhysicsProps() {
 
     // Every solid map block becomes a static collider. The map is already
     // rendered once by the engine, so these bodies only feed the broad phase.
-    const auto& blocks = currentMap->getBlocks();
+    const auto& blocks = currentMap->getCollisionBlocks();
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         const MapBlock& block = blocks[i];
         if (!block.solid) continue;

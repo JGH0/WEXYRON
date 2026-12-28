@@ -150,7 +150,7 @@ bool Physics::checkCollision(const glm::vec3& position, float radius, Map* map) 
     }
     
     // Check collision with map blocks
-    const auto& blocks = map->getBlocks();
+    const auto& blocks = map->getCollisionBlocks();
     for (const auto& block : blocks) {
         if (!block.solid) continue;
         
@@ -175,7 +175,7 @@ bool Physics::checkCollision(const glm::vec3& position, float radius, Map* map) 
 bool Physics::isOnTopOfBlock(const glm::vec3& position, Map* map) {
     if (!map) return false;
     
-    const auto& blocks = map->getBlocks();
+    const auto& blocks = map->getCollisionBlocks();
     for (const auto& block : blocks) {
         if (!block.solid) continue;
         

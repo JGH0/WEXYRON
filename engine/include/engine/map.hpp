@@ -14,6 +14,7 @@
 #include <functional>
 #include <array>
 #include <unordered_map>
+#include <vector>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -39,6 +40,12 @@ struct MapBlock {
     float rotation;
     /// X-axis rotation (pitch) (degrees)
     float pitch;
+    /// True when this block is only the collision hull of a glTF map prop.
+    /// Such blocks collide / block rays like normal geometry but are not drawn
+    /// or written back out as map blocks by the editor.
+    bool collisionOnly = false;
+    /// Index into Map::props when collisionOnly is true (-1 otherwise).
+    int propIndex = -1;
 
     MapBlock(glm::vec3 pos = glm::vec3(0.0f),
              glm::vec3 scl = glm::vec3(1.0f),
@@ -47,8 +54,12 @@ struct MapBlock {
              bool isSolid = true,
              glm::vec3 col = glm::vec3(0.7f, 0.7f, 0.7f),
              float rot = 0.0f,
-             float pit = 0.0f)
-        : position(pos), scale(scl), textureId(texId), blockType(type), solid(isSolid), color(col), rotation(rot), pitch(pit) {}
+             float pit = 0.0f,
+             bool collOnly = false,
+             int prop = -1)
+        : position(pos), scale(scl), textureId(texId), blockType(type),
+          solid(isSolid), color(col), rotation(rot), pitch(pit),
+          collisionOnly(collOnly), propIndex(prop) {}
 
     /// True when the block is an axis-aligned box (every rotation is 0).
     bool isAxisAligned() const {
@@ -157,6 +168,45 @@ struct TeamSpawn {
 };
 
 /**
+ * @brief One local collision box of a prop model.
+ *
+ * `center` and `size` are in the model's normalised local space (bottom-centre
+ * origin, metres, before yaw/scale/prop position).
+ */
+struct MapCollisionBox {
+    glm::vec3 center{0.0f};
+    glm::vec3 size{0.0f};
+
+    MapCollisionBox() = default;
+    MapCollisionBox(glm::vec3 c, glm::vec3 s) : center(c), size(s) {}
+};
+
+/**
+ * @brief A placed glTF prop (tree, rock, ruin, building, ...).
+ *
+ * The prop model is normalised so its origin is bottom-centre in metres. A
+ * simple prop has a single collision box beginning at Y=0; buildings and
+ * vehicles can supply explicit collision boxes (walls, floor, roof) so the
+ * player can enter through doorways.
+ */
+struct MapProp {
+    std::string model;
+    glm::vec3 position{0.0f};
+    float yaw = 0.0f;
+    float scale = 1.0f;
+    bool solid = true;
+    glm::vec3 collisionSize{0.0f};  ///< fallback local width, height, depth
+    std::vector<MapCollisionBox> collisionBoxes;  ///< overrides fallback when non-empty
+
+    MapProp() = default;
+    MapProp(const std::string& name, glm::vec3 pos, float rot = 0.0f,
+            float scl = 1.0f, bool isSolid = true,
+            glm::vec3 colSize = glm::vec3(0.0f))
+        : model(name), position(pos), yaw(rot), scale(scl), solid(isSolid),
+          collisionSize(colSize) {}
+};
+
+/**
  * @brief Map class for managing 3D game maps
  * 
  * Handles loading maps from files, managing textures,
@@ -245,6 +295,10 @@ public:
      * @return const std::vector<MapBlock>& Reference to blocks vector
      */
     const std::vector<MapBlock>& getBlocks() const;
+
+    /// Authored blocks plus the collision hulls of placed glTF props.
+    /// Used by physics, hitscan rays and editor aiming.
+    const std::vector<MapBlock>& getCollisionBlocks() const { return collisionBlocks_; }
     
     /**
      * @brief Get texture by ID
@@ -453,6 +507,13 @@ public:
      */
     const std::vector<BombSiteData>& getBombSites() const;
 
+    // ── glTF props ─────────────────────────────────────────────────────────
+    void addProp(const MapProp& prop);
+    bool removePropAt(size_t index);
+    void removePropByIndex(int index);
+    void setProps(const std::vector<MapProp>& newProps);
+    const std::vector<MapProp>& getProps() const { return props; }
+
     // ── Cover camera ───────────────────────────────────────────────────────
     /// The map-selection preview renders the map from this camera. It is
     /// authored in the editor and stored in the map file as `cover x y z yaw pitch`.
@@ -474,8 +535,17 @@ public:
     }
 
 private:
-    /// All blocks in the map
+    /// All authored blocks in the map.
     std::vector<MapBlock> blocks;
+
+    /// Placed glTF props (visual models with an optional collision hull).
+    std::vector<MapProp> props;
+
+    /// Authored blocks + generated prop collision hulls (what physics sees).
+    std::vector<MapBlock> collisionBlocks_;
+
+    /// Rebuild collisionBlocks_ from blocks + props and mark the grid stale.
+    void rebuildPropColliders();
 
     // ── Broad phase: uniform 3D grid over the block list ────────────────────
     // Collision queries need "which blocks are near this box". A 4-unit cell

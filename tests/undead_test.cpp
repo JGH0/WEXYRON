@@ -97,16 +97,28 @@ int main() {
     CHECK(undead::def(undead::WALKER).reward > 0);
     CHECK(undead::def(undead::BOSS).boss);
     CHECK(undead::def(undead::GHOST_LADY).boss);
+    CHECK(!undead::def(undead::PHIL_THE_STICK).boss);
     CHECK(undead::isBossBarKind(undead::GHOST_LADY));
+    CHECK(undead::isBossBarKind(undead::PHIL_THE_STICK));
+    CHECK(std::fabs(undead::philSizeHealthMult(1.0f) - 1.0f) < 0.001f);
+    CHECK(std::fabs(undead::philSizeSpeedMult(1.0f) - 1.0f) < 0.001f);
+    CHECK(std::fabs(undead::philSizeDamageMult(1.0f) - 1.0f) < 0.001f);
+    CHECK(undead::philSizeHealthMult(1.5f) > 1.5f);
+    CHECK(undead::philSizeSpeedMult(1.5f) > 1.0f);
+    CHECK(undead::philSizeDamageMult(1.5f) > 1.0f);
     CHECK(undead::healthScale(5) > undead::healthScale(1));
     CHECK(undead::damageScale(5) > undead::damageScale(1));
     CHECK(undead::waveClearReward(5) > undead::waveClearReward(1));
     CHECK(undead::composition(1).bosses == 0);
     CHECK(undead::composition(3).brutes > 0);
-    CHECK(undead::composition(5).bosses >= 1);
+    CHECK(undead::composition(5).phils == 1);
+    CHECK(undead::composition(5).total() == 1);
+    CHECK(undead::composition(5).bosses == 0);
     CHECK(undead::composition(10).ghostLadies == 1);
-    CHECK(undead::composition(10).total() == 1);
+    CHECK(undead::composition(10).phils >= 1);
     CHECK(undead::composition(10).bosses == 0);
+    CHECK(undead::composition(11).phils >= 1);
+    CHECK(undead::composition(15).bosses >= 1);
     CHECK(undead::composition(15).total() > undead::composition(1).total());
 
     Game game(800, 600);
@@ -611,19 +623,30 @@ int main() {
     game.debugSetUndeadIntermissionForTest(0.0f);
     game.debugStepForTest(1, kDt);
     CHECK(game.debugUndeadWaveForTest() == 10);
-    CHECK(game.debugUndeadWaveTotalForTest() == 1);
+    CHECK(game.debugUndeadWaveTotalForTest() == undead::composition(10).total());
     CHECK(undead::composition(10).ghostLadies == 1);
-    for (int i = 0; i < 90 && game.debugUndeadAliveForTest() == 0; ++i)
+    CHECK(undead::composition(10).phils == 1);
+    for (int i = 0; i < 240 &&
+                     game.debugUndeadAliveForTest() < 2; ++i)
         game.debugStepForTest(1, kDt);
-    CHECK(game.debugUndeadAliveForTest() == 1);
-    const int ghost = game.debugLastSpawnedEnemyForTest();
-    CHECK(ghost >= 0);
-    CHECK(game.debugEnemyKindForTest(ghost) == static_cast<int>(undead::GHOST_LADY));
+    CHECK(game.debugUndeadAliveForTest() == 2);
     CHECK(game.debugUndeadSpawnsRemainingForTest() == 0);
-    CHECK(!game.debugEnemyActiveForTest((ghost + 1) % 10));
+    int ghost = -1;
+    int normalPhil = -1;
+    for (int i = 0; i < 10; ++i) {
+        if (!game.debugEnemyActiveForTest(i)) continue;
+        if (game.debugEnemyKindForTest(i) == static_cast<int>(undead::GHOST_LADY))
+            ghost = i;
+        if (game.debugEnemyKindForTest(i) == static_cast<int>(undead::PHIL_THE_STICK))
+            normalPhil = i;
+    }
+    CHECK(ghost >= 0);
+    CHECK(normalPhil >= 0);
     CHECK(game.debugUndeadBossBarActiveForTest());
     CHECK(game.debugUndeadBossKindForTest() == static_cast<int>(undead::GHOST_LADY));
     CHECK(std::fabs(game.debugUndeadBossHealthFractionForTest() - 1.0f) < 0.01f);
+    // Remove the normal-enemy Phil so the Ghost Lady state test is isolated.
+    game.debugDamageEnemyForTest(normalPhil, 99999.0f);
 
     // Put the boss in a deterministic open spot and drive the clip state
     // machine. Mines only deal damage; Cackle is standing-only.
@@ -694,6 +717,60 @@ int main() {
     game.debugDamageEnemyForTest(ghost, 99999.0f);
     CHECK(!game.debugUndeadBossBarActiveForTest());
 
+    // ── Phil the Stick: round-5 boss, normal enemy from round 10 ────────────
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install Phil test map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetYawForTest(0.0f);
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadWaveForTest(4);
+    game.debugSetUndeadIntermissionForTest(0.0f);
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugUndeadWaveForTest() == 5);
+    CHECK(game.debugUndeadWaveTotalForTest() == 1);
+    for (int i = 0; i < 90 && game.debugUndeadAliveForTest() == 0; ++i)
+        game.debugStepForTest(1, kDt);
+    CHECK(game.debugUndeadAliveForTest() == 1);
+    const int phil = game.debugLastSpawnedEnemyForTest();
+    CHECK(phil >= 0);
+    CHECK(game.debugEnemyKindForTest(phil) == static_cast<int>(undead::PHIL_THE_STICK));
+    const float philSize = game.debugEnemySizeScaleForTest(phil);
+    CHECK(philSize >= undead::kPhilMinSizeScale - 0.001f);
+    CHECK(philSize <= undead::kPhilMaxSizeScale + 0.001f);
+    const float philBaseHealth =
+        undead::def(undead::PHIL_THE_STICK).health * undead::healthScale(5);
+    CHECK(std::fabs(game.debugEnemyMaxHealthForTest(phil) -
+                    philBaseHealth * undead::philSizeHealthMult(philSize)) < 0.1f);
+    CHECK(game.debugUndeadBossBarActiveForTest());
+    CHECK(game.debugUndeadBossKindForTest() == static_cast<int>(undead::PHIL_THE_STICK));
+    game.debugPlaceEnemyForTest(phil, glm::vec3(2.0f, 0.0f, 0.0f));
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetPlayerHealthForTest(100.0f);
+    for (int i = 0; i < 90 &&
+                    game.debugEnemyBossAnimForTest(phil) !=
+                        static_cast<int>(undead::StickAnim::Attack); ++i)
+        game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyBossAnimForTest(phil) ==
+          static_cast<int>(undead::StickAnim::Attack));
+    CHECK(game.debugEnemyBossActionForTest(phil) != 0);
+    for (int i = 0; i < 70; ++i) game.debugStepForTest(1, kDt);
+    CHECK(game.debugPlayerHealth() < 100.0f);
+    for (int i = 0; i < 180 && game.debugEnemyBossActionForTest(phil) != 0; ++i)
+        game.debugStepForTest(1, kDt);
+    const float philHealthBefore = game.debugEnemyHealthForTest(phil);
+    game.debugDamageEnemyForTest(phil, 10.0f);
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyHealthForTest(phil) < philHealthBefore);
+    CHECK(game.debugEnemyBossAnimForTest(phil) ==
+          static_cast<int>(undead::StickAnim::Damage));
+    game.render();   // Phil model, Damage clip and boss bar path
+    game.debugDamageEnemyForTest(phil, 99999.0f);
+    CHECK(!game.debugUndeadBossBarActiveForTest());
+
     // ── Bespoke undead / boss glTF models ───────────────────────────────────
     for (int k = 0; k < undead::KIND_COUNT; ++k) {
         const std::string path = std::string("assets/models/undead_") +
@@ -706,7 +783,9 @@ int main() {
     CHECK(std::string(undead::modelStem(undead::BOSS)) == "boss");
     CHECK(std::string(undead::modelStem(undead::HOUND)) == "hound");
     CHECK(std::string(undead::modelStem(undead::GHOST_LADY)) == "ghost_lady");
+    CHECK(std::string(undead::modelStem(undead::PHIL_THE_STICK)) == "phil_the_stick");
     CHECK(game.debugGhostLadyClipsReadyForTest());
+    CHECK(game.debugPhilStickClipsReadyForTest());
     CHECK(sizeof(UndeadStatePacket) <= MAX_PACKET_SIZE);
     CHECK(sizeof(UndeadFxPacket) <= MAX_PACKET_SIZE);
 
@@ -731,7 +810,7 @@ int main() {
         "undead_bloater_burst", "undead_stalker_dash",
         "undead_behemoth_charge", "undead_shielder_clang",
         "undead_ghost_lady_voice", "undead_ghost_lady_cackle",
-        "undead_ghost_lady_lunge"
+        "undead_ghost_lady_lunge", "undead_phil_voice", "undead_phil_attack"
     };
     for (const char* sound : kSoundFiles) {
         const std::string path = std::string("assets/audio/effects/") +

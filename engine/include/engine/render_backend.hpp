@@ -50,6 +50,7 @@ struct ModelDraw {
     GltfInstance* instance = nullptr;
     glm::mat4 transform{1.0f};
     glm::vec3 tint{1.0f};
+    bool thermal = false;   ///< render as a grayscale thermal-scope surface
 };
 
 /// A run of consecutive UI instances drawn with one blend state.

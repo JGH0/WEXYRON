@@ -255,6 +255,7 @@ void Renderer::buildWorld(Map* map) {
         // is a no-op unless the new map is bigger.
         batch.instances.reserve(blocks.size() * 6);
         for (const auto& block : blocks) {
+            if (block.collisionOnly) continue;   // local collision box of a glTF prop
             glm::vec3 ax, ay, az;
             rotationBasis(block.rotation, block.pitch, ax, ay, az);
 
@@ -569,7 +570,14 @@ void Renderer::submitModel(GltfModel* model, GltfInstance* instance,
     // Thermal view draws bodies as white heat signatures (UI markers) instead
     // of their coloured glTF materials.
     if (thermalWorld_) return;
-    worldModels_.push_back(ModelDraw{model, instance, transform, tint});
+    worldModels_.push_back(ModelDraw{model, instance, transform, tint, false});
+}
+
+void Renderer::submitMapModel(GltfModel* model, GltfInstance* instance,
+                              const glm::mat4& transform, const glm::vec3& tint) {
+    if (!model || !instance) return;
+    worldModels_.push_back(
+        ModelDraw{model, instance, transform, tint, thermalWorld_});
 }
 
 void Renderer::submitViewModelModel(GltfModel* model, GltfInstance* instance,

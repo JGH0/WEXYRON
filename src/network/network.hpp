@@ -437,7 +437,7 @@ struct UndeadEnemyNetState {
     uint8_t slot = 0;          ///< local Enemy slot on the host (0..9)
     uint8_t kind = 0;          ///< undead::Kind
     uint8_t alive = 0;
-    uint8_t flags = 0;         ///< bit 0 active, 1 airborne, 2 thrown, 3 fuse
+    uint8_t flags = 0;         ///< bit 0 active, 1 airborne, 2 thrown, 3 fuse, 4 bossbar
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float yaw = 0.0f, pitch = 0.0f;
     float health = 0.0f, maxHealth = 0.0f;
@@ -446,6 +446,7 @@ struct UndeadEnemyNetState {
     float fuseTimer = 0.0f, forcedRevealTimer = 0.0f, revealBlinkTime = -1.0f;
     float burnTime = 0.0f, burnDps = 0.0f;
     float bossAnimTime = 0.0f; ///< Ghost Lady clip playback time
+    float sizeScale = 1.0f;    ///< per-enemy size variation (Phil the Stick)
     uint8_t bossAnim = 0;      ///< undead::BossAnim clip id
     uint8_t bossPad[3] = {};
 };

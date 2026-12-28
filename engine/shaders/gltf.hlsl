@@ -32,7 +32,7 @@ cbuffer DrawBlock : register(b0)
     int      uHasSkin;
     int      uHasBaseColorTexture;
     int      uHasEmissiveTexture;
-    int      uPad;
+    int      uThermal;
 };
 
 Texture2D    uBaseColorTexture : register(t0);
@@ -107,6 +107,7 @@ SceneOutput main_ps(VSOutput i)
     base.rgb *= uTint.xyz;
 
     if (uAlphaMode == 1 && base.a < uAlphaCutoff) discard;
+    if (uThermal != 0 && uAlphaMode == 2 && base.a < 0.35) discard;
 
     float3 N = normalize(i.normal);
     float3 L = normalize(uLightDir.xyz);
@@ -137,7 +138,13 @@ SceneOutput main_ps(VSOutput i)
     }
 
     SceneOutput o;
-    o.color = float4(color, base.a);
+    if (uThermal != 0) {
+        float lum = clamp(dot(color, float3(0.299, 0.587, 0.114)), 0.0, 1.0);
+        float gray = pow(lum, 0.75);
+        o.color = float4(gray, gray, gray, 1.0);
+    } else {
+        o.color = float4(color, base.a);
+    }
     float2 cur = i.curClip.xy / i.curClip.w;
     float2 prev = i.prevClip.xy / i.prevClip.w;
     o.motion = (prev - cur) * float2(0.5, -0.5);   // UV units, previous - current
