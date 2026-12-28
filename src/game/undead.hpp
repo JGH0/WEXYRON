@@ -28,7 +28,7 @@ enum Kind : uint8_t {
     SPITTER = 5,     ///< stops at mid-range and lobs acid
     BLOATER = 6,     ///< slow exploder, bursts on contact or death
     STALKER = 7,     ///< fast flanker, briefly reveals when sprinting/attacking
-    SHIELDER = 8,    ///< front-facing shield blocks body shots
+    SHIELDER = 8,    ///< front shield plate; top/bottom hittable, breakable window
     HOWLER = 9,      ///< screams to enrage nearby undead
     WRAITH = 10,     ///< resists bullets unless revealed or burning
     SCREAMER = 11,   ///< runs in and explodes after a short fuse
@@ -84,6 +84,20 @@ inline const Def& def(Kind kind) {
 
 inline const char* name(Kind kind) { return def(kind).name; }
 inline bool validKind(int kind) { return kind >= 0 && kind < KIND_COUNT; }
+
+/// File stem of the bespoke glTF model for a kind, e.g. "boss" ->
+/// "assets/models/undead_boss.glb". Stems are stable and match
+/// tools/gen_gltf_models.py.
+inline const char* modelStem(Kind kind) {
+    static constexpr const char* kStems[KIND_COUNT] = {
+        "walker", "runner", "brute", "boss", "crawler", "spitter",
+        "bloater", "stalker", "shielder", "howler", "wraith", "screamer",
+        "juggernaut", "necromancer", "hound", "gas_ghoul", "banshee",
+        "behemoth", "thrower"
+    };
+    const int index = static_cast<int>(kind);
+    return kStems[(index >= 0 && index < KIND_COUNT) ? index : 0];
+}
 
 /// Layered look profile for each undead kind. Everything is expressed as
 /// modifiers/layers on the shared humanoid base model in humanoid.hpp.

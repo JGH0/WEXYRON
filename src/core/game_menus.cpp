@@ -53,6 +53,63 @@ std::vector<std::string> buildAccuracyOptions(int max) {
     return options;
 }
 
+/// One-line flavour / purpose text shown in the Undead supply-shop detail card.
+const char* undeadShopItemDescription(economy::Item item) {
+    switch (item) {
+        case economy::ITEM_KEVLAR:              return "FULL BODY ARMOUR - ABSORBS PART OF EVERY HIT";
+        case economy::ITEM_DEFUSE_KIT:          return "FIELD TOOLKIT - USEFUL WHEN THINGS GET LOUD";
+        case economy::ITEM_PRIMARY_SHOTGUN:     return "CLOSE-RANGE STOPPING POWER - 8 SHELLS";
+        case economy::ITEM_PRIMARY_SNIPER:      return "LONG-RANGE PRECISION RIFLE - 5 ROUNDS";
+        case economy::ITEM_PRIMARY_RPG:         return "ROCKET LAUNCHER - SPLASH DAMAGE VS HORDES";
+        case economy::ITEM_PRIMARY_GATLING:     return "RAPID-FIRE MINIGUN - SPIN UP THE BARREL";
+        case economy::ITEM_PRIMARY_FLAMETHROWER:return "FUEL JET - BURNS GROUPS AND LEAVES FIRE POOLS";
+        case economy::ITEM_HE_GRENADE:          return "HIGH-EXPLOSIVE - CLEARS A CROWD IN ONE BLAST";
+        case economy::ITEM_FLASHBANG:           return "DISORIENTS AND EXPOSES NEARBY UNDEAD";
+        case economy::ITEM_GRENADE_AP_MINE:     return "PROXIMITY MINE - GUARDS A CORRIDOR WHILE YOU LOOT";
+        case economy::ITEM_SMOKE_GRENADE:       return "SMOKE SCREEN - BREAKS LINE OF SIGHT";
+        case economy::ITEM_SIDEARM_PRO_PISTOL:  return "SEMI-AUTO SIDEARM - ONE SHOT PER CLICK";
+        case economy::ITEM_MELEE_AXE:           return "HEAVY SWING - SLOW BUT DEVASTATING";
+        case economy::ITEM_MELEE_MACE:          return "BLUNT FORCE - STAGGERS TOUGH TARGETS";
+        case economy::ITEM_MELEE_LUNGE:         return "ONE-USE SHAPED CHARGE ON A STICK";
+        case economy::ITEM_MELEE_SHIELD:        return "RIOT SHIELD - FRONT COVER, KICK AND UPGRADES";
+        case economy::ITEM_AMMO_AP:             return "ARMOUR-PIERCING ROUNDS - PUNCH THROUGH PLATING";
+        case economy::ITEM_AMMO_JHP:            return "HOLLOW-POINT - DEVASTATING AGAINST UNARMOURED FLESH";
+        case economy::ITEM_AMMO_APHE:           return "ARMOUR-PIERCING HIGH-EXPLOSIVE - PREMIUM ROUND";
+        case economy::ITEM_AMMO_HE:             return "HIGH-EXPLOSIVE WARHEAD - DEFAULT RPG LOAD";
+        case economy::ITEM_AMMO_HEAT:           return "SHAPED-CHARGE WARHEAD - STRONG VS ARMOUR";
+        case economy::ITEM_AMMO_TANDEM:         return "TANDEM WARHEAD - BEST ARMOUR PENETRATION";
+        case economy::ITEM_AMMO_SHRAPNEL:       return "FRAGMENTATION CONE ON BODY / COVER IMPACT";
+        case economy::ITEM_AMMO_FRANGIBLE:      return "SHATTERS ON ARMOUR - ANTI-PERSONNEL";
+        case economy::ITEM_AMMO_RUBBER:         return "NON-LETHAL - HEAVY STAGGER AND SUPPRESSION";
+        case economy::ITEM_AMMO_APCR:           return "TUNGSTEN CORE - VERY HIGH ARMOUR PENETRATION";
+        case economy::ITEM_AMMO_SABOT:          return "HIGH-VELOCITY FLECHETTE - ARMOUR FOCUSED";
+        case economy::ITEM_AMMO_SUBSONIC:       return "QUIETER ROUND - LOWER VELOCITY AND RANGE";
+        case economy::ITEM_AMMO_INCENDIARY:     return "BURNING DOT ROUND - TRACER REVEALS SHOOTER";
+        case economy::ITEM_AMMO_FMJ:            return "BALANCED BASELINE AMMUNITION";
+        default:                                 return "";
+    }
+}
+
+std::string undeadDropPayloadLabel(int payload, int item, int upgrade,
+                                   int weapon) {
+    if (payload == 0) {   // PAYLOAD_ITEM
+        const int weaponId = weapon_defs::itemWeaponId(item);
+        if (weaponId >= 0) return std::string(weapon_defs::def(weaponId).name);
+        if (item == economy::ITEM_KEVLAR) return "KEVLAR VEST";
+        if (item == economy::ITEM_DEFUSE_KIT) return "DEFUSE KIT";
+        return "SUPPLY ITEM";
+    }
+    if (payload == 1) {   // PAYLOAD_UPGRADE
+        return std::string(weapon_defs::upgradeName(
+                   static_cast<uint16_t>(upgrade))) + " / " +
+               weapon_defs::def(weapon).name;
+    }
+    // PAYLOAD_AMMO
+    return ammo::name(static_cast<ammo::Type>(
+               std::max(0, weapon_defs::itemAmmoType(item)))) +
+           std::string(" / ") + weapon_defs::def(weapon).name;
+}
+
 std::string lobbyPlayerLabel(const LobbyPlayerView& player) {
     return player.name + (player.ready ? "  READY" : "  WAITING");
 }
@@ -256,7 +313,18 @@ void Game::buildBuyMenuEntries() {
     if (!window) return;
     const bool economic = isPaidMode();
     const bool buyOpen = canOpenBuyMenu();
+    const bool undeadShop = isUndeadMode();
     buyEntries_.clear();
+
+    auto pendingOrderFor = [&](economy::Item item) {
+        if (!undeadShop) return false;
+        for (const SupplyDrop& drop : supplyDrops) {
+            if (!drop.active || drop.delivered) continue;
+            if (drop.payload == SupplyDrop::PAYLOAD_ITEM && drop.item == item)
+                return true;
+        }
+        return false;
+    };
 
     auto add = [&](economy::Item item, const char* label, int column, int row,
                    bool owned) {
@@ -270,6 +338,9 @@ void Game::buildBuyMenuEntries() {
         if (!economic) {
             entry.value = owned ? "EQUIPPED" : (cost > 0 ? "FREE" : "ALWAYS");
             entry.available = true;
+        } else if (undeadShop && pendingOrderFor(item)) {
+            entry.value = "INBOUND";
+            entry.available = false;
         } else if (owned) {
             entry.value = "OWNED";
             entry.available = false;
@@ -297,13 +368,14 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_PRIMARY_FLAMETHROWER, "FLAMETHROWER", 1, 4,
         hasPrimaryFlamethrower_);
 
-    add(economy::ITEM_SIDEARM_PISTOL, "PISTOL", 2, 0, lastSidearm_ == PISTOL);
+    add(economy::ITEM_SIDEARM_PISTOL, "PISTOL", 2, 0, !hasProPistol_);
     add(economy::ITEM_SIDEARM_PRO_PISTOL, "PRO PISTOL", 2, 1, hasProPistol_);
 
     add(economy::ITEM_MELEE_KNIFE, "KNIFE", 3, 0, meleeWeapon_ == KNIFE);
     add(economy::ITEM_MELEE_AXE, "BATTLE AXE", 3, 1, meleeWeapon_ == BATTLE_AXE);
     add(economy::ITEM_MELEE_MACE, "MACE", 3, 2, meleeWeapon_ == MACE);
     add(economy::ITEM_MELEE_LUNGE, "LUNGE MINE", 3, 3, meleeWeapon_ == LUNGE_MINE);
+    add(economy::ITEM_MELEE_SHIELD, "RIOT SHIELD", 3, 4, meleeWeapon_ == SHIELD);
 
     add(economy::ITEM_HE_GRENADE, "HE GRENADE", 4, 0, hasHEGrenade_);
     add(economy::ITEM_FLASHBANG, "FLASHBANG", 4, 1, hasFlashbang_);
@@ -312,12 +384,16 @@ void Game::buildBuyMenuEntries() {
 
     // Layout on the virtual canvas: five category columns, all on screen.
     // Ammunition lives in the right-click weapon panel, where each weapon
-    // offers its own list (rifle rounds vs. RPG warheads).
+    // offers its own list (rifle rounds vs. RPG warheads). The Undead supply
+    // shop reserves a right-hand dispatch manifest column.
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
     const float margin = 26.0f;
     const int columns = 5;
     const float gapX = 12.0f;
-    const float colW = (b.width() - 2.0f * margin - (columns - 1) * gapX) / columns;
+    const float sidebarW = undeadShop ? 224.0f : 0.0f;
+    const float sidebarGap = undeadShop ? 12.0f : 0.0f;
+    const float colW = (b.width() - 2.0f * margin - sidebarW - sidebarGap -
+                        (columns - 1) * gapX) / columns;
     const float gridTop = b.top + 104.0f;
     const float gridBottom = b.bottom - 44.0f;
     const float headerH = 22.0f;
@@ -511,6 +587,14 @@ void Game::renderBuyMenuWeaponPreviews() {
                 addBox(worldCX + previewW * 0.16f, worldCY - 3.0f,
                        previewW * 0.26f, 13.0f, hazard);
                 break;
+            case 15: // riot shield fallback silhouette with open window
+                addBox(worldCX, worldCY - 7.0f, previewW * 0.44f, 12.0f, metal);
+                addBox(worldCX, worldCY + 8.0f, previewW * 0.44f, 7.0f, metal);
+                addBox(worldCX - previewW * 0.235f, worldCY + 0.5f,
+                       previewW * 0.13f, 8.0f, metal);
+                addBox(worldCX + previewW * 0.235f, worldCY + 0.5f,
+                       previewW * 0.13f, 8.0f, metal);
+                break;
             default:
                 break;
         }
@@ -588,7 +672,17 @@ void Game::renderBuyMenu() {
 
     std::string info;
     if (undeadShop) {
-        info = "ORDERS ARE AIR-DROPPED NEAR YOU - STAY ALIVE UNTIL THEY LAND";
+        const int wave = std::max(1, undeadWave_);
+        if (undeadWaveActive_) {
+            info = "WAVE " + std::to_string(wave) +
+                   " ACTIVE - CRATES LAND NEAR YOU AND OPEN WITH E";
+        } else {
+            const int secs = static_cast<int>(
+                std::ceil(std::max(0.0f, undeadIntermission_)));
+            info = "WAVE " + std::to_string(wave) + " CLEAR - NEXT WAVE IN " +
+                   std::to_string(secs) +
+                   "S - STOCK UP BEFORE THE HORDE ARRIVES";
+        }
     } else if (economic) {
         const bool buyOpen = canOpenBuyMenu();
         const float shownLeft = isRoundFrozen() ? (freezeTime_ - roundAge_)
@@ -600,6 +694,13 @@ void Game::renderBuyMenu() {
         info = "EVERYTHING IS FREE";
     }
     renderer.drawTextColored(info, b.left + 26.0f, b.top + 50.0f, 0.36f, kMuted);
+    if (undeadShop) {
+        // Command-strip accent under the title ties the shop to the HUD style.
+        quadAlpha(b.left + 26.0f + 60.0f, b.top + 39.0f, 120.0f, 2.0f,
+                  kGold, 0.85f);
+        quadAlpha(b.right - 26.0f - 60.0f, b.top + 39.0f, 120.0f, 2.0f,
+                  kGreen, 0.85f);
+    }
 
     // Current loadout summary: what the next round will actually spawn with.
     int primaryId = -1;
@@ -626,7 +727,10 @@ void Game::renderBuyMenu() {
     const float margin = 26.0f;
     const int columns = 5;
     const float gapX = 12.0f;
-    const float colW = (b.width() - 2.0f * margin - (columns - 1) * gapX) / columns;
+    const float sidebarW = undeadShop ? 224.0f : 0.0f;
+    const float sidebarGap = undeadShop ? 12.0f : 0.0f;
+    const float colW = (b.width() - 2.0f * margin - sidebarW - sidebarGap -
+                        (columns - 1) * gapX) / columns;
     const float gridTop = b.top + 104.0f;
 
     static const char* const kHeaders[5] = {"GEAR", "PRIMARY", "SIDEARM",
@@ -683,11 +787,119 @@ void Game::renderBuyMenu() {
                      valueColor);
     }
 
+    if (undeadShop) {
+        const float sidebarX = b.right - margin - sidebarW;
+        const float sidebarTop = gridTop;
+        const float sidebarH = std::max(180.0f, b.bottom - 72.0f - sidebarTop);
+        const float sx = sidebarX + sidebarW * 0.5f;
+        quadAlpha(sx, sidebarTop + sidebarH * 0.5f, sidebarW, sidebarH,
+                  kPanel, 0.90f);
+        quadAlpha(sx, sidebarTop + 16.0f, sidebarW, 32.0f, kHeader, 0.94f);
+        renderer.drawTextColored("DISPATCH MANIFEST", sidebarX + 12.0f,
+                                 sidebarTop + 5.0f, 0.36f, kGold);
+        renderer.drawTextColored("AIR-DROP NETWORK", sidebarX + 12.0f,
+                                 sidebarTop + 21.0f, 0.23f, kMuted);
+
+        if (undeadOrderFlash_ > 0.0f) {
+            const float pulse = 0.55f + 0.45f * std::sin(undeadOrderFlash_ * 18.0f);
+            quadAlpha(sx, sidebarTop + 43.0f, sidebarW - 16.0f, 20.0f,
+                      kGreen, 0.22f + 0.18f * pulse);
+            renderer.drawTextCenteredColored("ORDER TRANSMITTED", sx,
+                                             sidebarTop + 45.0f, 0.24f,
+                                             kGreen, sidebarW - 24.0f);
+        }
+
+        float y = sidebarTop + 66.0f;
+        const float rowH = 42.0f;
+        int shown = 0;
+        for (const SupplyDrop& drop : supplyDrops) {
+            if (!drop.active) continue;
+            if (y > sidebarTop + sidebarH - 118.0f) break;
+            quadAlpha(sx, y + rowH * 0.5f - 2.0f, sidebarW - 12.0f,
+                      rowH - 4.0f, kTile, 0.82f);
+            quadAlpha(sidebarX + 11.0f, y + rowH * 0.5f - 2.0f, 3.0f,
+                      rowH - 12.0f, drop.delivered ? kGreen : kGold, 0.95f);
+            const std::string label = undeadDropPayloadLabel(
+                static_cast<int>(drop.payload), static_cast<int>(drop.item),
+                static_cast<int>(drop.upgrade), static_cast<int>(drop.weapon));
+            renderer.drawTextFit(label, sidebarX + 20.0f, y + 3.0f,
+                                 sidebarW - 32.0f, 0.27f);
+            std::string status;
+            float progress = 0.0f;
+            if (drop.delivered) {
+                status = "DELIVERED";
+            } else if (drop.landed) {
+                status = "CRATE DOWN - PRESS E";
+                progress = 1.0f;
+            } else {
+                const float altitude = std::max(0.0f, drop.position.y - playerPos.y);
+                status = "INBOUND  " + std::to_string(
+                    static_cast<int>(std::ceil(altitude))) + "M";
+                progress = glm::clamp(1.0f - altitude / 18.0f, 0.05f, 0.95f);
+            }
+            renderer.drawTextColored(status, sidebarX + 20.0f, y + 18.0f,
+                                     0.21f, drop.delivered ? kGreen : kGold);
+            const float barW = sidebarW - 42.0f;
+            quadAlpha(sidebarX + 20.0f + barW * 0.5f, y + 32.0f, barW, 4.0f,
+                      glm::vec3(0.06f, 0.07f, 0.09f), 0.9f);
+            quadAlpha(sidebarX + 20.0f + barW * progress * 0.5f, y + 32.0f,
+                      barW * progress, 4.0f,
+                      drop.delivered ? kGreen : kGold, 0.9f);
+            y += rowH;
+            ++shown;
+        }
+        if (shown == 0) {
+            renderer.drawTextColored("NO CRATES INBOUND", sidebarX + 12.0f,
+                                     y + 2.0f, 0.26f, kMuted);
+            renderer.drawTextFit("SELECT GEAR AND PRESS ENTER TO CALL A DROP",
+                                 sidebarX + 12.0f, y + 20.0f,
+                                 sidebarW - 24.0f, 0.20f);
+            y += rowH;
+        }
+
+        // Selected-tile detail card at the bottom of the manifest.
+        const BuyEntry* selectedEntry =
+            (buySelection_ >= 0 &&
+             buySelection_ < static_cast<int>(buyEntries_.size()))
+                ? &buyEntries_[static_cast<size_t>(buySelection_)]
+                : nullptr;
+        const float detailH = 96.0f;
+        const float detailTop = sidebarTop + sidebarH - detailH - 6.0f;
+        quadAlpha(sx, detailTop + detailH * 0.5f, sidebarW - 12.0f,
+                  detailH, kHeader, 0.72f);
+        if (selectedEntry) {
+            renderer.drawTextColored("SELECTED ORDER", sidebarX + 12.0f,
+                                     detailTop + 6.0f, 0.24f, kGreen);
+            renderer.drawTextFit(selectedEntry->label, sidebarX + 12.0f,
+                                 detailTop + 22.0f, sidebarW - 24.0f, 0.32f);
+            textRight(selectedEntry->value, sidebarX + sidebarW - 12.0f,
+                      detailTop + 21.0f, 0.30f,
+                      selectedEntry->owned ? kGreen
+                                           : (selectedEntry->available ? kGold
+                                                                       : kMuted));
+            const char* desc =
+                undeadShopItemDescription(selectedEntry->item);
+            renderer.drawTextFit(desc, sidebarX + 12.0f, detailTop + 42.0f,
+                                 sidebarW - 24.0f, 0.20f);
+            renderer.drawTextFit(
+                selectedEntry->owned ? "ALREADY IN LOADOUT"
+                : selectedEntry->value == "INBOUND" ? "CARGO PLANE EN ROUTE"
+                : selectedEntry->available ? "ENTER / LMB  CALL SUPPLY DROP"
+                                           : "NOT AVAILABLE",
+                sidebarX + 12.0f, detailTop + 66.0f, sidebarW - 24.0f, 0.22f);
+        } else {
+            renderer.drawTextColored("NO ORDER SELECTED", sidebarX + 12.0f,
+                                     detailTop + 36.0f, 0.26f, kMuted);
+        }
+    }
+
     textCenteredFit(
-        roleSelectionEnabled() && canChangeRoleNow()
-            ? "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      " +
-                  settings::keyName(gameSettings_.bindRole) + "  CHANGE ROLE      B / ESC  CLOSE"
-            : "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      B / ESC  CLOSE",
+        undeadShop
+            ? "ARROWS / MOUSE  SELECT      ENTER / LMB  CALL AIR DROP      RMB  WEAPON UPGRADES      DEL  SELL      B / ESC  CLOSE"
+            : (roleSelectionEnabled() && canChangeRoleNow()
+                   ? "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      " +
+                         settings::keyName(gameSettings_.bindRole) + "  CHANGE ROLE      B / ESC  CLOSE"
+                   : "ARROWS / MOUSE  SELECT      ENTER / LMB  BUY      RMB  UPGRADES      DEL  SELL      B / ESC  CLOSE"),
         b.centerX(), b.bottom - 28.0f, b.width() - 40.0f, 0.36f);
 
     if (upgradePanelOpen_) renderUpgradePanel();
@@ -724,12 +936,33 @@ void Game::buildUpgradeEntries() {
     if (!window || !upgradePanelOpen_) return;
 
     const int weaponId = static_cast<int>(upgradeWeapon_);
-    const uint8_t available = weapon_defs::upgradeMaskForWeapon(weaponId);
+    const uint16_t available = weapon_defs::upgradeMaskForWeapon(weaponId);
     const uint32_t ammoMask = weapon_defs::ammoMaskForWeapon(weaponId);
-    const uint8_t owned = weaponUpgradeMask(upgradeWeapon_);
+    const uint16_t owned = weaponUpgradeMask(upgradeWeapon_);
     const bool hasWeapon = weaponOwned(upgradeWeapon_);
     const bool economic = isPaidMode();
+    const bool undeadShop = isUndeadMode();
     const bool buyOpen = canOpenBuyMenu();
+    auto pendingUpgrade = [&](uint8_t bit) {
+        if (!undeadShop) return false;
+        for (const SupplyDrop& drop : supplyDrops) {
+            if (drop.active && !drop.delivered &&
+                drop.payload == SupplyDrop::PAYLOAD_UPGRADE &&
+                drop.weapon == upgradeWeapon_ && drop.upgrade == bit)
+                return true;
+        }
+        return false;
+    };
+    auto pendingAmmo = [&](economy::Item item) {
+        if (!undeadShop) return false;
+        for (const SupplyDrop& drop : supplyDrops) {
+            if (drop.active && !drop.delivered &&
+                drop.payload == SupplyDrop::PAYLOAD_AMMO &&
+                drop.weapon == upgradeWeapon_ && drop.item == item)
+                return true;
+        }
+        return false;
+    };
 
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
     const float panelW = std::min(480.0f, b.width() - 60.0f);
@@ -739,9 +972,9 @@ void Game::buildUpgradeEntries() {
     const float footerH = 30.0f;
     const float ammoHeaderH = ammoMask ? 28.0f : 0.0f;
 
-    std::vector<uint8_t> upgradeBits;
-    for (uint8_t bit = 1; bit != 0 && bit <= weapon_defs::UPG_DRUM_MAG;
-         bit = static_cast<uint8_t>(bit << 1)) {
+    std::vector<uint16_t> upgradeBits;
+    for (uint16_t bit = 1; bit != 0 && bit <= weapon_defs::UPG_SHIELD_SPIKES;
+         bit = static_cast<uint16_t>(bit << 1)) {
         if (available & bit) upgradeBits.push_back(bit);
     }
     std::vector<int> ammoTypes;
@@ -772,7 +1005,7 @@ void Game::buildUpgradeEntries() {
     upgradePanelHeight_ = panelH;
     float y = top + headerH;
 
-    for (uint8_t bit : upgradeBits) {
+    for (uint16_t bit : upgradeBits) {
         UpgradeEntry entry;
         entry.upgrade = bit;
         entry.label = weapon_defs::upgradeName(bit);
@@ -780,6 +1013,9 @@ void Game::buildUpgradeEntries() {
         const int cost = weapon_defs::upgradePrice(bit);
         if (entry.owned) {
             entry.value = "OWNED";
+            entry.available = false;
+        } else if (pendingUpgrade(bit)) {
+            entry.value = "INBOUND";
             entry.available = false;
         } else if (weapon_defs::upgradeConflicts(owned, bit)) {
             entry.value = "INCOMPATIBLE";
@@ -835,6 +1071,9 @@ void Game::buildUpgradeEntries() {
             const int cost = economy::price(entry.ammoItem);
             if (entry.owned) {
                 entry.value = "LOADED";
+                entry.available = false;
+            } else if (pendingAmmo(entry.ammoItem)) {
+                entry.value = "INBOUND";
                 entry.available = false;
             } else if (!hasWeapon) {
                 entry.value = "BUY WEAPON FIRST";
@@ -1448,6 +1687,9 @@ void Game::resetBindingsToDefaults() {
     gameSettings_.bindInspect  = defaults.bindInspect;
     gameSettings_.bindBuy      = defaults.bindBuy;
     gameSettings_.bindRole     = defaults.bindRole;
+    gameSettings_.bindConsole  = defaults.bindConsole;
+    gameSettings_.bindDrop     = defaults.bindDrop;
+    gameSettings_.bindPickup   = defaults.bindPickup;
     gameSettings_.bindWeapon1  = defaults.bindWeapon1;
     gameSettings_.bindWeapon2  = defaults.bindWeapon2;
     gameSettings_.bindWeapon3  = defaults.bindWeapon3;
@@ -1528,7 +1770,7 @@ menu::Page Game::buildGameModeSelectPage() {
                         "SURVIVE ENDLESS WAVES OF THE UNDEAD.",
                         [chooseMode]() { chooseMode(UNDEAD); },
                         currentGameMode == UNDEAD,
-                        "Offline survival against endless undead waves"));
+                        "Solo or co-op survival against endless undead waves"));
 
     page.add(menu::separator("ROLES"));
     page.add(menu::toggle("ROLES", gameSettings_.roleSelect,
@@ -1801,11 +2043,10 @@ void Game::startMatchNow(const std::string& mapFile) {
     clearMapPreview();
     static const char* const kModeNames[] = {"Deathmatch", "Team Deathmatch",
                                              "Bomb Defusal", "Undead"};
-    // Co-op / network undead is not implemented yet: never send the local
-    // survival mode to a dedicated server, fall back to deathmatch instead.
+    // Undead now runs co-operatively online: the lowest-id human on the map
+    // hosts the wave/enemy simulation and snapshots it to the other players.
     if (currentGameMode == UNDEAD && networkClient && networkClient->isConnected()) {
-        std::cerr << "Undead mode is offline-only for now; starting Deathmatch." << std::endl;
-        currentGameMode = DEATHMATCH;
+        std::cout << "Starting co-op Undead on " << mapFile << std::endl;
     }
     const int modeIndex = static_cast<int>(currentGameMode);
     std::cout << "Loading " << mapFile << " with game mode "
@@ -1947,6 +2188,11 @@ void Game::refreshTeamSetupRows() {
         page.add(menu::info("HOSTILE FORCE",
                             "ENDLESS WAVES - 19 UNDEAD KINDS AND BOSSES",
                             "Survive, earn money and order gear by cargo drop"));
+        if (online) {
+            page.add(menu::info("CO-OP SURVIVAL",
+                                "THE LOWEST-ID PLAYER HOSTS THE HORDE",
+                                "All players in this lobby share the same waves"));
+        }
     } else {
     page.add(menu::separator("BOTS"));
     if (online) {
@@ -2049,10 +2295,13 @@ void Game::sendLobbySetup(bool freshMatch, bool publishLobby) {
     // Keep the roster name current even if Discord connected after the session
     // was established.
     networkClient->setPlayerName(playerDisplayName());
+    // Undead is a co-op survival mode: no PvP bots take part in the lobby.
+    const int botsA = isUndeadMode() ? 0 : setupBotsTeamA();
+    const int botsB = isUndeadMode() ? 0 : setupBotsTeamB();
     networkClient->sendLobbySetup(
         static_cast<uint8_t>(playerTeam & 1),
-        static_cast<uint8_t>(setupBotsTeamA()),
-        static_cast<uint8_t>(setupBotsTeamB()),
+        static_cast<uint8_t>(botsA),
+        static_cast<uint8_t>(botsB),
         static_cast<uint8_t>(std::max(0, std::min(100, botSetupAccuracy_))),
         static_cast<uint8_t>(matchFormat_), freshMatch, pendingMapFile_,
         static_cast<uint8_t>(currentGameMode),
@@ -2184,6 +2433,7 @@ void Game::applySettings() {
     keyBindings.inspect  = gameSettings_.bindInspect;
     keyBindings.buy      = gameSettings_.bindBuy;
     keyBindings.role     = gameSettings_.bindRole;
+    keyBindings.console  = gameSettings_.bindConsole;
     keyBindings.use      = gameSettings_.bindUse;
     keyBindings.drop     = gameSettings_.bindDrop;
     keyBindings.pickup   = gameSettings_.bindPickup;

@@ -364,6 +364,42 @@ void LungeMine::shoot(Game* game) {
 
 void LungeMine::altAttack(Game* game) { shoot(game); }
 
+// Riot shield: left-click bash (15 dmg, 50 with spikes), right-click upgrades.
+RiotShield::RiotShield()
+    : Weapon(SHIELD, kKickCooldown, 1, true) {}
+
+bool RiotShield::canShoot() const { return cooldownTimer <= 0.0f; }
+
+void RiotShield::shoot(Game* game) {
+    // With the Sidearm Carrier upgrade, left click fires the sidearm instead
+    // of punching. If the sidearm is completely out of ammunition, the normal
+    // shield bash comes back.
+    if (hasUpgrade(weapon_defs::UPG_SHIELD_SIDEARM) &&
+        game->shieldSidearmHasAmmo()) {
+        game->shieldFireSidearm();
+        return;
+    }
+    if (!canShoot()) return;
+    const float damage = hasUpgrade(weapon_defs::UPG_SHIELD_SPIKES) ? 50.0f
+                                                                  : 15.0f;
+    cooldownTimer = effectiveCooldown();
+    game->shieldKick(damage);
+}
+
+void RiotShield::altAttack(Game* game) {
+    // Flash Stripes make right click a flash-only ability (no punch/sidearm).
+    if (hasUpgrade(weapon_defs::UPG_SHIELD_FLASH)) {
+        game->shieldFlash();
+        return;
+    }
+    // Without flash stripes, right click is the alternate shield bash.
+    if (!canShoot()) return;
+    const float damage = hasUpgrade(weapon_defs::UPG_SHIELD_SPIKES) ? 50.0f
+                                                                  : 15.0f;
+    cooldownTimer = effectiveCooldown();
+    game->shieldKick(damage);
+}
+
 // Rocket-powered RPG launcher (primary weapon type 3).
 Rpg::Rpg()
     : Weapon(RPG, 0.5f, 6, false) {

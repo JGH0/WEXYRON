@@ -463,6 +463,548 @@ def synth_defuse():
 
 
 # ---------------------------------------------------------------------------
+# Undead mode: creature voices, cargo drops and ammo pickups
+# ---------------------------------------------------------------------------
+
+def _growl(f0, f1, duration, wobble_hz=5.0, rasp=0.55, attack=0.05,
+           release=0.35, curve=1.0):
+    """Throaty creature voice built from a pitch-swept saw-ish stack."""
+    n = int(RATE * duration)
+    x = t(duration)
+    f = sweep(f0, f1, duration, curve)
+    if np.isscalar(f):
+        f = np.full(n, f)
+    f = f * (1.0 + 0.045 * np.sin(2.0 * math.pi * wobble_hz * x))
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    voice = (np.sin(phase) + 0.42 * np.sin(phase * 2.0) +
+             0.20 * np.sin(phase * 3.0) + 0.10 * np.sin(phase * 5.0))
+    breath = bandpass(noise(duration), 140.0, 1900.0) * (0.55 + 0.45 * np.sin(phase * 0.5))
+    out = voice * (1.0 - rasp * 0.45) + breath * rasp
+    out *= adsr(duration, attack, duration * 0.25, 0.62, release)
+    return saturate(out, 2.0)
+
+
+def synth_undead_groan(variant=0):
+    if variant == 0:
+        return _growl(92.0, 64.0, 1.25, wobble_hz=4.1, rasp=0.50, curve=0.8)
+    if variant == 1:
+        return _growl(118.0, 78.0, 1.05, wobble_hz=5.4, rasp=0.62, curve=1.2)
+    return _growl(74.0, 52.0, 1.55, wobble_hz=3.3, rasp=0.44, curve=0.9)
+
+
+def synth_undead_attack():
+    dur = 0.52
+    snarl = _growl(230.0, 105.0, dur, wobble_hz=13.0, rasp=0.78, attack=0.01,
+                   release=0.20, curve=1.6)
+    swipe = bandpass(noise(dur), 700.0, 4200.0) * exp_env(dur, 0.015, 0.12, 1.4)
+    return saturate(snarl * 0.9 + swipe * 0.35, 2.2)
+
+
+def synth_undead_death():
+    dur = 1.25
+    fall = _growl(210.0, 42.0, dur, wobble_hz=8.5, rasp=0.70, attack=0.01,
+                  release=0.55, curve=1.8)
+    thud = sine(sweep(120.0, 40.0, dur, 2.0), dur) * exp_env(dur, 0.0, 0.18, 1.5)
+    wet = bandpass(noise(dur), 250.0, 1800.0) * exp_env(dur, 0.01, 0.20, 1.2)
+    return saturate(fall * 0.75 + thud * 0.65 + wet * 0.35, 2.1)
+
+
+def synth_undead_boss_roar():
+    dur = 2.35
+    out = np.zeros(int(RATE * dur))
+    low = _growl(62.0, 36.0, dur, wobble_hz=2.7, rasp=0.48, attack=0.12,
+                 release=0.85, curve=0.9)
+    mid = _growl(128.0, 58.0, dur, wobble_hz=6.8, rasp=0.70, attack=0.05,
+                 release=0.65, curve=1.3)
+    sub = sine(sweep(58.0, 28.0, dur, 1.8), dur) * adsr(dur, 0.08, 0.6, 0.6, 0.8)
+    out += low * 0.75 + mid * 0.38 + sub * 0.55
+    out += bandpass(noise(dur), 200.0, 2400.0) * exp_env(dur, 0.05, 0.75, 1.0) * 0.26
+    return saturate(out, 2.4)
+
+
+def synth_undead_special():
+    dur = 0.85
+    # Acid spit / spell hiss: bright sputtering noise over a short growl.
+    sputter = 0.6 + 0.4 * np.sign(np.sin(2.0 * math.pi * 21.0 * t(dur)))
+    hiss = bandpass(noise(dur), 800.0, 5200.0) * exp_env(dur, 0.01, 0.22, 1.2) * sputter
+    voice = _growl(160.0, 250.0, dur, wobble_hz=10.0, rasp=0.30, attack=0.01,
+                   release=0.30, curve=1.6)
+    return saturate(hiss * 0.75 + voice * 0.55, 1.9)
+
+
+def synth_undead_screamer():
+    """Rising two-second charge shriek before a Screamer detonates."""
+    dur = 0.72
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    f = 240.0 + 760.0 * x ** 1.4
+    f *= 1.0 + 0.06 * np.sin(2.0 * math.pi * 19.0 * t(dur))
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    tone = (np.sin(phase) + 0.45 * np.sin(phase * 2.0) +
+            0.25 * np.sin(phase * 3.0) + 0.12 * np.sin(phase * 5.0))
+    env = np.minimum(1.0, x * 14.0) * np.exp(-np.maximum(0.0, x - 0.78) * 11.0)
+    hiss = bandpass(noise(dur), 1200.0, 6200.0) * (0.65 + 0.35 * np.sin(2.0 * math.pi * 21.0 * t(dur)))
+    out = (tone * 0.75 + hiss * 0.35) * env
+    return saturate(out, 2.2)
+
+
+def synth_undead_howl():
+    dur = 1.55
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    # Rise then fall like a distant scream.
+    f = 190.0 + 390.0 * np.sin(math.pi * x) ** 1.5
+    f *= 1.0 + 0.035 * np.sin(2.0 * math.pi * 7.5 * t(dur))
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    tone = np.sin(phase) + 0.32 * np.sin(phase * 2.0) + 0.16 * np.sin(phase * 3.0)
+    breath = bandpass(noise(dur), 500.0, 3600.0) * 0.35
+    env = np.sin(math.pi * x) ** 0.7 * adsr(dur, 0.08, 0.25, 0.62, 0.45)
+    return saturate((tone + breath) * env, 1.8)
+
+
+# ---------------------------------------------------------------------------
+# Per-kind undead voices and ability sounds
+# ---------------------------------------------------------------------------
+
+def _echo(x, delay, amount):
+    n = int(RATE * delay)
+    if n <= 0:
+        return x
+    out = np.zeros(len(x) + n)
+    out[:len(x)] += x
+    out[n:] += x * amount
+    return out
+
+
+def _tremolo(x, rate, depth=0.35, phase=0.0):
+    tt = np.arange(len(x)) / RATE
+    return x * (1.0 - depth + depth * np.abs(np.sin(math.pi * rate * tt + phase)))
+
+
+def synth_undead_walker_voice():
+    dur = 1.3
+    out = _growl(94.0, 58.0, dur, wobble_hz=3.4, rasp=0.52, attack=0.06,
+                 release=0.38, curve=0.85)
+    out += bandpass(noise(dur), 120.0, 1400.0) * adsr(dur, 0.05, dur * 0.2, 0.5, dur * 0.4) * 0.22
+    return saturate(out, 1.9)
+
+
+def synth_undead_runner_screech():
+    dur = 0.78
+    base = _growl(205.0, 118.0, dur, wobble_hz=12.0, rasp=0.78, attack=0.01,
+                  release=0.25, curve=1.5)
+    base = _tremolo(base, 18.0, 0.32)
+    hiss = bandpass(noise(dur), 1400.0, 5500.0) * exp_env(dur, 0.01, 0.18, 1.2)
+    return saturate(base + hiss * 0.22, 2.2)
+
+
+def synth_undead_brute_roar():
+    dur = 1.75
+    low = _growl(64.0, 40.0, dur, wobble_hz=2.1, rasp=0.70, attack=0.10,
+                 release=0.60, curve=0.9)
+    mid = _growl(128.0, 74.0, dur, wobble_hz=4.5, rasp=0.58, attack=0.06,
+                 release=0.50, curve=1.1)
+    sub = sine(sweep(52.0, 28.0, dur, 1.6), dur) * adsr(dur, 0.08, 0.5, 0.55, 0.6)
+    grind = lowpass(noise(dur), 600.0) * exp_env(dur, 0.05, 0.5, 1.0)
+    return saturate(low * 0.8 + mid * 0.45 + sub * 0.5 + grind * 0.25, 2.3)
+
+
+def synth_undead_crawler_chitter():
+    dur = 0.9
+    base = _growl(270.0, 175.0, dur, wobble_hz=17.0, rasp=0.82, attack=0.01,
+                  release=0.20, curve=1.4)
+    tt = t(dur)
+    gate = 0.45 + 0.55 * (np.sin(2.0 * math.pi * 24.0 * tt) > 0.1)
+    clicks = highpass(noise(dur), 2400.0) * exp_env(dur, 0.0, 0.05, 1.4)
+    skitter = bandpass(noise(dur), 600.0, 3200.0) * exp_env(dur, 0.05, 0.25, 1.1)
+    return saturate(base * gate + clicks * 0.35 + skitter * 0.25, 2.0)
+
+
+def synth_undead_spitter_hiss():
+    dur = 1.05
+    base = _growl(150.0, 225.0, dur, wobble_hz=9.0, rasp=0.42, attack=0.03,
+                  release=0.35, curve=1.5)
+    tt = t(dur)
+    sputter = 0.55 + 0.45 * np.sign(np.sin(2.0 * math.pi * 23.0 * tt))
+    hiss = bandpass(noise(dur), 1000.0, 5200.0) * adsr(dur, 0.02, dur * 0.2, 0.55, dur * 0.35)
+    return saturate(base * 0.55 + hiss * sputter * 0.72, 1.8)
+
+
+def synth_undead_bloater_gurgle():
+    dur = 1.5
+    base = _growl(72.0, 44.0, dur, wobble_hz=5.2, rasp=0.58, attack=0.08,
+                  release=0.50, curve=0.9)
+    tt = t(dur)
+    gurgle = 0.5 + 0.5 * np.abs(np.sin(2.0 * math.pi * 6.5 * tt))
+    wet = bandpass(noise(dur), 120.0, 850.0) * adsr(dur, 0.05, dur * 0.25, 0.5, dur * 0.45)
+    bub = sine(sweep(145.0, 70.0, dur, 1.8), dur) * gurgle * adsr(dur, 0.03, 0.4, 0.4, 0.4)
+    return saturate(base * 0.7 + wet * gurgle * 0.55 + bub * 0.35, 2.0)
+
+
+def synth_undead_stalker_hiss():
+    dur = 0.95
+    base = _growl(180.0, 255.0, dur, wobble_hz=14.0, rasp=0.42, attack=0.02,
+                  release=0.30, curve=1.4)
+    hiss = bandpass(noise(dur), 2200.0, 6500.0) * adsr(dur, 0.015, dur * 0.18, 0.5, dur * 0.4)
+    claws = highpass(noise(dur), 3200.0) * exp_env(dur, 0.0, 0.04, 1.5)
+    return saturate(base * 0.55 + hiss * 0.72 + claws * 0.22, 1.9)
+
+
+def synth_undead_shielder_grumble():
+    dur = 1.2
+    base = _growl(96.0, 72.0, dur, wobble_hz=3.1, rasp=0.55, attack=0.07,
+                  release=0.40, curve=0.9)
+    metal = (sine(310.0, dur) + 0.5 * sine(487.0, dur)) * exp_env(dur, 0.0, 0.18, 1.4)
+    clang = bandpass(noise(dur), 600.0, 2800.0) * exp_env(dur, 0.02, 0.14, 1.2)
+    return saturate(base * 0.8 + metal * 0.15 + clang * 0.30, 2.0)
+
+
+def synth_undead_howler_howl():
+    dur = 1.9
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    # Two-stage rise, wavering peak and a long falling tail.
+    f = 145.0 + 270.0 * np.sin(math.pi * x) ** 1.4 + 125.0 * np.exp(-((x - 0.58) / 0.16) ** 2)
+    f *= 1.0 + 0.045 * np.sin(2.0 * math.pi * 8.5 * t(dur))
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    tone = (np.sin(phase) + 0.38 * np.sin(phase * 2.0) +
+            0.22 * np.sin(phase * 3.0) + 0.10 * np.sin(phase * 5.0))
+    throat = bandpass(noise(dur), 300.0, 3600.0) * (0.55 + 0.45 * np.sin(phase * 0.5))
+    env = np.sin(math.pi * x) ** 0.62 * adsr(dur, 0.09, 0.3, 0.6, 0.55)
+    out = _echo((tone + throat * 0.42) * env, 0.11, 0.24)
+    return saturate(out, 2.0)
+
+
+def synth_undead_wraith_wail():
+    dur = 1.7
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    f = 330.0 + 190.0 * np.sin(math.pi * x) ** 2
+    phase1 = 2.0 * math.pi * np.cumsum(f) / RATE
+    phase2 = 2.0 * math.pi * np.cumsum(f * 1.017) / RATE
+    tone = np.sin(phase1) + 0.58 * np.sin(phase1 * 1.51) + 0.35 * np.sin(phase2)
+    breath = bandpass(noise(dur), 900.0, 5000.0) * 0.28
+    env = np.sin(math.pi * x) ** 0.55 * adsr(dur, 0.12, 0.35, 0.58, 0.50)
+    out = _echo((tone * 0.55 + breath) * env, 0.16, 0.40)
+    return saturate(out, 1.5)
+
+
+def synth_undead_juggernaut_roar():
+    dur = 2.0
+    low = _growl(52.0, 32.0, dur, wobble_hz=1.8, rasp=0.68, attack=0.12,
+                 release=0.7, curve=0.8)
+    mid = _growl(102.0, 58.0, dur, wobble_hz=4.2, rasp=0.62, attack=0.07,
+                 release=0.55, curve=1.0)
+    buf = low * 0.68 + mid * 0.38
+    for i, at in enumerate((0.08, 0.32, 0.58)):
+        clank = (sine(430.0 + i * 83.0, 0.22) + 0.5 * sine(710.0 + i * 61.0, 0.22))
+        clank *= exp_env(0.22, 0.001, 0.055, 1.8)
+        place(buf, clank * 0.16, at)
+    buf += sine(sweep(46.0, 26.0, dur, 1.5), dur) * adsr(dur, 0.1, 0.6, 0.5, 0.7) * 0.45
+    return saturate(buf + lowpass(noise(dur), 500.0) * exp_env(dur, 0.05, 0.6, 1.0) * 0.22, 2.2)
+
+
+def synth_undead_necromancer_chant():
+    dur = 1.65
+    buf = np.zeros(int(RATE * dur))
+    for i, (at, f0, f1) in enumerate(((0.0, 112.0, 92.0),
+                                      (0.36, 121.0, 100.0),
+                                      (0.74, 106.0, 86.0),
+                                      (1.12, 118.0, 78.0))):
+        seg = _growl(f0, f1, 0.42, wobble_hz=4.0 + i * 0.6, rasp=0.35,
+                     attack=0.04, release=0.16, curve=0.9)
+        place(buf, seg * (0.72 - i * 0.05), at)
+    whisper = bandpass(noise(dur), 1100.0, 4200.0) * adsr(dur, 0.1, 0.4, 0.35, 0.5)
+    buf += whisper * 0.22
+    buf += sine(sweep(70.0, 55.0, dur, 2.0), dur) * adsr(dur, 0.12, 0.5, 0.35, 0.6) * 0.25
+    return saturate(_echo(buf, 0.08, 0.25), 1.8)
+
+
+def synth_undead_hound_bark():
+    dur = 1.0
+    buf = np.zeros(int(RATE * dur))
+    for i, at in enumerate((0.0, 0.34)):
+        bark = _growl(285.0 - i * 25.0, 128.0 - i * 10.0, 0.26, wobble_hz=18.0,
+                      rasp=0.86, attack=0.005, release=0.13, curve=1.7)
+        place(buf, bark * (1.0 - i * 0.12), at)
+    snarl = _growl(150.0, 92.0, dur, wobble_hz=9.0, rasp=0.72, attack=0.02,
+                   release=0.35, curve=1.1)
+    return saturate(buf + snarl * 0.35, 2.2)
+
+
+def synth_undead_gas_ghoul_hiss():
+    dur = 1.25
+    base = _growl(88.0, 62.0, dur, wobble_hz=4.6, rasp=0.57, attack=0.05,
+                  release=0.42, curve=0.9)
+    tt = t(dur)
+    leak = 0.5 + 0.5 * np.abs(np.sin(2.0 * math.pi * 8.0 * tt))
+    hiss = bandpass(noise(dur), 1600.0, 6800.0) * adsr(dur, 0.02, dur * 0.25, 0.55, dur * 0.4)
+    gurgle = bandpass(noise(dur), 150.0, 900.0) * leak * adsr(dur, 0.05, 0.4, 0.45, 0.4)
+    return saturate(base * 0.58 + hiss * leak * 0.6 + gurgle * 0.35, 1.9)
+
+
+def synth_undead_banshee_scream():
+    dur = 1.55
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    f = 560.0 + 820.0 * np.sin(math.pi * x) ** 1.15
+    f *= 1.0 + 0.065 * np.sin(2.0 * math.pi * 14.0 * t(dur))
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    tone = np.sin(phase) + 0.42 * np.sin(phase * 2.0) + 0.24 * np.sin(phase * 3.0)
+    phase2 = 2.0 * math.pi * np.cumsum(f * 1.013) / RATE
+    tone += 0.35 * np.sin(phase2)
+    hiss = bandpass(noise(dur), 1500.0, 6200.0) * 0.32
+    env = np.sin(math.pi * x) ** 0.6 * adsr(dur, 0.07, 0.25, 0.62, 0.48)
+    out = _echo((tone * 0.55 + hiss) * env, 0.13, 0.30)
+    return saturate(out, 1.7)
+
+
+def synth_undead_behemoth_roar():
+    dur = 2.2
+    low = _growl(46.0, 29.0, dur, wobble_hz=1.6, rasp=0.66, attack=0.14,
+                 release=0.8, curve=0.8)
+    mid = _growl(90.0, 52.0, dur, wobble_hz=3.8, rasp=0.62, attack=0.08,
+                 release=0.6, curve=1.0)
+    sub = sine(sweep(42.0, 24.0, dur, 1.7), dur) * adsr(dur, 0.1, 0.7, 0.55, 0.8)
+    grind = bandpass(noise(dur), 180.0, 1800.0) * exp_env(dur, 0.06, 0.65, 1.0)
+    return saturate(low * 0.78 + mid * 0.4 + sub * 0.55 + grind * 0.25, 2.4)
+
+
+def synth_undead_thrower_growl():
+    dur = 1.1
+    base = _growl(112.0, 68.0, dur, wobble_hz=5.5, rasp=0.66, attack=0.04,
+                  release=0.38, curve=1.0)
+    throat = bandpass(noise(dur), 380.0, 2600.0) * adsr(dur, 0.03, dur * 0.2, 0.5, dur * 0.4)
+    return saturate(base * 0.82 + throat * 0.34, 2.0)
+
+
+def synth_undead_crawler_leap():
+    dur = 0.62
+    buf = np.zeros(int(RATE * dur))
+    for i, at in enumerate((0.0, 0.045, 0.095, 0.15)):
+        click = highpass(noise(0.05), 2200.0) * exp_env(0.05, 0.0, 0.010, 1.5)
+        click += sine(1850.0 + i * 240.0, 0.05) * exp_env(0.05, 0.0, 0.012, 2.0) * 0.3
+        place(buf, click * (0.75 - i * 0.08), at)
+    growl = _growl(300.0, 170.0, dur, wobble_hz=15.0, rasp=0.74, attack=0.01,
+                   release=0.24, curve=1.5)
+    tt = t(dur)
+    whoosh = bandpass(noise(dur), 500.0, 4200.0) * np.sin(math.pi * np.clip(tt / dur, 0, 1)) ** 1.2
+    return saturate(buf + growl * 0.55 + whoosh * 0.42, 2.1)
+
+
+def synth_undead_thrower_throw():
+    dur = 0.95
+    buf = np.zeros(int(RATE * dur))
+    grunt = _growl(145.0, 72.0, 0.38, wobble_hz=8.0, rasp=0.70, attack=0.008,
+                   release=0.18, curve=1.4)
+    place(buf, grunt * 0.95, 0.0)
+    tt = t(0.55)
+    whoosh = bandpass(noise(0.55), 320.0, 3200.0) * np.sin(math.pi * tt / 0.55) ** 1.3
+    place(buf, whoosh * 0.65, 0.08)
+    place(buf, saturate(lowpass(noise(0.45), 360.0) * exp_env(0.45, 0.0, 0.12, 1.4) * 2.0, 2.6) * 0.5, 0.05)
+    return saturate(buf, 1.9)
+
+
+def synth_undead_necromancer_raise():
+    dur = 1.3
+    buf = np.zeros(int(RATE * dur))
+    rise = sine(sweep(74.0, 190.0, dur, 1.5), dur)
+    rise *= 0.55 + 0.45 * np.sin(2.0 * math.pi * 6.0 * t(dur))
+    rise *= adsr(dur, 0.12, 0.35, 0.55, 0.45)
+    buf += rise * 0.35
+    whisper = bandpass(noise(dur), 900.0, 4300.0) * adsr(dur, 0.1, 0.35, 0.40, 0.45)
+    buf += whisper * 0.35
+    for i, at in enumerate((0.18, 0.42, 0.68, 0.92)):
+        bone = synth_click(1300.0 + i * 170.0, 0.07, 0.012) * (0.55 - i * 0.06)
+        place(buf, bone, at)
+    chant = _growl(118.0, 84.0, 0.75, wobble_hz=4.4, rasp=0.34, attack=0.08,
+                   release=0.30, curve=0.9)
+    place(buf, chant * 0.52, 0.25)
+    return saturate(_echo(buf, 0.12, 0.28), 1.8)
+
+
+def synth_undead_spitter_spit():
+    dur = 0.55
+    buf = np.zeros(int(RATE * dur))
+    tt = t(dur)
+    sputter = 0.55 + 0.45 * np.sign(np.sin(2.0 * math.pi * 27.0 * tt))
+    hiss = bandpass(noise(dur), 1100.0, 6000.0) * adsr(dur, 0.005, 0.12, 0.35, 0.22)
+    buf += hiss * sputter * 0.75
+    splat = bandpass(noise(0.28), 140.0, 1300.0) * exp_env(0.28, 0.0, 0.07, 1.5)
+    place(buf, splat * 0.65, 0.14)
+    place(buf, sine(sweep(170.0, 75.0, 0.25, 1.8), 0.25) * exp_env(0.25, 0.0, 0.06, 1.8) * 0.45, 0.14)
+    return saturate(buf, 1.9)
+
+
+def synth_undead_bloater_burst():
+    dur = 1.15
+    buf = np.zeros(int(RATE * dur))
+    swell = _growl(68.0, 118.0, 0.32, wobble_hz=8.0, rasp=0.60, attack=0.04,
+                   release=0.14, curve=1.5)
+    place(buf, swell * 0.45, 0.0)
+    tt = t(0.85)
+    wet = bandpass(noise(0.85), 120.0, 1700.0) * exp_env(0.85, 0.002, 0.16, 1.3)
+    place(buf, wet * 1.1, 0.28)
+    place(buf, sine(sweep(120.0, 36.0, 0.6, 2.0), 0.6) * exp_env(0.6, 0.0, 0.14, 1.6) * 0.95, 0.29)
+    splatter = highpass(noise(0.65), 1200.0) * exp_env(0.65, 0.01, 0.18, 1.2)
+    place(buf, splatter * 0.35, 0.34)
+    return saturate(buf, 2.2)
+
+
+def synth_undead_stalker_dash():
+    dur = 0.55
+    tt = t(dur)
+    env = np.sin(math.pi * np.clip(tt / dur, 0, 1)) ** 1.2
+    whoosh = bandpass(noise(dur), 700.0, 5200.0) * env
+    hiss = highpass(noise(dur), 2400.0) * env
+    low = sine(sweep(180.0, 92.0, dur, 1.5), dur) * env * 0.25
+    return saturate(whoosh * 0.8 + hiss * 0.32 + low, 1.8)
+
+
+def synth_undead_behemoth_charge():
+    dur = 1.35
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    f = 44.0 + 42.0 * x ** 1.5
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    rumble = (np.sin(phase) + 0.45 * np.sin(phase * 2.0) + 0.22 * np.sin(phase * 3.0))
+    env = np.minimum(1.0, x * 5.0) * (0.55 + 0.45 * x)
+    horn = _growl(68.0, 96.0, dur, wobble_hz=2.4, rasp=0.62, attack=0.08,
+                  release=0.25, curve=1.2)
+    grind = bandpass(noise(dur), 250.0, 2400.0) * env
+    return saturate((rumble * env * 0.62 + horn * 0.48 + grind * 0.30), 2.2)
+
+
+def synth_undead_shielder_clang():
+    dur = 0.65
+    buf = np.zeros(int(RATE * dur))
+    for f, a, d in ((520.0, 0.8, 0.18), (885.0, 0.5, 0.14), (1370.0, 0.38, 0.10),
+                    (2140.0, 0.24, 0.07)):
+        ring = sine(f, dur) * exp_env(dur, 0.0, d, 1.8)
+        ring += 0.35 * sine(f * 1.007, dur) * exp_env(dur, 0.0, d * 0.8, 2.0)
+        buf += ring * a * 0.45
+    hit = highpass(noise(dur), 1800.0) * exp_env(dur, 0.0, 0.015, 1.5)
+    buf += hit * 0.65
+    return saturate(buf, 1.7)
+
+
+# ---------------------------------------------------------------------------
+# Undead unique voice/action synthesis, isolated from the legacy RNG stream so
+# existing generated effects and music remain byte-identical.
+# ---------------------------------------------------------------------------
+
+def isolated_sound(seed, fn):
+    state = rng.bit_generator.state
+    reseed(seed)
+    try:
+        return fn()
+    finally:
+        rng.bit_generator.state = state
+
+
+def synth_supply_plane():
+    dur = 3.0
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    # Doppler fall as the transport passes overhead.
+    f = 116.0 - 38.0 * x
+    phase = 2.0 * math.pi * np.cumsum(f) / RATE
+    engine = (np.sin(phase) + 0.4 * np.sin(phase * 2.0) +
+              0.18 * np.sin(phase * 3.0) + 0.08 * np.sin(phase * 5.0))
+    engine *= 0.55 + 0.45 * np.sin(2.0 * math.pi * 17.0 * t(dur))
+    prop = bandpass(noise(dur), 80.0, 900.0) * 0.5
+    env = np.sin(math.pi * x) ** 0.8
+    return saturate((engine * 0.6 + prop) * env, 1.5)
+
+
+def synth_supply_radio():
+    dur = 0.42
+    buf = np.zeros(int(RATE * dur))
+    static = bandpass(noise(dur), 600.0, 3800.0) * exp_env(dur, 0.0, 0.10, 1.0)
+    buf += static * 0.30
+    for i, f in enumerate((1320.0, 1760.0)):
+        beep = sine(f, 0.11) * adsr(0.11, 0.003, 0.02, 0.7, 0.03)
+        place(buf, beep * 0.55, 0.04 + i * 0.13)
+    return saturate(buf, 1.4)
+
+
+def synth_ammo_pickup():
+    dur = 0.35
+    buf = np.zeros(int(RATE * dur))
+    # A short metallic rattle of loose rounds in a box, then a latch click.
+    for i, at in enumerate((0.0, 0.05, 0.10)):
+        rattle = synth_click(1700.0 + i * 260.0, 0.08, 0.012) * (0.8 - i * 0.12)
+        place(buf, rattle, at)
+    place(buf, synth_click(2600.0, 0.10, 0.014), 0.22)
+    place(buf, sine(920.0, 0.16) * exp_env(0.16, 0.001, 0.04, 2.0) * 0.28, 0.22)
+    return saturate(buf, 1.4)
+
+
+def synth_gatling_fire():
+    """Short, punchy rotary-gun round with a little mechanical spin."""
+    dur = 0.18
+    shot = synth_gunshot(body_freq=155.0, duration=dur, punch=0.95, tail=0.06)
+    whir = sine(sweep(520.0, 210.0, dur, 1.4), dur) * exp_env(dur, 0.0, 0.05, 1.6)
+    chatter = synth_click(1150.0, 0.07, 0.008) * 0.55
+    out = shot.copy()
+    place(out, whir * 0.22, 0.0)
+    place(out, chatter, 0.025)
+    return saturate(out, 1.5)
+
+
+def synth_rpg_launch():
+    """Rocket ignition: sharp pop, low backblast and a dying exhaust hiss."""
+    dur = 1.05
+    out = np.zeros(int(RATE * dur))
+    pop = saturate(lowpass(noise(0.25), 420.0) * exp_env(0.25, 0.0, 0.07, 1.5) * 2.4, 3.0)
+    place(out, pop * 1.1, 0.0)
+    place(out, sine(sweep(130.0, 42.0, 0.55, 2.0), 0.55) *
+          exp_env(0.55, 0.0, 0.16, 1.6) * 0.85, 0.0)
+    hiss = bandpass(noise(dur), 650.0, 5200.0)
+    hiss *= exp_env(dur, 0.02, 0.35, 1.2)
+    hiss *= 0.75 + 0.25 * np.sin(2.0 * math.pi * 24.0 * t(dur))
+    place(out, hiss * 0.75, 0.03)
+    crack = highpass(noise(0.2), 2400.0) * exp_env(0.2, 0.0, 0.03, 1.0)
+    place(out, crack * 0.35, 0.0)
+    return saturate(out, 1.5)
+
+
+def synth_ap_mine_place():
+    """Flat metal mine set down: latch click and a small settling thud."""
+    dur = 0.34
+    buf = np.zeros(int(RATE * dur))
+    place(buf, synth_click(1450.0, 0.08, 0.012) * 0.85, 0.02)
+    place(buf, saturate(lowpass(noise(0.16), 500.0) *
+                        exp_env(0.16, 0.0, 0.04, 1.5) * 1.5, 2.5) * 0.8, 0.07)
+    place(buf, synth_click(2100.0, 0.10, 0.015) * 0.7, 0.17)
+    place(buf, sine(1180.0, 0.12) * exp_env(0.12, 0.001, 0.03, 2.0) * 0.18, 0.17)
+    return saturate(buf, 1.4)
+
+
+def synth_supply_open():
+    """Wooden cargo crate opened: latch snap, creaking lid and loot rattle."""
+    dur = 0.85
+    buf = np.zeros(int(RATE * dur))
+    place(buf, synth_click(1650.0, 0.08, 0.012) * 0.9, 0.0)
+    place(buf, synth_click(820.0, 0.12, 0.022) * 0.85, 0.06)
+    # Lid hinge creak: slow pitch rise with a rough low-mid noise bed.
+    creak_t = t(0.38)
+    creak_f = 150.0 + 230.0 * np.sin(math.pi * creak_t / 0.38) ** 1.4
+    creak_phase = 2.0 * math.pi * np.cumsum(creak_f) / RATE
+    creak = (np.sin(creak_phase) + 0.35 * np.sin(creak_phase * 2.0))
+    creak *= np.sin(math.pi * creak_t / 0.38) ** 0.8
+    creak *= 0.55 + 0.45 * np.sin(2.0 * math.pi * 33.0 * creak_t)
+    place(buf, creak * 0.22, 0.12)
+    place(buf, bandpass(noise(0.42), 300.0, 2400.0) *
+          exp_env(0.42, 0.03, 0.12, 1.3) * 0.45, 0.10)
+    # Gear clatter inside the crate.
+    for i, at in enumerate((0.42, 0.48, 0.55)):
+        place(buf, synth_click(1500.0 + i * 300.0, 0.09, 0.014) *
+              (0.75 - i * 0.12), at)
+    return saturate(buf, 1.4)
+
+
+# ---------------------------------------------------------------------------
 # Music (stereo, loops seamlessly)
 # ---------------------------------------------------------------------------
 
@@ -644,6 +1186,52 @@ EFFECTS = {
     "sniper_fire_thunder": synth_sniper_fire_thunder,
     "bomb_explode_echo":  synth_bomb_explosion_echo,
     "flame_jet":          synth_flame_jet,
+    # Undead mode voices, cargo drops and ammo pickups. Appended last so the
+    # RNG stream of every sound above stays unchanged.
+    "undead_groan_1":     lambda: synth_undead_groan(0),
+    "undead_groan_2":     lambda: synth_undead_groan(1),
+    "undead_groan_3":     lambda: synth_undead_groan(2),
+    "undead_attack":      synth_undead_attack,
+    "undead_death":       synth_undead_death,
+    "undead_boss_roar":   synth_undead_boss_roar,
+    "undead_special":     synth_undead_special,
+    "undead_howl":        synth_undead_howl,
+    "supply_plane":       synth_supply_plane,
+    "supply_radio":       synth_supply_radio,
+    "ammo_pickup":        synth_ammo_pickup,
+    # Previously referenced but missing effects (and the opened-crate cue).
+    "gatling_fire":       synth_gatling_fire,
+    "rpg_launch":         synth_rpg_launch,
+    "ap_mine_place":      synth_ap_mine_place,
+    "supply_open":        synth_supply_open,
+    "undead_screamer":    synth_undead_screamer,
+    # Per-kind undead voices and ability cues (isolated seeds preserve the
+    # RNG stream of every sound above and the music tracks below).
+    "undead_walker_voice":     lambda: isolated_sound(5101, synth_undead_walker_voice),
+    "undead_runner_screech":   lambda: isolated_sound(5102, synth_undead_runner_screech),
+    "undead_brute_roar":       lambda: isolated_sound(5103, synth_undead_brute_roar),
+    "undead_crawler_chitter":  lambda: isolated_sound(5104, synth_undead_crawler_chitter),
+    "undead_spitter_hiss":     lambda: isolated_sound(5105, synth_undead_spitter_hiss),
+    "undead_bloater_gurgle":   lambda: isolated_sound(5106, synth_undead_bloater_gurgle),
+    "undead_stalker_hiss":     lambda: isolated_sound(5107, synth_undead_stalker_hiss),
+    "undead_shielder_grumble": lambda: isolated_sound(5108, synth_undead_shielder_grumble),
+    "undead_howler_howl":      lambda: isolated_sound(5109, synth_undead_howler_howl),
+    "undead_wraith_wail":      lambda: isolated_sound(5110, synth_undead_wraith_wail),
+    "undead_juggernaut_roar":  lambda: isolated_sound(5111, synth_undead_juggernaut_roar),
+    "undead_necromancer_chant":lambda: isolated_sound(5112, synth_undead_necromancer_chant),
+    "undead_hound_bark":       lambda: isolated_sound(5113, synth_undead_hound_bark),
+    "undead_gas_ghoul_hiss":   lambda: isolated_sound(5114, synth_undead_gas_ghoul_hiss),
+    "undead_banshee_scream":   lambda: isolated_sound(5115, synth_undead_banshee_scream),
+    "undead_behemoth_roar":    lambda: isolated_sound(5116, synth_undead_behemoth_roar),
+    "undead_thrower_growl":    lambda: isolated_sound(5117, synth_undead_thrower_growl),
+    "undead_crawler_leap":     lambda: isolated_sound(5118, synth_undead_crawler_leap),
+    "undead_thrower_throw":    lambda: isolated_sound(5119, synth_undead_thrower_throw),
+    "undead_necromancer_raise":lambda: isolated_sound(5120, synth_undead_necromancer_raise),
+    "undead_spitter_spit":     lambda: isolated_sound(5121, synth_undead_spitter_spit),
+    "undead_bloater_burst":    lambda: isolated_sound(5122, synth_undead_bloater_burst),
+    "undead_stalker_dash":     lambda: isolated_sound(5123, synth_undead_stalker_dash),
+    "undead_behemoth_charge":  lambda: isolated_sound(5124, synth_undead_behemoth_charge),
+    "undead_shielder_clang":   lambda: isolated_sound(5125, synth_undead_shielder_clang),
 }
 
 

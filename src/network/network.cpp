@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -548,7 +549,7 @@ void NetworkClient::sendSellAction(uint8_t item) {
     sendPacket(&packet, sizeof(packet));
 }
 
-void NetworkClient::sendUpgradeAction(uint8_t weapon, uint8_t upgrade) {
+void NetworkClient::sendUpgradeAction(uint8_t weapon, uint16_t upgrade) {
     if (!connected) return;
 
     BuyActionPacket packet{};
@@ -590,6 +591,48 @@ void NetworkClient::sendRolePick(uint8_t role) {
         std::chrono::steady_clock::now().time_since_epoch()).count();
     packet.header.clientId = clientId;
     packet.role = role;
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendUndeadState(const UndeadStatePacket& state) {
+    if (!connected) return;
+    UndeadStatePacket packet = state;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_UNDEAD_STATE;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    packet.hostId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendUndeadFx(const UndeadFxPacket& fx) {
+    if (!connected) return;
+    UndeadFxPacket packet = fx;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_UNDEAD_FX;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    packet.hostId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendUndeadAction(uint8_t slot, float damage) {
+    if (!connected) return;
+    UndeadActionPacket packet{};
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_UNDEAD_ACTION;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    packet.action = UNDEAD_ACTION_DAMAGE;
+    packet.slot = slot;
+    packet.damage = damage;
+    packet.sourcePlayer = clientId;
     sendPacket(&packet, sizeof(packet));
 }
 
@@ -751,6 +794,24 @@ void NetworkClient::update() {
             case PACKET_ROLE_STATE:
                 if (connected && received >= sizeof(RoleStatePacket) && onRoleState) {
                     onRoleState(*(RoleStatePacket*)buffer);
+                }
+                break;
+
+            case PACKET_UNDEAD_STATE:
+                if (connected && received >= sizeof(UndeadStatePacket) && onUndeadState) {
+                    onUndeadState(*(UndeadStatePacket*)buffer);
+                }
+                break;
+
+            case PACKET_UNDEAD_ACTION:
+                if (connected && received >= sizeof(UndeadActionPacket) && onUndeadAction) {
+                    onUndeadAction(*(UndeadActionPacket*)buffer);
+                }
+                break;
+
+            case PACKET_UNDEAD_FX:
+                if (connected && received >= sizeof(UndeadFxPacket) && onUndeadFx) {
+                    onUndeadFx(*(UndeadFxPacket*)buffer);
                 }
                 break;
 
@@ -1290,6 +1351,55 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             ServerPlayer* player = findPlayerByAddress(from);
             if (!player || !player->active) break;
             if (onRolePick) onRolePick(player->id, *request);
+            break;
+        }
+
+        case PACKET_UNDEAD_STATE: {
+            // Host-authored snapshot: relay to every other human on the same
+            // map. The sender is resolved from the source address so a client
+            // cannot impersonate the host id.
+            if (size < sizeof(UndeadStatePacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            UndeadStatePacket packet{};
+            std::memcpy(&packet, data, sizeof(packet));
+            packet.header.clientId = sender->id;
+            packet.hostId = sender->id;
+            if (packet.enemyCount > MAX_UNDEAD_NET_ENEMIES)
+                packet.enemyCount = static_cast<uint8_t>(MAX_UNDEAD_NET_ENEMIES);
+            broadcastToMap(sender->mapName, &packet, sizeof(packet), sender->id);
+            break;
+        }
+
+        case PACKET_UNDEAD_ACTION: {
+            if (size < sizeof(UndeadActionPacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            UndeadActionPacket packet{};
+            std::memcpy(&packet, data, sizeof(packet));
+            packet.header.clientId = sender->id;
+            packet.sourcePlayer = sender->id;
+            if (packet.action != UNDEAD_ACTION_DAMAGE) break;
+            if (packet.slot >= MAX_UNDEAD_NET_ENEMIES) break;
+            if (!std::isfinite(packet.damage) || packet.damage <= 0.0f) break;
+            packet.damage = std::min(packet.damage, 5000.0f);
+            broadcastToMap(sender->mapName, &packet, sizeof(packet), sender->id);
+            break;
+        }
+
+        case PACKET_UNDEAD_FX: {
+            if (size < sizeof(UndeadFxPacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            UndeadFxPacket packet{};
+            std::memcpy(&packet, data, sizeof(packet));
+            packet.header.clientId = sender->id;
+            packet.hostId = sender->id;
+            packet.projectileCount = std::min<uint8_t>(
+                packet.projectileCount, static_cast<uint8_t>(MAX_UNDEAD_NET_PROJECTILES));
+            packet.hazardCount = std::min<uint8_t>(
+                packet.hazardCount, static_cast<uint8_t>(MAX_UNDEAD_NET_HAZARDS));
+            broadcastToMap(sender->mapName, &packet, sizeof(packet), sender->id);
             break;
         }
 

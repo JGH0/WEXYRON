@@ -48,7 +48,9 @@ enum Item : uint8_t {
     ITEM_AMMO_INCENDIARY = 29,  ///< incendiary tracer round
     ITEM_SMOKE_GRENADE = 30,    ///< smoke grenade in the grenade slot
     /// Buy-menu item id appended for the flamethrower (network protocol).
-    ITEM_PRIMARY_FLAMETHROWER = 31 ///< fuel-stream flamethrower in the primary slot
+    ITEM_PRIMARY_FLAMETHROWER = 31, ///< fuel-stream flamethrower in the primary slot
+    /// Riot shield in the melee slot (network protocol).
+    ITEM_MELEE_SHIELD = 32
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -57,7 +59,8 @@ enum MeleeWeapon : uint8_t {
     MELEE_KNIFE = 5,
     MELEE_AXE = 6,
     MELEE_MACE = 7,
-    MELEE_LUNGE = 8
+    MELEE_LUNGE = 8,
+    MELEE_SHIELD = 15
 };
 
 /// Starting money for a fresh match.
@@ -117,6 +120,7 @@ inline int price(Item item) {
         case ITEM_AMMO_INCENDIARY: return 450;
         case ITEM_SMOKE_GRENADE:   return 300;
         case ITEM_PRIMARY_FLAMETHROWER: return 3500;
+        case ITEM_MELEE_SHIELD:    return 1200;
         default:                   return 0;
     }
 }

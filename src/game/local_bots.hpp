@@ -51,8 +51,9 @@ public:
 
     struct Runtime;
 
-    /// Damage the local player takes from a bot shot.
-    using PlayerDamageFn = std::function<void(float)>;
+    /// Damage the local player takes from a bot shot (damage, shot origin,
+    /// projectile type).
+    using PlayerDamageFn = std::function<void(float, const glm::vec3&, uint8_t)>;
     /// Bot fired: origin, velocity, projectile type (visual only; the host
     /// already applied the damage).
     using ShotFn = std::function<void(const glm::vec3&, const glm::vec3&, uint8_t)>;

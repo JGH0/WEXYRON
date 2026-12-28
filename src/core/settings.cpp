@@ -487,6 +487,9 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
            "Teleport back to the map centre if stuck", &GameSettings::bindUnstuck);
     addKey("bind_menu", "BACK TO MENU", "INTERFACE",
            "Leave the game and open the menu", &GameSettings::bindMenu);
+    addKey("bind_console", "CONSOLE / CHAT", "INTERFACE",
+           "Open the in-game console (commands start with /)",
+           &GameSettings::bindConsole);
     addBool("discord_presence", "DISCORD STATUS", "INTERFACE",
             "Show the game and current map in Discord", &GameSettings::discordRichPresence);
 

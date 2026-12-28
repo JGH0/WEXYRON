@@ -1,8 +1,11 @@
 /**
  * @file game_undead.cpp
- * @brief Undead survival mode: wave director, enemy AI and cargo drops.
+ * @brief Undead survival mode: wave director, enemy AI, cargo drops and co-op.
  *
- * The mode is intentionally offline-only for this first slice. It reuses the
+ * Offline the local client owns the whole simulation. Online, the lowest-id
+ * human on the map hosts the wave/enemy simulation and broadcasts snapshots
+ * through the dedicated server; peers send hits back to the host and resolve
+ * shared enemy projectiles / hazards against their own body. It reuses the
  * existing Enemy slots (so shooting, melee, explosions, fire and the HUD keep
  * working) and the normal player damage / economy helpers.
  */
@@ -35,6 +38,9 @@ constexpr float kUndeadNavHalf = 0.42f;
 constexpr float kUndeadNavHeight = 1.80f;
 constexpr float kUndeadNavDrop = 2.40f;
 constexpr float kUndeadAttackVerticalReach = 1.0f;
+constexpr float kSupplyCrateIdleSeconds = 180.0f;
+constexpr float kSupplyCrateOpenFadeSeconds = 1.4f;
+constexpr float kSupplyCrateInteractRange = 2.6f;
 
 bool undeadBoxBlocked(const Map& map, float x, float feetY, float z,
                       float half, float height) {
@@ -44,6 +50,77 @@ bool undeadBoxBlocked(const Map& map, float x, float feetY, float z,
 }
 
 } // namespace
+
+/// Each undead kind has its own creature voice so a horde reads as distinct
+/// creatures rather than one shared groan bank.
+const char* Game::undeadVoiceSound(undead::Kind kind) const {
+    switch (kind) {
+        case undead::WALKER:     return "undead_walker_voice";
+        case undead::RUNNER:     return "undead_runner_screech";
+        case undead::BRUTE:      return "undead_brute_roar";
+        case undead::BOSS:       return "undead_boss_roar";
+        case undead::CRAWLER:    return "undead_crawler_chitter";
+        case undead::SPITTER:    return "undead_spitter_hiss";
+        case undead::BLOATER:    return "undead_bloater_gurgle";
+        case undead::STALKER:    return "undead_stalker_hiss";
+        case undead::SHIELDER:   return "undead_shielder_grumble";
+        case undead::HOWLER:     return "undead_howler_howl";
+        case undead::WRAITH:     return "undead_wraith_wail";
+        case undead::SCREAMER:   return "undead_screamer";
+        case undead::JUGGERNAUT: return "undead_juggernaut_roar";
+        case undead::NECROMANCER:return "undead_necromancer_chant";
+        case undead::HOUND:      return "undead_hound_bark";
+        case undead::GAS_GHOUL:  return "undead_gas_ghoul_hiss";
+        case undead::BANSHEE:    return "undead_banshee_scream";
+        case undead::BEHEMOTH:   return "undead_behemoth_roar";
+        case undead::THROWER:    return "undead_thrower_growl";
+        default:                 return "undead_groan_1";
+    }
+}
+
+/// Per-kind attack cue. Special attacks have dedicated effects layered in
+/// their own ability branches; this covers the melee / generic swing voice.
+const char* Game::undeadAttackSound(undead::Kind kind) const {
+    switch (kind) {
+        case undead::BRUTE:      return "undead_brute_roar";
+        case undead::BOSS:       return "undead_boss_roar";
+        case undead::CRAWLER:    return "undead_crawler_chitter";
+        case undead::SHIELDER:   return "undead_shielder_grumble";
+        case undead::HOWLER:     return "undead_howler_howl";
+        case undead::WRAITH:     return "undead_wraith_wail";
+        case undead::SCREAMER:   return "undead_screamer";
+        case undead::JUGGERNAUT: return "undead_juggernaut_roar";
+        case undead::NECROMANCER:return "undead_necromancer_chant";
+        case undead::HOUND:      return "undead_hound_bark";
+        case undead::GAS_GHOUL:  return "undead_gas_ghoul_hiss";
+        case undead::BANSHEE:    return "undead_banshee_scream";
+        case undead::BEHEMOTH:   return "undead_behemoth_roar";
+        case undead::THROWER:    return "undead_thrower_growl";
+        case undead::SPITTER:    return "undead_spitter_spit";
+        case undead::BLOATER:    return "undead_bloater_burst";
+        case undead::STALKER:    return "undead_stalker_dash";
+        case undead::RUNNER:     return "undead_runner_screech";
+        default:                 return "undead_attack";
+    }
+}
+
+float Game::undeadVoiceVolume(undead::Kind kind) const {
+    const undead::Def& def = undead::def(kind);
+    if (def.boss) return 0.95f;
+    switch (kind) {
+        case undead::BRUTE:
+        case undead::JUGGERNAUT:
+        case undead::BEHEMOTH:
+            return 0.86f;
+        case undead::CRAWLER:
+        case undead::HOUND:
+        case undead::RUNNER:
+            return 0.58f;
+        default:
+            return 0.66f;
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Wave director
@@ -62,6 +139,9 @@ void Game::resetUndeadRun() {
     undeadWaveIntroTimer_ = 0.0f;
     undeadSeenKindsMask_ = 0;
     undeadPathSearches_ = 0;
+    undeadNetSendTimer_ = 0.0f;
+    undeadGroanTimer_ = 1.5f + random01() * 2.0f;
+    undeadOrderFlash_ = 0.0f;
 
     for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
     supplyPlane_ = SupplyPlane{};
@@ -172,6 +252,7 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].burnTime = 0.0f;
         enemies[i].burnDps = 0.0f;
         enemies[i].undeadKind = kind;
+        enemies[i].undeadActor = true;
         enemies[i].attackCooldown = 0.4f + random01() * 0.6f;
         enemies[i].navPath.clear();
         enemies[i].navIndex = 0;
@@ -189,19 +270,53 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].sprintTimer = 0.0f;
         enemies[i].forcedRevealTimer = 0.0f;
         enemies[i].exposedTimer = 0.0f;
+        enemies[i].flashTimer = 0.0f;
+        enemies[i].shieldFeatures = weapon_defs::UPG_SHIELD_WINDOW;
+        enemies[i].shieldWindowHits = weapon_defs::kShieldWindowMaxHits;
+        enemies[i].shieldAbilityCooldown = 0.0f;
+        if (kind == undead::SHIELDER) {
+            // The undead Shielder always carries the bulletproof window and
+            // has a 5% chance for each other shield feature.
+            if (random01() < 0.05f)
+                enemies[i].shieldFeatures |= weapon_defs::UPG_SHIELD_FLASH;
+            if (random01() < 0.05f)
+                enemies[i].shieldFeatures |= weapon_defs::UPG_SHIELD_SIDEARM;
+            if (random01() < 0.05f)
+                enemies[i].shieldFeatures |= weapon_defs::UPG_SHIELD_SPIKES;
+        }
         enemies[i].airborne = false;
         enemies[i].thrownAirborne = false;
         enemies[i].airHitUsed = false;
         enemies[i].airVelocity = glm::vec3(0.0f);
         enemies[i].airTime = 0.0f;
         if (kind == undead::THROWER) enemies[i].specialTimer = 0.45f;
-        if (kind == undead::CRAWLER) enemies[i].specialTimer = 0.75f;
+        if (kind == undead::CRAWLER) enemies[i].specialTimer = 0.35f;
         if (kind == undead::NECROMANCER) enemies[i].specialTimer = 0.35f;
         if (kind == undead::HOWLER) enemies[i].specialTimer = 0.8f;
         lastSpawnedEnemy_ = i;
         activeEnemies++;
+        playSoundEffect(undeadVoiceSound(kind),
+                        feet + glm::vec3(0.0f, 0.9f, 0.0f),
+                        undeadVoiceVolume(kind),
+                        0.93f + random01() * 0.12f);
         break;
     }
+}
+
+void Game::applyEnemyDamage(Enemy& enemy, float damage) {
+    if (!enemy.active || !enemy.alive || damage <= 0.0f) return;
+    if (isUndeadMode() && networkClient && networkClient->isConnected() &&
+        !undeadIsHost()) {
+        const int slot = static_cast<int>(&enemy - enemies);
+        if (slot >= 0 && slot < MAX_ENEMIES) {
+            // Optimistic local hit feedback; the host applies the authoritative
+            // hit and the next snapshot confirms health / death.
+            networkClient->sendUndeadAction(static_cast<uint8_t>(slot), damage);
+        }
+    }
+    enemy.health -= damage;
+    enemy.anim.damage = 1.0f;
+    if (enemy.health <= 0.0f) killEnemy(enemy);
 }
 
 void Game::updateUndeadReveals(float deltaTime) {
@@ -266,17 +381,55 @@ void Game::updateUndeadMode(float deltaTime) {
     if (!isUndeadMode() || !currentMap) return;
 
     updateSupplyDrops(deltaTime);
+    if (undeadOrderFlash_ > 0.0f) {
+        undeadOrderFlash_ = std::max(0.0f, undeadOrderFlash_ - deltaTime);
+    }
+
+    // A non-host peer receives enemy state from the host; only its own
+    // supply drops and synced projectiles/hazards are simulated locally.
+    if (!undeadIsHost()) {
+        updateUndeadEffects(deltaTime);
+        return;
+    }
+
     updateUndeadReveals(deltaTime);
     updateUndeadEffects(deltaTime);
     if (undeadWaveIntroTimer_ > 0.0f) {
         undeadWaveIntroTimer_ = std::max(0.0f, undeadWaveIntroTimer_ - deltaTime);
     }
 
-    if (isDead || matchOver_) return;
+    // Occasional distant groan from a living undead keeps the horde audible.
+    undeadGroanTimer_ -= deltaTime;
+    if (undeadGroanTimer_ <= 0.0f) {
+        undeadGroanTimer_ = 2.4f + random01() * 3.2f;
+        int candidates = 0;
+        for (int i = 0; i < MAX_ENEMIES; ++i)
+            if (enemies[i].active && enemies[i].alive) ++candidates;
+        if (candidates > 0) {
+            int pick = std::rand() % candidates;
+            for (int i = 0; i < MAX_ENEMIES; ++i) {
+                if (!enemies[i].active || !enemies[i].alive) continue;
+                if (pick-- != 0) continue;
+                const undead::Kind kind = enemies[i].undeadKind;
+                playSoundEffect(undeadVoiceSound(kind),
+                                glm::vec3(enemies[i].x, enemies[i].y + 1.0f,
+                                          enemies[i].z),
+                                kind == undead::BOSS ? 0.55f : 0.44f,
+                                0.90f + random01() * 0.16f);
+                break;
+            }
+        }
+    }
+
+    if (isDead || matchOver_) {
+        updateUndeadNetwork(deltaTime);
+        return;
+    }
 
     if (!undeadWaveActive_) {
         undeadIntermission_ = std::max(0.0f, undeadIntermission_ - deltaTime);
         if (undeadIntermission_ <= 0.0f) startUndeadWave();
+        updateUndeadNetwork(deltaTime);
         return;
     }
 
@@ -316,6 +469,310 @@ void Game::updateUndeadMode(float deltaTime) {
                       << bonus << ")" << std::endl;
             playUiSound("round_end");
         }
+    }
+    updateUndeadNetwork(deltaTime);
+}
+
+// ---------------------------------------------------------------------------
+// Co-op / network sync
+// ---------------------------------------------------------------------------
+
+bool Game::undeadNetworkActive() const {
+    return isUndeadMode() && networkClient && networkClient->isConnected();
+}
+
+uint32_t Game::undeadHostId() const {
+    if (!networkClient || !networkClient->isConnected()) return 0;
+    uint32_t host = networkClient->getClientId();
+    for (const RemotePlayer& remote : remotePlayers) {
+        if (!remote.active || remote.id == 0) continue;
+        if (remote.id < host) host = remote.id;
+    }
+    return host;
+}
+
+bool Game::undeadIsHost() const {
+    if (!undeadNetworkActive()) return true;
+    return undeadHostId() == networkClient->getClientId();
+}
+
+void Game::updateUndeadHuntTarget(const Enemy& enemy) {
+    undeadTargetIsLocal_ = !isDead && !spectatorMode;
+    undeadTargetAlive_ = undeadTargetIsLocal_;
+    undeadTargetId_ = (networkClient && networkClient->isConnected())
+                          ? networkClient->getClientId()
+                          : 0;
+    undeadTargetPos_ = playerPos;
+    float bestDist = undeadTargetAlive_
+                         ? horizontalDistance(glm::vec3(enemy.x, enemy.y, enemy.z),
+                                              undeadTargetPos_)
+                         : 1.0e30f;
+
+    if (!networkClient || !networkClient->isConnected()) return;
+    for (const RemotePlayer& remote : remotePlayers) {
+        if (!remote.active || remote.isDead || remote.id == 0) continue;
+        const float d = horizontalDistance(glm::vec3(enemy.x, enemy.y, enemy.z),
+                                           remote.position);
+        if (d < bestDist) {
+            bestDist = d;
+            undeadTargetIsLocal_ = false;
+            undeadTargetAlive_ = true;
+            undeadTargetId_ = remote.id;
+            undeadTargetPos_ = remote.position;
+        }
+    }
+}
+
+void Game::damageUndeadHuntTarget(float damage, const glm::vec3& sourcePos,
+                                  bool melee) {
+    if (damage <= 0.0f || !undeadTargetAlive_) return;
+    if (undeadTargetIsLocal_ || !networkClient || !networkClient->isConnected()) {
+        damagePlayer(damage, ammo::FMJ, &sourcePos, nullptr, melee);
+        return;
+    }
+    // Host reports melee/special damage against a peer to the server, which
+    // applies it to the victim's authoritative health.
+    if (undeadTargetId_ != 0) {
+        const uint16_t packetDamage = static_cast<uint16_t>(
+            std::min(65535.0f, std::max(1.0f, std::round(damage))));
+        networkClient->sendPlayerDamage(undeadTargetId_, packetDamage, 5,
+                                        static_cast<uint8_t>(ammo::FMJ));
+        for (RemotePlayer& remote : remotePlayers) {
+            if (remote.active && remote.id == undeadTargetId_) {
+                remote.anim.damage = 1.0f;
+                break;
+            }
+        }
+    }
+}
+
+void Game::updateUndeadNetwork(float deltaTime) {
+    if (!undeadNetworkActive() || !undeadIsHost()) return;
+    undeadNetSendTimer_ -= deltaTime;
+    if (undeadNetSendTimer_ <= 0.0f) {
+        undeadNetSendTimer_ = 0.05f;
+        sendUndeadNetworkSnapshot();
+    }
+}
+
+void Game::sendUndeadNetworkSnapshot() {
+    if (!networkClient || !networkClient->isConnected() || !isUndeadMode() ||
+        !undeadIsHost()) {
+        return;
+    }
+
+    UndeadStatePacket state{};
+    state.hostId = networkClient->getClientId();
+    state.wave = undeadWave_;
+    state.spawnsRemaining = undeadSpawnsRemaining_;
+    state.waveTotal = undeadWaveTotal_;
+    state.waveKilled = undeadWaveKilled_;
+    state.intermission = undeadIntermission_;
+    state.spawnTimer = undeadSpawnTimer_;
+    state.introTimer = undeadWaveIntroTimer_;
+    state.seenKindsMask = undeadSeenKindsMask_;
+    uint32_t introMask = 0;
+    for (undead::Kind kind : undeadIntroKinds_) {
+        const int index = static_cast<int>(kind);
+        if (index >= 0 && index < undead::KIND_COUNT)
+            introMask |= 1u << index;
+    }
+    state.introMask = introMask;
+    state.waveActive = undeadWaveActive_ ? 1 : 0;
+
+    uint8_t count = 0;
+    for (int i = 0; i < MAX_ENEMIES && count < MAX_UNDEAD_NET_ENEMIES; ++i) {
+        const Enemy& enemy = enemies[i];
+        if (!enemy.active) continue;
+        UndeadEnemyNetState& out = state.enemies[count++];
+        out.slot = static_cast<uint8_t>(i);
+        out.kind = static_cast<uint8_t>(enemy.undeadKind);
+        out.alive = enemy.alive ? 1 : 0;
+        out.flags = 1;   // active
+        if (enemy.airborne) out.flags |= 2;
+        if (enemy.thrownAirborne) out.flags |= 4;
+        if (enemy.fuseTimer > 0.0f) out.flags |= 8;
+        out.x = enemy.x; out.y = enemy.y; out.z = enemy.z;
+        out.yaw = enemy.yaw; out.pitch = enemy.pitch;
+        out.health = enemy.health; out.maxHealth = enemy.maxHealth;
+        out.walkPhase = enemy.anim.walkPhase;
+        out.walkBlend = enemy.anim.walkBlend;
+        out.death = enemy.anim.death;
+        out.shoot = enemy.anim.shoot;
+        out.damage = enemy.anim.damage;
+        out.fuseTimer = enemy.fuseTimer;
+        out.forcedRevealTimer = enemy.forcedRevealTimer;
+        out.revealBlinkTime = enemy.revealBlinkTime;
+        out.burnTime = enemy.burnTime;
+        out.burnDps = enemy.burnDps;
+    }
+    state.enemyCount = count;
+    networkClient->sendUndeadState(state);
+
+    UndeadFxPacket fx{};
+    fx.hostId = networkClient->getClientId();
+    for (int i = 0; i < MAX_ENEMY_PROJECTILES &&
+                    fx.projectileCount < MAX_UNDEAD_NET_PROJECTILES; ++i) {
+        const EnemyProjectile& p = enemyProjectiles[i];
+        if (!p.active) continue;
+        UndeadProjectileNetState& out =
+            fx.projectiles[fx.projectileCount++];
+        out.x = p.position.x; out.y = p.position.y; out.z = p.position.z;
+        out.vx = p.velocity.x; out.vy = p.velocity.y; out.vz = p.velocity.z;
+        out.radius = p.radius;
+        out.lifetime = p.lifetime;
+        out.kind = static_cast<uint8_t>(p.kind);
+    }
+    for (int i = 0; i < MAX_UNDEAD_HAZARDS &&
+                    fx.hazardCount < MAX_UNDEAD_NET_HAZARDS; ++i) {
+        const UndeadHazard& h = undeadHazards[i];
+        if (!h.active) continue;
+        UndeadHazardNetState& out = fx.hazards[fx.hazardCount++];
+        out.x = h.position.x; out.y = h.position.y; out.z = h.position.z;
+        out.radius = h.radius;
+        out.remaining = h.remaining;
+        out.dps = h.dps;
+    }
+    networkClient->sendUndeadFx(fx);
+}
+
+void Game::applyUndeadNetworkState(const UndeadStatePacket& packet) {
+    if (!isUndeadMode()) return;
+    const int previousWave = undeadWave_;
+    const bool wasActive = undeadWaveActive_;
+    const bool waveChanged = packet.wave != previousWave;
+
+    undeadWave_ = std::max(0, packet.wave);
+    undeadSpawnsRemaining_ = std::max(0, packet.spawnsRemaining);
+    undeadWaveTotal_ = std::max(0, packet.waveTotal);
+    undeadWaveKilled_ = std::max(0, packet.waveKilled);
+    undeadIntermission_ = std::max(0.0f, packet.intermission);
+    undeadSpawnTimer_ = std::max(0.0f, packet.spawnTimer);
+    undeadWaveIntroTimer_ = std::max(0.0f, packet.introTimer);
+    undeadSeenKindsMask_ = packet.seenKindsMask;
+    undeadWaveActive_ = packet.waveActive != 0;
+
+    if (waveChanged || undeadIntroKinds_.empty()) {
+        undeadIntroKinds_.clear();
+        for (int k = 0; k < undead::KIND_COUNT; ++k) {
+            if (packet.introMask & (1u << k))
+                undeadIntroKinds_.push_back(static_cast<undead::Kind>(k));
+        }
+    }
+
+    // Keep local burn timers for the same enemy kind; everything else follows
+    // the host snapshot exactly.
+    float preservedBurnTime[MAX_ENEMIES] = {};
+    float preservedBurnDps[MAX_ENEMIES] = {};
+    int preservedKind[MAX_ENEMIES];
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        preservedKind[i] = enemies[i].active
+                               ? static_cast<int>(enemies[i].undeadKind)
+                               : -1;
+        preservedBurnTime[i] = enemies[i].burnTime;
+        preservedBurnDps[i] = enemies[i].burnDps;
+        enemies[i].active = false;
+        enemies[i].alive = false;
+        enemies[i].undeadActor = false;
+        enemies[i].navPath.clear();
+        enemies[i].navIndex = 0;
+    }
+    activeEnemies = 0;
+
+    const int count = std::min<int>(packet.enemyCount, MAX_ENEMIES);
+    for (int i = 0; i < count; ++i) {
+        const UndeadEnemyNetState& in = packet.enemies[i];
+        if (in.slot >= MAX_ENEMIES || (in.flags & 1u) == 0u) continue;
+        Enemy& enemy = enemies[in.slot];
+        enemy.undeadActor = true;
+        enemy.undeadKind = undead::validKind(in.kind)
+                               ? static_cast<undead::Kind>(in.kind)
+                               : undead::WALKER;
+        enemy.active = true;
+        enemy.alive = in.alive != 0;
+        enemy.x = in.x; enemy.y = in.y; enemy.z = in.z;
+        enemy.yaw = in.yaw; enemy.pitch = in.pitch;
+        enemy.maxHealth = std::max(1.0f, in.maxHealth);
+        enemy.health = in.health;
+        enemy.anim = humanoid::Anim{};
+        enemy.anim.walkPhase = in.walkPhase;
+        enemy.anim.walkBlend = in.walkBlend;
+        enemy.anim.death = in.death;
+        enemy.anim.shoot = in.shoot;
+        enemy.anim.damage = in.damage;
+        enemy.fuseTimer = in.fuseTimer;
+        enemy.forcedRevealTimer = in.forcedRevealTimer;
+        enemy.revealBlinkTime = in.revealBlinkTime;
+        enemy.revealAnchor = glm::vec3(in.x, in.y, in.z);
+        enemy.revealStationaryTime = 0.0f;
+        enemy.airborne = (in.flags & 2u) != 0u;
+        enemy.thrownAirborne = (in.flags & 4u) != 0u;
+        enemy.deathTimer = enemy.alive ? 0.0f : 2.8f;
+        enemy.burnTime = in.burnTime;
+        enemy.burnDps = in.burnDps;
+        if (preservedKind[in.slot] == static_cast<int>(enemy.undeadKind) &&
+            preservedBurnTime[in.slot] > enemy.burnTime) {
+            enemy.burnTime = preservedBurnTime[in.slot];
+            enemy.burnDps = preservedBurnDps[in.slot];
+        }
+        ++activeEnemies;
+    }
+
+    if (wasActive && !undeadWaveActive_ && !waveChanged && undeadWave_ > 0) {
+        // Peer-side wave-clear reward mirrors the host's local award.
+        const int bonus = undead::waveClearReward(undeadWave_);
+        money_ = std::min(economy::kMaxMoney, money_ + bonus);
+        playerHealth = std::min(playerMaxHealth, playerHealth + 20.0f);
+        playUiSound("round_end");
+    }
+    if (waveChanged && undeadWaveActive_) {
+        undeadWaveIntroTimer_ = std::max(undeadWaveIntroTimer_, 0.0f);
+        playUiSound("round_start");
+    }
+}
+
+void Game::applyUndeadNetworkAction(const UndeadActionPacket& packet) {
+    if (!isUndeadMode() || !undeadIsHost()) return;
+    if (packet.action != UNDEAD_ACTION_DAMAGE) return;
+    if (packet.slot >= MAX_ENEMIES) return;
+    Enemy& enemy = enemies[packet.slot];
+    if (!enemy.active || !enemy.alive) return;
+    const float damage = glm::clamp(packet.damage, 0.0f, 5000.0f);
+    if (damage <= 0.0f) return;
+    undeadApplyingRemoteDamage_ = true;
+    applyEnemyDamage(enemy, damage);
+    undeadApplyingRemoteDamage_ = false;
+}
+
+void Game::applyUndeadNetworkFx(const UndeadFxPacket& packet) {
+    if (!isUndeadMode()) return;
+    for (EnemyProjectile& p : enemyProjectiles) p = EnemyProjectile{};
+    for (UndeadHazard& h : undeadHazards) h = UndeadHazard{};
+
+    const int projectiles = std::min<int>(packet.projectileCount,
+                                           MAX_ENEMY_PROJECTILES);
+    for (int i = 0; i < projectiles; ++i) {
+        const UndeadProjectileNetState& in = packet.projectiles[i];
+        EnemyProjectile& p = enemyProjectiles[i];
+        p.active = true;
+        p.position = glm::vec3(in.x, in.y, in.z);
+        p.velocity = glm::vec3(in.vx, in.vy, in.vz);
+        p.radius = in.radius;
+        p.lifetime = in.lifetime;
+        p.kind = in.kind;
+        p.color = in.kind == 0 ? glm::vec3(0.55f, 0.90f, 0.22f)
+                               : glm::vec3(1.0f, 0.82f, 0.45f);
+    }
+    const int hazards = std::min<int>(packet.hazardCount, MAX_UNDEAD_HAZARDS);
+    for (int i = 0; i < hazards; ++i) {
+        const UndeadHazardNetState& in = packet.hazards[i];
+        UndeadHazard& h = undeadHazards[i];
+        h.active = true;
+        h.position = glm::vec3(in.x, in.y, in.z);
+        h.radius = in.radius;
+        h.remaining = in.remaining;
+        h.dps = in.dps;
+        h.tickTimer = 0.0f;
     }
 }
 
@@ -749,29 +1206,62 @@ void Game::moveUndeadBody(Enemy& enemy, const glm::vec3& step, float deltaTime) 
 float Game::undeadIncomingDamageScale(const Enemy& enemy,
                                       UndeadDamageSource source,
                                       const glm::vec3& incomingDir,
-                                      bool headshot) const {
-    if (!isUndeadMode()) return 1.0f;
+                                      bool headshot,
+                                      const glm::vec3* hitPoint,
+                                      ammo::Type ammoType) {
+    if (!isUndeadMode() && !enemy.undeadActor) return 1.0f;
     const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
                                   ? enemy.undeadKind
                                   : undead::WALKER;
     if (kind == undead::SHIELDER &&
         source != UNDEAD_DMG_EXPLOSION && source != UNDEAD_DMG_FIRE &&
         source != UNDEAD_DMG_OTHER) {
-        // Headshots bypass the shield; a body/limb shot from the front is
-        // absorbed, while flanking shots connect normally.
-        if (!(source == UNDEAD_DMG_BULLET && headshot)) {
-            glm::vec3 dir(incomingDir.x, 0.0f, incomingDir.z);
-            const float len = glm::length(dir);
-            if (len > 0.001f) {
-                dir /= len;
-                const float yawRad = glm::radians(enemy.yaw);
-                const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
-                if (glm::dot(dir, forward) < -0.35f) return 0.0f;
+        // The shield only covers its plate: the top (head/shoulders) and the
+        // part underneath (legs/feet) are always hittable.
+        const float scale = undead::def(kind).scale;
+        if (hitPoint) {
+            const float localY = hitPoint->y - enemy.y;
+            const float shieldBottom = 0.36f * scale;
+            const float shieldTop = 1.74f * scale;
+            if (localY < shieldBottom || localY > shieldTop) return 1.0f;
+        }
+        // Headshots are above the shield plate.
+        if (source == UNDEAD_DMG_BULLET && headshot) return 1.0f;
+
+        glm::vec3 dir(incomingDir.x, 0.0f, incomingDir.z);
+        const float len = glm::length(dir);
+        if (len > 0.001f) {
+            dir /= len;
+            const float yawRad = glm::radians(enemy.yaw);
+            const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+            if (glm::dot(dir, forward) >= -0.35f) return 1.0f;   // flank/rear
+
+            // Front plate: every Shielder has the bulletproof window (15
+            // normal shots, or 1 AP-style round to break it). Until broken the
+            // shield absorbs the hit.
+            if (source == UNDEAD_DMG_BULLET) {
+                if (enemy.shieldWindowHits > 0) {
+                    Enemy& mutableEnemy = const_cast<Enemy&>(enemy);
+                    if (weapon_defs::breaksShieldWindow(static_cast<int>(ammoType))) {
+                        mutableEnemy.shieldWindowHits = 0;
+                    } else {
+                        --mutableEnemy.shieldWindowHits;
+                    }
+                    playSoundEffect("undead_shielder_clang",
+                                    glm::vec3(enemy.x, enemy.y + 1.0f, enemy.z),
+                                    0.58f, 0.94f + random01() * 0.12f);
+                    return 0.0f;
+                }
+                return 1.0f;
             }
+            playSoundEffect("undead_shielder_clang",
+                            glm::vec3(enemy.x, enemy.y + 1.0f, enemy.z),
+                            0.50f, 0.90f + random01() * 0.12f);
+            return 0.0f;   // front melee is stopped by the shield plate
         }
     }
     if (kind == undead::WRAITH && source == UNDEAD_DMG_BULLET) {
-        const bool revealed = enemy.revealBlinkTime >= 0.0f ||
+        const bool revealed = opThermal_ || enemy.revealBlinkTime >= 0.0f ||
                               enemy.forcedRevealTimer > 0.0f;
         const bool burning = enemy.burnTime > 0.0f || enemy.burnDps > 0.0f ||
                              enemy.exposedTimer > 0.0f;
@@ -836,7 +1326,21 @@ void Game::detonateUndeadBlast(const Enemy& source, float radius, float damage,
     if (!isDead && !spectatorMode &&
         distanceToStanceBody(pos, playerPos, camera.Yaw,
                              static_cast<uint8_t>(stance_)) < radius) {
-        damagePlayer(damage * enraged, ammo::FMJ);
+        damagePlayer(damage * enraged, ammo::FMJ, &pos, nullptr, false, false);
+    }
+    if (networkClient && networkClient->isConnected() && undeadIsHost()) {
+        for (const RemotePlayer& remote : remotePlayers) {
+            if (!remote.active || remote.isDead) continue;
+            const float d = distanceToStanceBody(pos, remote.position,
+                                                 remote.yaw, remote.stance);
+            if (d < radius) {
+                const uint16_t packetDamage = static_cast<uint16_t>(
+                    std::min(65535.0f, std::max(1.0f,
+                        std::round(damage * enraged))));
+                networkClient->sendPlayerDamage(remote.id, packetDamage, 5,
+                                                static_cast<uint8_t>(ammo::FMJ));
+            }
+        }
     }
 
     if (hurtUndead) {
@@ -855,9 +1359,7 @@ void Game::detonateUndeadBlast(const Enemy& source, float radius, float damage,
             if (d >= radius) continue;
             const float mult = undeadIncomingDamageScale(
                 other, UNDEAD_DMG_EXPLOSION, glm::vec3(0.0f));
-            other.health -= enemyDamage * mult;
-            other.anim.damage = 1.0f;
-            if (other.health <= 0.0f) killEnemy(other);
+            applyEnemyDamage(other, enemyDamage * mult);
         }
     }
 }
@@ -880,14 +1382,17 @@ bool Game::undeadEnragedByHowler(const Enemy& enemy) const {
 
 void Game::launchCrawlerLeap(Enemy& enemy) {
     const glm::vec3 start(enemy.x, enemy.y, enemy.z);
-    glm::vec3 delta = playerPos - start;
+    glm::vec3 delta = undeadTargetPos_ - start;
     delta.y = 0.0f;
     const float horizontal = glm::length(delta);
     if (horizontal < 0.01f) return;
     const glm::vec3 dir = delta / horizontal;
     const float range = std::min(horizontal, undead::kCrawlerLeapRange);
     glm::vec3 landing = start + dir * range;
-    landing.y = playerPos.y;
+    landing.y = undeadTargetPos_.y;
+    playSoundEffect("undead_crawler_leap",
+                    start + glm::vec3(0.0f, 0.5f, 0.0f), 0.78f,
+                    0.95f + random01() * 0.10f);
     // Do not launch beyond the map floor when the player is below a ledge.
     if (currentMap) {
         float floorY = landing.y;
@@ -896,7 +1401,8 @@ void Game::launchCrawlerLeap(Enemy& enemy) {
             landing.y = floorY + 0.02f;
         }
     }
-    const float flight = glm::clamp(range / 12.0f, 0.35f, 0.95f);
+    // Slower, higher arc than a straight walk so the pounce reads clearly.
+    const float flight = glm::clamp(range / 9.0f, 0.45f, 1.05f);
     constexpr float kGravity = 15.0f;
     glm::vec3 vel = (landing - start) / flight;
     vel.y = (landing.y - start.y + 0.5f * kGravity * flight * flight) / flight;
@@ -923,7 +1429,7 @@ void Game::launchThrownUndead(int throwerIndex, int targetIndex) {
     if (!undead::throwableByThrower(targetKind)) return;
 
     const glm::vec3 start(target.x, target.y, target.z);
-    glm::vec3 delta = playerPos - start;
+    glm::vec3 delta = undeadTargetPos_ - start;
     delta.y = 0.0f;
     const float horizontal = glm::length(delta);
     if (horizontal < 0.01f) return;
@@ -932,7 +1438,7 @@ void Game::launchThrownUndead(int throwerIndex, int targetIndex) {
     glm::vec3 landing = start + dir * range;
     float landingY = start.y;
     if (range >= horizontal - 0.01f) {
-        landingY = playerPos.y;
+        landingY = undeadTargetPos_.y;
     } else if (currentMap) {
         float floorY = start.y;
         if (currentMap->getFloorBelow(glm::vec3(landing.x, start.y + 2.0f,
@@ -957,7 +1463,10 @@ void Game::launchThrownUndead(int throwerIndex, int targetIndex) {
     target.attackCooldown = std::max(target.attackCooldown, 0.5f);
     target.anim.shoot = 1.0f;
     enemies[throwerIndex].anim.shoot = 1.0f;
-    playSoundEffect("jump", start + glm::vec3(0.0f, 0.8f, 0.0f), 0.8f);
+    const Enemy& thrower = enemies[throwerIndex];
+    playSoundEffect("undead_thrower_throw",
+                    glm::vec3(thrower.x, thrower.y + 1.1f, thrower.z),
+                    0.88f, 0.94f + random01() * 0.10f);
 }
 
 void Game::tryNecromancerRaise(Enemy& necromancer) {
@@ -1014,8 +1523,8 @@ void Game::tryNecromancerRaise(Enemy& necromancer) {
     revived.specialTimer = 0.5f;
     revived.fuseTimer = 0.0f;
     revived.sprintTimer = 0.0f;
-    playSoundEffect("enemy_death",
-                    glm::vec3(revived.x, revived.y + 0.8f, revived.z), 0.45f);
+    playSoundEffect("undead_necromancer_raise",
+                    glm::vec3(revived.x, revived.y + 0.8f, revived.z), 0.78f);
 }
 
 void Game::updateUndeadEffects(float deltaTime) {
@@ -1052,7 +1561,7 @@ void Game::updateUndeadEffects(float deltaTime) {
                 p.position, playerPos, camera.Yaw,
                 static_cast<uint8_t>(stance_));
             if (d <= p.radius + 0.15f) {
-                damagePlayer(p.damage, ammo::FMJ);
+                damagePlayer(p.damage, ammo::FMJ, &p.position, &p.position, false);
                 p.active = false;
                 continue;
             }
@@ -1071,7 +1580,8 @@ void Game::updateUndeadEffects(float deltaTime) {
                 const glm::vec3 d = playerPos - h.position;
                 const float horizontal = std::sqrt(d.x * d.x + d.z * d.z);
                 if (horizontal <= h.radius && std::abs(d.y) <= 2.2f) {
-                    damagePlayer(h.dps * 0.5f, ammo::FMJ);
+                    damagePlayer(h.dps * 0.5f, ammo::FMJ, &h.position, nullptr,
+                                 false, false);
                 }
             }
         }
@@ -1080,7 +1590,6 @@ void Game::updateUndeadEffects(float deltaTime) {
 }
 
 void Game::renderUndeadEffects() {
-    if (!isUndeadMode()) return;
     for (const EnemyProjectile& p : enemyProjectiles) {
         if (!p.active) continue;
         glm::mat4 m = glm::translate(glm::mat4(1.0f), p.position);
@@ -1099,6 +1608,8 @@ void Game::renderUndeadEffects() {
 }
 
 void Game::updateUndeadEnemies(float deltaTime) {
+    // Co-op peers mirror host snapshots instead of running a second AI.
+    if (!undeadIsHost()) return;
     ensureUndeadNavigation();
     // Spread A* work: at most two route searches per frame even when many
     // enemies need a fresh path at the same moment.
@@ -1106,6 +1617,10 @@ void Game::updateUndeadEnemies(float deltaTime) {
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         Enemy& enemy = enemies[i];
         if (!enemy.active) continue;
+        // In non-Undead modes this AI only drives enemies explicitly spawned
+        // as undead (e.g. via /undead spawn); legacy practice targets keep the
+        // normal enemy loop.
+        if (!isUndeadMode() && !enemy.undeadActor) continue;
 
         if (!enemy.alive) {
             enemy.anim.death = std::min(1.0f, enemy.anim.death + deltaTime * 4.5f);
@@ -1126,17 +1641,31 @@ void Game::updateUndeadEnemies(float deltaTime) {
         }
         const undead::Kind kind = enemy.undeadKind;
         const undead::Def& def = undead::def(kind);
+        // Host AI hunts the nearest living human: the local player or a co-op
+        // peer's synced body.
+        updateUndeadHuntTarget(enemy);
+        const glm::vec3 targetPos = undeadTargetPos_;
+        // Normal pursuit heads straight for the hunt target; a Thrower with a
+        // throwable ally nearby instead approaches that ally so it can grab
+        // and hurl it.
+        glm::vec3 goalPos = targetPos;
+        const float targetCenterY =
+            undeadTargetIsLocal_ ? currentBodyCenterHeight() : 0.9f;
         const glm::vec3 before(enemy.x, enemy.y, enemy.z);
         glm::vec3 feet(enemy.x, enemy.y, enemy.z);
-        glm::vec3 toPlayer = playerPos - feet;
+        glm::vec3 toPlayer = targetPos - feet;
         toPlayer.y = 0.0f;
         const float dist = glm::length(toPlayer);
-        const bool canHunt = !isDead && !spectatorMode;
 
         if (enemy.attackCooldown > 0.0f) enemy.attackCooldown -= deltaTime;
         if (enemy.specialTimer > 0.0f) enemy.specialTimer -= deltaTime;
         if (enemy.sprintTimer > 0.0f) enemy.sprintTimer -= deltaTime;
         if (enemy.exposedTimer > 0.0f) enemy.exposedTimer -= deltaTime;
+        if (enemy.flashTimer > 0.0f) enemy.flashTimer -= deltaTime;
+        if (enemy.shieldAbilityCooldown > 0.0f)
+            enemy.shieldAbilityCooldown -= deltaTime;
+        const bool canHunt = undeadTargetAlive_ && !matchOver_ &&
+                             enemy.flashTimer <= 0.0f;
         const bool enraged = undeadEnragedByHowler(enemy);
         float speedMult = enraged ? 1.30f : 1.0f;
         const float damageMult = enraged ? 1.25f : 1.0f;
@@ -1168,8 +1697,8 @@ void Game::updateUndeadEnemies(float deltaTime) {
             }
 
             if (canHunt && !enemy.airHitUsed) {
-                const float hd = horizontalDistance(next, playerPos);
-                const float vertical = std::abs(next.y - playerPos.y);
+                const float hd = horizontalDistance(next, targetPos);
+                const float vertical = std::abs(next.y - targetPos.y);
                 const float reach = enemy.thrownAirborne
                                         ? 0.95f * def.scale + 0.35f
                                         : 0.80f * def.scale + 0.35f;
@@ -1178,7 +1707,7 @@ void Game::updateUndeadEnemies(float deltaTime) {
                     float damage = def.damage * undead::damageScale(undeadWave_) *
                                    damageMult;
                     if (enemy.thrownAirborne) damage *= 1.25f;
-                    damagePlayer(damage, ammo::FMJ);
+                    damageUndeadHuntTarget(damage, feet, !enemy.thrownAirborne);
                     enemy.anim.shoot = 1.0f;
                     if (enemy.thrownAirborne) {
                         enemy.airVelocity *= 0.15f;
@@ -1228,12 +1757,13 @@ void Game::updateUndeadEnemies(float deltaTime) {
         bool launchedLeap = false;
         if (canHunt) {
             // Crawler: periodic ballistic pounce up to one grenade range.
+            // Trigger early and even from closer range so the leap is a core
+            // part of its approach instead of being skipped by melee.
             if (kind == undead::CRAWLER && enemy.specialTimer <= 0.0f &&
-                dist > def.attackRange + 0.35f &&
-                dist <= undead::kCrawlerLeapRange &&
-                std::abs(enemy.y - playerPos.y) <= 2.0f) {
+                dist > 0.85f && dist <= undead::kCrawlerLeapRange &&
+                std::abs(enemy.y - targetPos.y) <= 3.5f) {
                 launchCrawlerLeap(enemy);
-                enemy.specialTimer = 2.8f + random01() * 1.4f;
+                enemy.specialTimer = 2.2f + random01() * 1.2f;
                 launchedLeap = true;
             }
 
@@ -1252,16 +1782,18 @@ void Game::updateUndeadEnemies(float deltaTime) {
                     if (!undead::throwableByThrower(ok)) continue;
                     const float d = horizontalDistance(
                         glm::vec3(other.x, other.y, other.z), feet);
-                    if (d < bestDist && std::abs(other.y - enemy.y) < 2.2f) {
+                    if (d < bestDist && std::abs(other.y - enemy.y) < 3.0f) {
                         bestDist = d;
                         best = j;
                     }
                 }
                 if (best >= 0) {
                     launchThrownUndead(i, best);
-                    enemy.specialTimer = 2.4f + random01() * 0.8f;
+                    enemy.specialTimer = 2.2f + random01() * 0.8f;
                 } else {
-                    enemy.specialTimer = 0.8f;
+                    // Retry soon while the movement code below walks toward
+                    // the closest throwable ally.
+                    enemy.specialTimer = 0.35f;
                 }
             }
 
@@ -1275,8 +1807,46 @@ void Game::updateUndeadEnemies(float deltaTime) {
             if (kind == undead::HOWLER && enemy.specialTimer <= 0.0f) {
                 enemy.specialTimer = 4.2f;
                 enemy.anim.shoot = 1.0f;
-                playSoundEffect("enemy_death",
-                                feet + glm::vec3(0.0f, 1.0f, 0.0f), 0.5f);
+                playSoundEffect("undead_howler_howl",
+                                feet + glm::vec3(0.0f, 1.0f, 0.0f), 0.86f,
+                                0.95f + random01() * 0.08f);
+            }
+
+            // Shielder shield features (5% roll each at spawn; the window is
+            // always present).
+            if (kind == undead::SHIELDER && enemy.shieldAbilityCooldown <= 0.0f &&
+                std::abs(enemy.y - targetPos.y) < 2.5f) {
+                if ((enemy.shieldFeatures & weapon_defs::UPG_SHIELD_FLASH) != 0 &&
+                    dist <= 8.0f) {
+                    enemy.shieldAbilityCooldown = 5.0f;
+                    enemy.anim.shoot = 1.0f;
+                    createFlashbangEffect(
+                        feet + glm::vec3(0.0f, 1.05f * def.scale, 0.0f), true);
+                } else if ((enemy.shieldFeatures &
+                            weapon_defs::UPG_SHIELD_SIDEARM) != 0 &&
+                           dist > def.attackRange && dist <= 14.0f) {
+                    enemy.shieldAbilityCooldown = 2.1f;
+                    enemy.anim.shoot = 1.0f;
+                    const glm::vec3 from = feet +
+                        glm::vec3(0.0f, 1.15f * def.scale, 0.0f);
+                    const glm::vec3 target =
+                        targetPos + glm::vec3(0.0f, targetCenterY, 0.0f);
+                    const glm::vec3 delta = target - from;
+                    const float horiz = std::sqrt(delta.x * delta.x +
+                                                  delta.z * delta.z);
+                    const float flight =
+                        glm::clamp(horiz / 20.0f, 0.15f, 0.65f);
+                    constexpr float kGravity = 14.0f;
+                    glm::vec3 vel = delta / flight;
+                    vel.y = (delta.y + 0.5f * kGravity * flight * flight) /
+                            flight;
+                    spawnEnemyProjectile(
+                        from, vel,
+                        std::max(10.0f, def.damage *
+                                            undead::damageScale(undeadWave_) *
+                                            0.85f),
+                        0, glm::vec3(1.0f, 0.86f, 0.34f));
+                }
             }
 
             // Stalker sprint / reveal windows.
@@ -1287,6 +1857,9 @@ void Game::updateUndeadEnemies(float deltaTime) {
                 enemy.forcedRevealTimer = undead::kRevealBlinkDuration;
                 if (enemy.revealBlinkTime < 0.0f) enemy.revealBlinkTime = 0.0f;
                 enemy.revealAnchor = feet;
+                playSoundEffect("undead_stalker_dash",
+                                feet + glm::vec3(0.0f, 0.8f, 0.0f), 0.72f,
+                                0.95f + random01() * 0.10f);
             }
             if (kind == undead::STALKER && enemy.sprintTimer > 0.0f) {
                 speedMult *= 1.35f;
@@ -1295,18 +1868,47 @@ void Game::updateUndeadEnemies(float deltaTime) {
             // Behemoth charge.
             if (kind == undead::BEHEMOTH && enemy.specialTimer <= 0.0f &&
                 dist > def.attackRange && dist <= 16.0f &&
-                std::abs(enemy.y - playerPos.y) < 2.0f) {
+                std::abs(enemy.y - targetPos.y) < 2.0f) {
                 enemy.specialTimer = 6.5f;
                 enemy.sprintTimer = 1.05f;
                 enemy.anim.shoot = 1.0f;
+                playSoundEffect("undead_behemoth_charge",
+                                feet + glm::vec3(0.0f, 1.0f, 0.0f), 0.92f);
             }
             if (kind == undead::BEHEMOTH && enemy.sprintTimer > 0.0f) {
                 speedMult *= 1.90f;
             }
         }
 
+        // A Thrower that has no throwable ally in grabbing range walks toward
+        // the closest one instead of rushing the player alone.
+        if (canHunt && !launchedLeap && kind == undead::THROWER) {
+            int bestAlly = -1;
+            float bestAllyDist = undead::kThrowerThrowRange;
+            for (int j = 0; j < MAX_ENEMIES; ++j) {
+                if (j == i) continue;
+                const Enemy& other = enemies[j];
+                if (!other.active || !other.alive || other.airborne) continue;
+                const undead::Kind ok =
+                    undead::validKind(static_cast<int>(other.undeadKind))
+                        ? other.undeadKind
+                        : undead::WALKER;
+                if (!undead::throwableByThrower(ok)) continue;
+                const float d = horizontalDistance(
+                    glm::vec3(other.x, other.y, other.z), feet);
+                if (d < bestAllyDist && std::abs(other.y - enemy.y) < 4.0f) {
+                    bestAllyDist = d;
+                    bestAlly = j;
+                }
+            }
+            if (bestAlly >= 0) {
+                goalPos = glm::vec3(enemies[bestAlly].x, enemies[bestAlly].y,
+                                    enemies[bestAlly].z);
+            }
+        }
+
         if (canHunt && !launchedLeap) {
-            const float verticalGap = std::abs(enemy.y - playerPos.y);
+            const float verticalGap = std::abs(enemy.y - targetPos.y);
             const bool sameFloor = verticalGap <= kUndeadAttackVerticalReach;
             bool skipMelee = undead::rangedAttacker(kind);
             bool skipMovement = false;
@@ -1320,15 +1922,18 @@ void Game::updateUndeadEnemies(float deltaTime) {
                         const glm::vec3 from(feet.x,
                                              feet.y + 1.15f * def.scale, feet.z);
                         const glm::vec3 target =
-                            playerPos + glm::vec3(0.0f, currentBodyCenterHeight(),
-                                                  0.0f);
+                            targetPos + glm::vec3(0.0f, targetCenterY, 0.0f);
                         glm::vec3 delta = target - from;
+                        playSoundEffect("undead_spitter_spit",
+                                        from + glm::vec3(0.0f, 0.2f, 0.0f),
+                                        0.80f, 0.95f + random01() * 0.10f);
+                        glm::vec3 targetDelta = delta;
                         const float horiz = std::sqrt(delta.x * delta.x +
                                                       delta.z * delta.z);
                         const float flight = glm::clamp(horiz / 16.0f, 0.25f, 0.8f);
                         constexpr float kGravity = 14.0f;
                         glm::vec3 vel = delta / flight;
-                        vel.y = (delta.y + 0.5f * kGravity * flight * flight) /
+                        vel.y = (targetDelta.y + 0.5f * kGravity * flight * flight) /
                                 flight;
                         spawnEnemyProjectile(
                             from, vel,
@@ -1350,11 +1955,16 @@ void Game::updateUndeadEnemies(float deltaTime) {
                     if (enemy.attackCooldown <= 0.0f) {
                         enemy.attackCooldown = def.attackCooldown;
                         enemy.anim.shoot = 1.0f;
-                        damagePlayer(def.damage * undead::damageScale(undeadWave_) *
-                                         damageMult,
-                                     ammo::FMJ);
-                        flashEffectTime = std::max(flashEffectTime, 0.35f);
-                        isFlashed = flashEffectTime > 0.0f;
+                        damageUndeadHuntTarget(
+                            def.damage * undead::damageScale(undeadWave_) *
+                            damageMult, feet, false);
+                        if (undeadTargetIsLocal_) {
+                            flashEffectTime = std::max(flashEffectTime, 0.35f);
+                            isFlashed = flashEffectTime > 0.0f;
+                        }
+                        playSoundEffect("undead_banshee_scream",
+                                        feet + glm::vec3(0.0f, 1.1f, 0.0f),
+                                        0.92f, 0.94f + random01() * 0.08f);
                         for (int j = 0; j < MAX_ENEMIES; ++j) {
                             Enemy& other = enemies[j];
                             if (!other.active || !other.alive) continue;
@@ -1371,9 +1981,6 @@ void Game::updateUndeadEnemies(float deltaTime) {
                                     glm::vec3(other.x, other.y, other.z);
                             }
                         }
-                        playSoundEffect("enemy_death",
-                                        feet + glm::vec3(0.0f, 1.1f, 0.0f),
-                                        0.85f);
                     }
                     skipMovement = true;
                 }
@@ -1382,17 +1989,21 @@ void Game::updateUndeadEnemies(float deltaTime) {
             if (!skipMelee || !skipMovement) {
                 const bool inMelee = !undead::rangedAttacker(kind) &&
                                      dist <= def.attackRange && sameFloor;
-                if (kind == undead::BLOATER) {
-                    if (inMelee && enemy.attackCooldown <= 0.0f) {
+                if (kind == undead::BLOATER && inMelee) {
+                    if (enemy.attackCooldown <= 0.0f) {
                         enemy.attackCooldown = def.attackCooldown;
                         enemy.anim.shoot = 1.0f;
                         enemy.health = 0.0f;
                         killEnemy(enemy);
                     }
-                } else if (kind == undead::SCREAMER) {
+                } else if (kind == undead::SCREAMER &&
+                           (inMelee || enemy.fuseTimer > 0.0f)) {
                     if (inMelee && enemy.fuseTimer <= 0.0f) {
                         enemy.fuseTimer = 0.65f;
                         enemy.anim.shoot = 1.0f;
+                        playSoundEffect("undead_screamer",
+                                        feet + glm::vec3(0.0f, 0.9f, 0.0f),
+                                        0.85f);
                     }
                     if (enemy.fuseTimer > 0.0f) {
                         enemy.fuseTimer -= deltaTime;
@@ -1408,10 +2019,19 @@ void Game::updateUndeadEnemies(float deltaTime) {
                     if (enemy.attackCooldown <= 0.0f) {
                         enemy.attackCooldown = def.attackCooldown;
                         enemy.anim.shoot = 1.0f;
-                        const float damage =
+                        float damage =
                             def.damage * undead::damageScale(undeadWave_) *
                             damageMult;
-                        damagePlayer(damage, ammo::FMJ);
+                        if (kind == undead::SHIELDER &&
+                            (enemy.shieldFeatures &
+                             weapon_defs::UPG_SHIELD_SPIKES) != 0) {
+                            damage = std::max(damage, 50.0f);
+                        }
+                        damageUndeadHuntTarget(damage, feet, true);
+                        playSoundEffect(undeadAttackSound(kind),
+                                        feet + glm::vec3(0.0f, 0.9f, 0.0f),
+                                        def.boss ? 0.85f : 0.68f,
+                                        0.94f + random01() * 0.10f);
                         if (kind == undead::STALKER) {
                             enemy.forcedRevealTimer = std::max(
                                 enemy.forcedRevealTimer,
@@ -1434,21 +2054,24 @@ void Game::updateUndeadEnemies(float deltaTime) {
                         }
                     }
                 } else if (!skipMovement &&
-                           (dist > 0.001f ||
+                           (goalPos != targetPos || dist > 0.001f ||
                             verticalGap > kUndeadAttackVerticalReach)) {
+                    glm::vec3 toGoal = goalPos - feet;
+                    toGoal.y = 0.0f;
+                    const float goalDist = glm::length(toGoal);
                     // Update the geometry-aware path on a timer. A failed
                     // search must also back off (never retry every frame).
                     enemy.navRepathTimer -= deltaTime;
                     const bool hadPath = !enemy.navPath.empty();
                     const bool goalMoved =
                         hadPath &&
-                        horizontalDistance(enemy.navGoal, playerPos) > 1.25f;
+                        horizontalDistance(enemy.navGoal, goalPos) > 1.25f;
                     if ((enemy.navRepathTimer <= 0.0f || goalMoved) &&
                         undeadPathBudget_ > 0) {
                         --undeadPathBudget_;
-                        enemy.navGoal = playerPos;
+                        enemy.navGoal = goalPos;
                         std::vector<glm::vec3> path;
-                        if (findUndeadPath(feet, playerPos, path)) {
+                        if (findUndeadPath(feet, goalPos, path)) {
                             enemy.navPath = std::move(path);
                             enemy.navIndex = 0;
                             enemy.navRepathTimer = 0.90f + random01() * 0.45f;
@@ -1494,14 +2117,14 @@ void Game::updateUndeadEnemies(float deltaTime) {
                             enemy.navIndex = 0;
                         }
                     }
-                    if (!followingPath && dist > 0.001f) {
+                    if (!followingPath && goalDist > 0.001f) {
                         enemy.wanderTimer -= deltaTime;
                         if (enemy.wanderTimer <= 0.0f) {
                             enemy.wanderTimer = 0.9f + random01() * 1.4f;
                             enemy.wanderSide =
                                 random01() < 0.5f ? -1.0f : 1.0f;
                         }
-                        const glm::vec3 direct = toPlayer / dist;
+                        const glm::vec3 direct = toGoal / goalDist;
                         const glm::vec3 side(-direct.z, 0.0f, direct.x);
                         moveDir = glm::normalize(
                             direct + side * (0.55f * enemy.wanderSide));
@@ -1611,15 +2234,15 @@ void Game::updateUndeadEnemies(float deltaTime) {
         if (!enemy.active || !enemy.alive) continue;
 
         if (canHunt) {
-            // Face / aim at the player from the updated position.
-            glm::vec3 aim = playerPos - glm::vec3(enemy.x, enemy.y, enemy.z);
+            // Face / aim at the hunt target from the updated position.
+            glm::vec3 aim = targetPos - glm::vec3(enemy.x, enemy.y, enemy.z);
             aim.y = 0.0f;
             const float aimDist = glm::length(aim);
             if (aimDist > 0.001f) {
                 const float yawRad = std::atan2(aim.z, aim.x);
                 enemy.yaw = glm::degrees(yawRad);
                 const float eyeY = enemy.y + 1.25f * def.scale;
-                const float targetY = playerPos.y + currentBodyCenterHeight();
+                const float targetY = targetPos.y + targetCenterY;
                 const float lookY = targetY - eyeY;
                 enemy.pitch = glm::degrees(std::atan2(lookY, aimDist));
             }
@@ -1660,12 +2283,13 @@ bool Game::canOrderSupplyItem(economy::Item item) const {
         case economy::ITEM_PRIMARY_RPG:         return !hasPrimaryRpg_;
         case economy::ITEM_PRIMARY_GATLING:     return !hasPrimaryGatling_;
         case economy::ITEM_PRIMARY_FLAMETHROWER:return !hasPrimaryFlamethrower_;
-        case economy::ITEM_SIDEARM_PISTOL:      return false;  // always owned
+        case economy::ITEM_SIDEARM_PISTOL:      return hasProPistol_;  // swap back
         case economy::ITEM_SIDEARM_PRO_PISTOL:  return !hasProPistol_;
         case economy::ITEM_MELEE_KNIFE:         return meleeWeapon_ != KNIFE;
         case economy::ITEM_MELEE_AXE:           return meleeWeapon_ != BATTLE_AXE;
         case economy::ITEM_MELEE_MACE:          return meleeWeapon_ != MACE;
         case economy::ITEM_MELEE_LUNGE:         return meleeWeapon_ != LUNGE_MINE;
+        case economy::ITEM_MELEE_SHIELD:        return meleeWeapon_ != SHIELD;
         case economy::ITEM_HE_GRENADE:
             return !hasHEGrenade_ && grenadeTypes < roleGrenadeTypeLimit();
         case economy::ITEM_FLASHBANG:
@@ -1741,6 +2365,10 @@ bool Game::queueSupplyDrop(SupplyDrop drop) {
     supplyPlane_.velocity = dir * 22.0f;
     supplyPlane_.life = 3.3f;
 
+    undeadOrderFlash_ = 1.0f;
+    playUiSound("supply_radio");
+    playSoundEffect("supply_plane", supplyPlane_.position, 0.9f);
+
     std::cout << "[Undead] Supply drop inbound at (" << landing.x << ", "
               << landing.y << ", " << landing.z << ")" << std::endl;
     return true;
@@ -1757,6 +2385,9 @@ void Game::updateSupplyDrops(float deltaTime) {
         if (!drop.active) continue;
 
         if (drop.landed) {
+            // Landed crates stay on the floor waiting for the player to walk
+            // up and open them (E); after opening they linger briefly as an
+            // opened prop before despawning.
             drop.life -= deltaTime;
             if (drop.life <= 0.0f) drop.active = false;
             continue;
@@ -1786,30 +2417,68 @@ void Game::updateSupplyDrops(float deltaTime) {
             drop.position.y = floorY + kCrateHalfHeight;
             drop.velocity = glm::vec3(0.0f);
             drop.landed = true;
-            drop.life = 1.4f;
-            if (!drop.delivered) {
-                bool applied = false;
-                switch (drop.payload) {
-                    case SupplyDrop::PAYLOAD_ITEM:
-                        applied = applyBuyItem(drop.item, true);
-                        break;
-                    case SupplyDrop::PAYLOAD_UPGRADE:
-                        applied = applyWeaponUpgrade(drop.weapon, drop.upgrade, true);
-                        break;
-                    case SupplyDrop::PAYLOAD_AMMO:
-                        applied = applyAmmoPurchase(drop.weapon, drop.item, true);
-                        break;
-                }
-                drop.delivered = true;
-                if (applied) {
-                    playUiSound("pickup");
-                } else {
-                    std::cout << "[Undead] Supply crate payload could not be applied"
-                              << std::endl;
-                }
-            }
+            drop.life = kSupplyCrateIdleSeconds;
+            playSoundEffect("land", drop.position, 0.8f);
+            std::cout << "[Undead] Supply crate landed at ("
+                      << drop.position.x << ", " << drop.position.y << ", "
+                      << drop.position.z << ") - open it with E" << std::endl;
         }
     }
+}
+
+bool Game::hasNearbySupplyCrate() const {
+    if (!isUndeadMode()) return false;
+    for (const SupplyDrop& drop : supplyDrops) {
+        if (!drop.active || !drop.landed || drop.delivered) continue;
+        const float dx = drop.position.x - playerPos.x;
+        const float dz = drop.position.z - playerPos.z;
+        if (dx * dx + dz * dz <= kSupplyCrateInteractRange * kSupplyCrateInteractRange &&
+            std::abs(drop.position.y - playerPos.y) <= 2.5f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Game::openNearbySupplyCrate() {
+    if (!isUndeadMode()) return false;
+    SupplyDrop* best = nullptr;
+    float bestDist = kSupplyCrateInteractRange;
+    for (SupplyDrop& drop : supplyDrops) {
+        if (!drop.active || !drop.landed || drop.delivered) continue;
+        const float dx = drop.position.x - playerPos.x;
+        const float dz = drop.position.z - playerPos.z;
+        const float dist = std::sqrt(dx * dx + dz * dz);
+        if (dist > bestDist || std::abs(drop.position.y - playerPos.y) > 2.5f) continue;
+        bestDist = dist;
+        best = &drop;
+    }
+    if (!best) return false;
+
+    bool applied = false;
+    switch (best->payload) {
+        case SupplyDrop::PAYLOAD_ITEM:
+            applied = applyBuyItem(best->item, true);
+            break;
+        case SupplyDrop::PAYLOAD_UPGRADE:
+            applied = applyWeaponUpgrade(best->weapon, best->upgrade, true);
+            break;
+        case SupplyDrop::PAYLOAD_AMMO:
+            applied = applyAmmoPurchase(best->weapon, best->item, true);
+            break;
+    }
+    best->delivered = true;
+    best->life = kSupplyCrateOpenFadeSeconds;
+    if (applied) {
+        playUiSound("pickup");
+        playSoundEffect("supply_open", best->position, 0.85f);
+        std::cout << "[Undead] Supply crate opened" << std::endl;
+    } else {
+        playUiSound("ui_select");
+        std::cout << "[Undead] Supply crate payload could not be applied"
+                  << std::endl;
+    }
+    return true;
 }
 
 void Game::renderSupplyDrops() {
@@ -1850,6 +2519,15 @@ void Game::renderSupplyDrops() {
         box(glm::vec3(0.0f), glm::vec3(0.72f, 0.62f, 0.72f), wood);
         box(glm::vec3(0.0f), glm::vec3(0.78f, 0.12f, 0.10f), strap);
         box(glm::vec3(0.0f), glm::vec3(0.10f, 0.12f, 0.78f), strap);
+
+        if (drop.landed && !drop.delivered) {
+            // Unopened landed crate: bright marker so it is easy to find and
+            // reads as interactive from a distance.
+            box(glm::vec3(0.0f, 0.28f, 0.0f), glm::vec3(0.18f, 0.16f, 0.18f),
+                glm::vec3(0.95f, 0.78f, 0.20f));
+            box(glm::vec3(0.30f, 0.02f, 0.30f), glm::vec3(0.07f, 0.50f, 0.07f),
+                glm::vec3(0.45f, 0.90f, 0.42f));
+        }
 
         if (!drop.landed) {
             // Canopy above the crate and four simple suspension lines.

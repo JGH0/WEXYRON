@@ -40,14 +40,21 @@ Undead mode,
     New models for different types of Undead (also bosses)
     Weapons are pickupable and dropable as well as ammonition
     Preetier shop menu
-  Status: first playable single-player slice implemented — selectable UNDEAD mode
-  with wave survival, starter pistol + knife loadout, paid eliminations and wave
-  clear rewards, Walker / Runner / Brute / Overlord boss enemy types (scaled by
-  wave), map-collision chase + melee AI, and a cargo-plane supply shop where
-  purchases land as parachute crates with linear-drag physics before granting
-  the item. Still to do: co-op/network sync, bespoke undead/boss models (reuses
-  the tinted/scaled humanoid for now), dedicated undead audio, dropped ammo
-  pickups, and the full shop UI polish.
+  Status: implemented — selectable UNDEAD mode with wave survival, starter
+  pistol + knife loadout, paid eliminations and wave clear rewards, 19 undead
+  types including bosses (scaled by wave), geometry-aware chase + special AI,
+  and a cargo-plane supply shop where purchases land as parachute crates with
+  linear-drag physics and must be opened on the ground with E before granting
+  the item. The inventory holds one primary, one sidearm, one melee weapon and
+  at most two distinct grenade types; replacing a full slot drops the previous
+  weapon as a pickup instead of duplicating it. Co-op / network sync is live
+  (the lowest-id human hosts waves/enemies and streams snapshots through the
+  server; peers send hits back and resolve shared enemy projectiles/hazards).
+  Every undead archetype has a bespoke baked glTF model, dedicated synthesized
+  undead voices / boss roars / specials / cargo-plane and pickup audio, dropped
+  ammo pickups from kills and weapon drops (E to collect), and a full supply
+  shop UI with dispatch manifest, inbound crate progress, selected-order detail
+  card and pending-order states.
 Role based modes:
   All pvp modes will have the option so that the player can chose a role they want to have (simular to valorant with there agents but very different)
   Status: the baseline is implemented — a timed pre-round class board, one unique

@@ -362,16 +362,15 @@ int main() {
         CHECK(!game.debugWeaponOwnedForTest(10));  // RPG replaced
         CHECK(!game.debugWeaponOwnedForTest(11));  // gatling replaced
 
-        // The pro pistol is a sidearm: buying it equips it, and the sidearm
-        // key toggles between it and the always-owned starter pistol.
+        // The pro pistol replaces the starter pistol in the single sidearm
+        // slot; both are never carried at the same time.
         CHECK(!game.debugWeaponOwnedForTest(9));
         game.debugBuyItemForTest(economy::ITEM_SIDEARM_PRO_PISTOL);
         CHECK(game.debugWeaponOwnedForTest(9));
+        CHECK(!game.debugWeaponOwnedForTest(0));
         CHECK(game.debugWeaponForTest() == 9);
         game.debugSelectWeaponSlotForTest(1);
-        CHECK(game.debugWeaponForTest() == 0);   // back to the starter pistol
-        game.debugSelectWeaponSlotForTest(1);
-        CHECK(game.debugWeaponForTest() == 9);   // and the pro pistol again
+        CHECK(game.debugWeaponForTest() == 9);
 
         // The melee slot holds exactly one weapon: the knife by default, and a
         // bought weapon replaces it. Each is a separate shop item.

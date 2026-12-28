@@ -287,6 +287,28 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         applyRemoteRolePick(packet.playerId, packet.role);
     };
 
+    networkClient->onUndeadState = [this](const UndeadStatePacket& packet) {
+        if (!isUndeadMode() || !networkClient) return;
+        if (packet.hostId == networkClient->getClientId()) return;
+        if (mapLoader_.isLoading()) return;
+        // Ignore stale snapshots if we have become the new host.
+        if (undeadIsHost()) return;
+        applyUndeadNetworkState(packet);
+    };
+
+    networkClient->onUndeadAction = [this](const UndeadActionPacket& packet) {
+        if (!isUndeadMode() || !undeadIsHost()) return;
+        if (mapLoader_.isLoading()) return;
+        applyUndeadNetworkAction(packet);
+    };
+
+    networkClient->onUndeadFx = [this](const UndeadFxPacket& packet) {
+        if (!isUndeadMode() || !networkClient) return;
+        if (packet.hostId == networkClient->getClientId()) return;
+        if (mapLoader_.isLoading() || undeadIsHost()) return;
+        applyUndeadNetworkFx(packet);
+    };
+
     networkClient->onEconomyState = [this](const EconomyStatePacket& packet) {
         // Economic packets own money/loadout; free-mode packets still sync the
         // free armor the server accepted (all weapons stay free there).
@@ -309,8 +331,11 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             const bool hadProPistol = hasProPistol_;
             hasProPistol_ = packet.sidearm == 1;
             // A freshly accepted pro-pistol purchase equips it, like the
-            // offline buy path does.
+            // offline buy path does; losing it falls back to the starter.
             if (!hadProPistol && hasProPistol_) switchWeapon(PRO_PISTOL);
+            else if (hadProPistol && !hasProPistol_ && currentWeapon == PRO_PISTOL) {
+                equipFallbackSidearm();
+            }
             hasHEGrenade_ = (packet.grenades & 1u) != 0;
             hasFlashbang_ = (packet.grenades & 2u) != 0;
             hasAPMine_ = (packet.grenades & 4u) != 0;
@@ -320,6 +345,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                 case economy::MELEE_AXE:   meleeWeapon_ = BATTLE_AXE; break;
                 case economy::MELEE_MACE:  meleeWeapon_ = MACE; break;
                 case economy::MELEE_LUNGE: meleeWeapon_ = LUNGE_MINE; break;
+                case economy::MELEE_SHIELD: meleeWeapon_ = SHIELD; break;
                 default:                   meleeWeapon_ = KNIFE; break;
             }
             // Newly bought grenades are refilled to the max pieces for that
@@ -365,10 +391,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         }
         applyWeaponAmmo();
         applyWeaponUpgrades();
-        if (!weaponOwned(currentWeapon)) {
-            currentWeapon = PISTOL;
-            currentWeaponInstance = pistol;
-        }
+        if (!weaponOwned(currentWeapon)) equipFallbackSidearm();
         if (gameState == BUY_MENU) buildBuyMenuEntries();
     };
 

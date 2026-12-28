@@ -466,6 +466,7 @@ int main(int argc, char* argv[]) {
                 (w == 6 && player->melee != economy::MELEE_AXE) ||
                 (w == 7 && player->melee != economy::MELEE_MACE) ||
                 (w == 8 && player->melee != economy::MELEE_LUNGE) ||
+                (w == 15 && player->melee != economy::MELEE_SHIELD) ||
                 (w == 5 && player->melee != economy::MELEE_KNIFE) ||
                 (w == 9 && player->sidearm != 1) ||
                 (w == 10 && player->primary != 3) ||
@@ -830,7 +831,7 @@ int main(int argc, char* argv[]) {
                     player->ammo[i] = static_cast<uint8_t>(
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
-                for (uint8_t& mask : player->upgrades) mask = 0;
+                for (uint16_t& mask : player->upgrades) mask = 0;
             } else if (player->diedThisRound) {
                 // Died last round: next round starts with only the pistol and
                 // knife. Money and the loss bonus persist.
@@ -851,7 +852,7 @@ int main(int argc, char* argv[]) {
                     player->ammo[i] = static_cast<uint8_t>(
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
-                for (uint8_t& mask : player->upgrades) mask = 0;
+                for (uint16_t& mask : player->upgrades) mask = 0;
             }
             // A survivor keeps the current loadout (primary, grenades, armor,
             // kit); only the next round consumes the death flag.
@@ -910,13 +911,14 @@ int main(int argc, char* argv[]) {
                 case 10: return player->primary == 3;      // RPG
                 case 11: return player->primary == 4;      // gatling
                 case 14: return player->primary == 5;      // flamethrower
+                case 15: return player->melee == economy::MELEE_SHIELD;
                 default: return false;
             }
         };
 
         if (isUpgrade) {
             const int weapon = request.item & 0x3fu;
-            const uint8_t upgrade = request.upgrade;
+            const uint16_t upgrade = request.upgrade;
             if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return;
             if ((weapon_defs::upgradeMaskForWeapon(weapon) & upgrade) == 0) return;
             if (!weapon_defs::allowedInMode(weapon, player->gameMode)) return;
@@ -997,6 +999,9 @@ int main(int argc, char* argv[]) {
                     refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_MELEE_LUNGE:
                     if (player->melee != economy::MELEE_LUNGE) return;
+                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                case economy::ITEM_MELEE_SHIELD:
+                    if (player->melee != economy::MELEE_SHIELD) return;
                     refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_HE_GRENADE:
                     if (!player->hasHEGrenade) return;
@@ -1114,6 +1119,10 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_MELEE_LUNGE:
                 if (economic && player->melee == economy::MELEE_LUNGE) return;
                 player->melee = economy::MELEE_LUNGE;
+                break;
+            case economy::ITEM_MELEE_SHIELD:
+                if (economic && player->melee == economy::MELEE_SHIELD) return;
+                player->melee = economy::MELEE_SHIELD;
                 break;
             default:
                 return;
@@ -1234,8 +1243,12 @@ int main(int argc, char* argv[]) {
         // the setup they were looking at. Fresh-match packets still carry the
         // authoritative values used when the map starts.
         if (setup.inLobby != 0 || setup.freshMatch != 0) {
-            botManager.applyTeamSetup(server, setup.botsTeamA, setup.botsTeamB,
-                                      std::min(setup.botAccuracy / 100.0f, botAccuracy));
+            const bool undeadMode = setup.gameMode == 3;
+            botManager.applyTeamSetup(
+                server,
+                undeadMode ? 0 : static_cast<int>(setup.botsTeamA),
+                undeadMode ? 0 : static_cast<int>(setup.botsTeamB),
+                std::min(setup.botAccuracy / 100.0f, botAccuracy));
         }
         // Echo the new team back to the client (and the other players on the
         // map): PlayerState is where the client learns its authoritative team.

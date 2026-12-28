@@ -29,7 +29,8 @@ public:
         GATLING_GUN,     ///< primary: rapid-fire minigun
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
         SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
-        FLAMETHROWER     ///< primary: continuous burning fuel jet
+        FLAMETHROWER,    ///< primary: continuous burning fuel jet
+        SHIELD           ///< melee slot: riot shield with viewport + upgrades
     };
 
     /// Weapon categories. The player carries at most one PRIMARY, one SIDEARM,
@@ -52,7 +53,8 @@ public:
             case KNIFE:
             case BATTLE_AXE:
             case MACE:
-            case LUNGE_MINE:   return SLOT_MELEE;
+            case LUNGE_MINE:
+            case SHIELD:       return SLOT_MELEE;
             case GRENADE:
             case FLASHBANG:
             case AP_MINE:
@@ -85,7 +87,7 @@ protected:
     /// field only so every weapon has the same interface.
     ammo::Type ammoType = ammo::FMJ;
     /// Bought upgrades for this weapon (weapon_defs::Upgrade bitmask).
-    uint8_t upgrades = weapon_defs::UPG_NONE;
+    uint16_t upgrades = weapon_defs::UPG_NONE;
     /// Rounds in the magazine (0 for melee/throwables: `ammo` is the count).
     int magazine = 0;
     /// Spare rounds carried outside the magazine.
@@ -166,13 +168,13 @@ public:
     int reserveCapacity() const {
         return magazine > 0 ? magazine * 3 : 0;
     }
-    bool hasUpgrade(uint8_t upgrade) const { return (upgrades & upgrade) != 0; }
-    void setUpgrades(uint8_t mask) {
+    bool hasUpgrade(uint16_t upgrade) const { return (upgrades & upgrade) != 0; }
+    void setUpgrades(uint16_t mask) {
         upgrades = mask;
         if (ammo > capacity()) ammo = capacity();
         if (reserveAmmo > reserveCapacity()) reserveAmmo = reserveCapacity();
     }
-    uint8_t getUpgrades() const { return upgrades; }
+    uint16_t getUpgrades() const { return upgrades; }
     /// Recoil control shortens the follow-up delay.
     float cooldownScale() const {
         return hasUpgrade(weapon_defs::UPG_RECOIL) ? 0.8f : 1.0f;
@@ -198,6 +200,23 @@ public:
     /// Replace the current count (buying / resetting an owned grenade).
     void setAmmo(int count) {
         ammo = std::max(0, std::min(count, capacity()));
+    }
+    /// Add spare rounds / fuel / charges from a dropped ammo pickup.
+    /// Returns how many units were actually taken (0 when already full).
+    int addReserveAmmo(int rounds) {
+        if (rounds <= 0) return 0;
+        if (isFirearm() && magazine > 0) {
+            const int before = reserveAmmo;
+            reserveAmmo = std::min(reserveCapacity(), reserveAmmo + rounds);
+            return reserveAmmo - before;
+        }
+        const int before = ammo;
+        ammo = std::min(capacity(), ammo + rounds);
+        return ammo - before;
+    }
+    /// Test helper: set spare rounds directly (clamped to capacity).
+    void setReserveAmmoForTest(int reserve) {
+        reserveAmmo = std::max(0, std::min(reserve, reserveCapacity()));
     }
     /// Force at least `seconds` of cycling before the next shot (bolt rack).
     void startCycle(float seconds) {
@@ -328,6 +347,26 @@ public:
 class LungeMine : public Weapon {
 public:
     LungeMine();
+    bool canShoot() const override;
+    void shoot(Game* game) override;
+    void altAttack(Game* game) override;
+};
+
+/// Riot shield (melee slot).
+///
+/// Without upgrades, left click kicks/strikes with the shield (15 damage, or
+/// 50 with spikes) and right click performs an alternate bash. The Sidearm
+/// Carrier upgrade makes left click fire the carried sidearm instead (falling
+/// back to a bash only when the sidearm is completely out of ammunition). The
+/// Flash Stripes upgrade makes right click trigger the flash instead of a
+/// bash. Protection (including the bullet-resistant window) is resolved by
+/// Game when the player is hit or fires.
+class RiotShield : public Weapon {
+public:
+    static constexpr float kKickCooldown = 0.75f;
+    static constexpr float kFlashCooldown = 4.0f;
+
+    RiotShield();
     bool canShoot() const override;
     void shoot(Game* game) override;
     void altAttack(Game* game) override;

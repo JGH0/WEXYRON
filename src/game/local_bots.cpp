@@ -187,7 +187,10 @@ void LocalBotHost::tick(float deltaTime, const glm::vec3& playerFeet, int player
             if (action.damage == 0 || action.victimId == 0) continue;
 
             if (action.victimId == kLocalPlayerId) {
-                if (damagePlayer) damagePlayer(static_cast<float>(action.damage));
+                if (damagePlayer) {
+                    damagePlayer(static_cast<float>(action.damage), action.origin,
+                                 action.projectileType);
+                }
                 continue;
             }
 

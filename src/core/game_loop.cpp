@@ -9,6 +9,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 void Game::update(float deltaTime) {
+    if (consoleMessageTimer_ > 0.0f) {
+        consoleMessageTimer_ = std::max(0.0f, consoleMessageTimer_ - deltaTime);
+    }
+
     // Discord Rich Presence: dispatch callbacks and publish the current
     // menu / match / editor state. No-op while Discord is closed.
     discord_presence::poll();
@@ -121,6 +125,17 @@ void Game::update(float deltaTime) {
         if (currentWeaponInstance) {
             currentWeaponInstance->updateCooldown(deltaTime);
         }
+        // A shield-carried sidearm keeps ticking while the shield is equipped.
+        if (shieldProtectionActive() && (currentWeapon == SHIELD ||
+            currentWeapon == PISTOL || currentWeapon == PRO_PISTOL)) {
+            if (Weapon* side = shieldSidearm()) side->updateCooldown(deltaTime);
+        }
+        if (shieldFlashCooldown_ > 0.0f)
+            shieldFlashCooldown_ = std::max(0.0f, shieldFlashCooldown_ - deltaTime);
+        if (shieldFlashAnim_ > 0.0f)
+            shieldFlashAnim_ = std::max(0.0f, shieldFlashAnim_ - deltaTime * 3.0f);
+        if (shieldBlockFlash_ > 0.0f)
+            shieldBlockFlash_ = std::max(0.0f, shieldBlockFlash_ - deltaTime * 4.0f);
         // Gatling barrels spin while the trigger is held OR the player holds
         // the scope/right-mouse binding to pre-spin the barrels so shots come
         // out faster (a "spin-up before firing" feel). They wind down after.
@@ -162,8 +177,9 @@ void Game::update(float deltaTime) {
         // Placed anti-personnel mines: arm delay + proximity trigger.
         updatePlacedMines(deltaTime);
 
-        // Dropped weapons: age them out and let them rest on the ground.
+        // Dropped weapons / ammo boxes: age them out and let them rest.
         updateDroppedWeapons(deltaTime);
+        updateDroppedAmmo(deltaTime);
 
         // Optional rigid-body sandbox (F8). It runs after the player so the
         // static map colliders and the prop scene see the same frame time.
@@ -223,8 +239,9 @@ void Game::update(float deltaTime) {
         const bool roundFrozen =
             matchOver_ || (roundEndTimer > 0.0f && currentGameMode == BOMB_DEFUSAL);
         const bool interacting = isPlanting || isDefusing;
+        const bool controlsOpen = !consoleOpen_;
         float moveX = 0.0f, moveZ = 0.0f;
-        if (alive && !interacting && !isRoundFrozen()) {
+        if (alive && controlsOpen && !interacting && !isRoundFrozen()) {
             if (keyDown(keyBindings.forward)) {
                 moveX += cos(glm::radians(camera.Yaw));
                 moveZ += sin(glm::radians(camera.Yaw));
@@ -243,11 +260,11 @@ void Game::update(float deltaTime) {
             }
         }
 
-        const bool jump  = alive && !interacting && !isRoundFrozen() &&
+        const bool jump  = alive && controlsOpen && !interacting && !isRoundFrozen() &&
                            keyDown(keyBindings.jump);
         const bool buyPhaseBlocksShooting = isEconomyMode() && canOpenBuyMenu();
-        const bool shoot = alive && !roundFrozen && !isRoundFrozen() && !interacting &&
-                           !buyPhaseBlocksShooting &&
+        const bool shoot = alive && controlsOpen && !roundFrozen && !isRoundFrozen() &&
+                           !interacting && !buyPhaseBlocksShooting &&
                            bindingDown(gameSettings_.bindShoot);
 
         // Send eye-level position for projectile spawning (playerPos + eye height)
@@ -424,8 +441,9 @@ void Game::render() {
         // Placed AP mines lying on the ground.
         renderPlacedMines();
 
-        // Dropped weapons lying on the ground.
+        // Dropped weapons / ammo boxes lying on the ground.
         renderDroppedWeapons();
+        renderDroppedAmmo();
 
         // Undead cargo crates / parachutes / plane fly-by.
         renderSupplyDrops();
@@ -571,6 +589,10 @@ void Game::render() {
 
     } else if (gameState == MAP_EDITOR) {
         renderEditor();
+    }
+
+    if (consoleOpen_ || consoleMessageTimer_ > 0.0f) {
+        renderConsoleOverlay();
     }
 
     // Flush all queued geometry as a handful of instanced draw calls, then

@@ -80,7 +80,7 @@ const char* undeadShortDescription(undead::Kind kind) {
         case undead::STALKER:
             return "Fast flanker. Reveals briefly when sprinting or attacking.";
         case undead::SHIELDER:
-            return "Front shield blocks body shots. Flank it or aim for the head.";
+            return "Shield blocks front shots; hit above/below it or break its window.";
         case undead::HOWLER:
             return "Screams to enrage nearby undead.";
         case undead::WRAITH:
@@ -274,7 +274,7 @@ void drawUndeadPortrait(Renderer& renderer, float cx, float cy,
 } // namespace
 
 void Game::drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
-                              uint8_t upgrades, ammo::Type ammoType,
+                              uint16_t upgrades, ammo::Type ammoType,
                               float drop, bool viewmodel) {
     MagazineLook look;
     if (!weaponMagazineLook(weaponId, look)) return;
@@ -401,26 +401,64 @@ void Game::renderEnemies() {
                                       ? enemies[i].undeadKind
                                       : undead::WALKER;
         const undead::Def& enemyDef = undead::def(kind);
+        const bool undeadEnemy = undeadMode || enemies[i].undeadActor;
         // Practice targets use the same blocky body as remote players.
         // Their health is 50; undead use their own type's max health.
         const float maxHealth = std::max(1.0f, enemies[i].maxHealth);
         const float healthPct = enemies[i].alive
                                     ? glm::clamp(enemies[i].health / maxHealth, 0.0f, 1.0f)
                                     : 0.0f;
-        const glm::vec3 bodyColor = undeadMode
+        const glm::vec3 bodyColor = undeadEnemy
                                         ? glm::vec3(enemyDef.r, enemyDef.g, enemyDef.b)
                                         : glm::vec3(0.95f, 0.18f, 0.15f);
         glm::mat4 enemyRoot =
             humanoid::rootTransform(glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
                                     enemies[i].yaw);
-        if (undeadMode) {
+        if (undeadEnemy) {
             enemyRoot = enemyRoot *
                         glm::scale(glm::mat4(1.0f), glm::vec3(enemyDef.scale));
         }
-        if (undeadMode) {
-            // Undead use the shared procedural base rig + per-kind layer stack
-            // so every archetype stays visually related and edits to the base
-            // body/limbs carry to all of them (and to future skins/clothes).
+        if (undeadEnemy && kind >= 0 && kind < undead::KIND_COUNT &&
+            undeadModels_[kind] && undeadModels_[kind]->isLoaded()) {
+            // Bespoke per-archetype glTF silhouette, animated procedurally:
+            // gait bob, attack lunge and the collapse-on-death fall.
+            GltfInstance& instance = undeadModelAnims_[i];
+            if (undeadModelAnimKind_[i] != static_cast<int>(kind) ||
+                !instance.valid()) {
+                instance.init(undeadModels_[kind].get());
+                undeadModelAnimKind_[i] = static_cast<int>(kind);
+            }
+            instance.clearNodeOverrides();
+            instance.setPose(-1, 0.0f, 0.0f);
+            instance.update();
+
+            glm::mat4 model = enemyRoot;
+            const float death = glm::clamp(enemies[i].anim.death, 0.0f, 1.0f);
+            if (death > 0.0f) {
+                const float fall = death * (2.0f - death);
+                model = glm::rotate(model, glm::radians(-82.0f * fall),
+                                    glm::vec3(1.0f, 0.0f, 0.0f));
+                model[3].y += 0.10f * fall * enemyDef.scale;
+            } else {
+                const float speed = std::sqrt(enemies[i].anim.vx *
+                                                  enemies[i].anim.vx +
+                                              enemies[i].anim.vz *
+                                                  enemies[i].anim.vz);
+                const float bob = std::sin(enemies[i].anim.walkPhase) *
+                                  0.035f * enemies[i].anim.walkBlend;
+                model = glm::translate(model, glm::vec3(0.0f, bob, 0.0f));
+                const float lean = undead::look(kind).hunchDeg * 0.45f +
+                                   enemies[i].anim.shoot * 8.0f -
+                                   enemies[i].anim.damage * 7.0f;
+                model = glm::rotate(model, glm::radians(-lean),
+                                    glm::vec3(1.0f, 0.0f, 0.0f));
+                (void)speed;
+            }
+            renderer.submitModel(undeadModels_[kind].get(), &instance, model,
+                                 glm::vec3(1.0f));
+        } else if (undeadEnemy) {
+            // Fallback if bespoke assets are missing: shared procedural rig +
+            // per-kind layer stack.
             humanoid::render(renderer,
                              glm::vec3(enemies[i].x, enemies[i].y, enemies[i].z),
                              enemies[i].yaw,
@@ -442,7 +480,7 @@ void Game::renderEnemies() {
                              enemies[i].yaw,
                              bodyColor,
                              healthPct, enemies[i].anim, 0.0f,
-                             enemies[i].alive && !undeadMode);
+                             enemies[i].alive && !undeadEnemy);
         }
     }
 }
@@ -455,7 +493,7 @@ void Game::renderUndeadReveals(const glm::mat4& view,
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         const Enemy& enemy = enemies[i];
         if (enemy.active && enemy.alive &&
-            undead::revealVisible(enemy.revealBlinkTime)) {
+            (opThermal_ || undead::revealVisible(enemy.revealBlinkTime))) {
             anyVisible = true;
             break;
         }
@@ -488,7 +526,7 @@ void Game::renderUndeadReveals(const glm::mat4& view,
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         const Enemy& enemy = enemies[i];
         if (!enemy.active || !enemy.alive) continue;
-        if (!undead::revealVisible(enemy.revealBlinkTime)) continue;
+        if (!opThermal_ && !undead::revealVisible(enemy.revealBlinkTime)) continue;
 
         const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
                                       ? enemy.undeadKind
@@ -868,15 +906,42 @@ void Game::renderGameHUD() {
                                  bottom - 22.0f, hintScale, kGold);
     }
 
+    // Nearby supply crate / dropped ammo prompt (E). Kept above the buy
+    // prompt row so both can be visible while the shop window is open.
+    if (hasNearbySupplyCrate()) {
+        const std::string crateHint = "E  OPEN SUPPLY CRATE";
+        const float cw = renderer.getTextWidth(crateHint, 0.30f);
+        renderer.drawTextColored(crateHint, (left + right) * 0.5f - cw * 0.5f,
+                                 bottom - 44.0f, 0.30f, kGold);
+    }
+    bool nearAmmoPickup = false;
+    for (const DroppedAmmo& drop : droppedAmmo) {
+        if (!drop.active || !weaponOwned(drop.weapon)) continue;
+        const glm::vec3 delta = drop.position - (playerPos + glm::vec3(0.0f, 0.8f, 0.0f));
+        const float horizontal = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+        if (horizontal <= 2.2f && std::abs(delta.y) <= 2.4f) {
+            nearAmmoPickup = true;
+            break;
+        }
+    }
+    if (nearAmmoPickup) {
+        const std::string pickupHint = "E  PICK UP AMMO";
+        const float pw = renderer.getTextWidth(pickupHint, 0.30f);
+        const float hintY = hasNearbySupplyCrate() ? bottom - 64.0f : bottom - 44.0f;
+        renderer.drawTextColored(pickupHint, (left + right) * 0.5f - pw * 0.5f,
+                                 hintY, 0.30f, kGreen);
+    }
+
     // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-    static const char* const kWeaponNames[15] = {"PISTOL", "SHOTGUN", "SNIPER",
+    static const char* const kWeaponNames[16] = {"PISTOL", "SHOTGUN", "SNIPER",
                                                  "GRENADE", "FLASHBANG", "KNIFE",
                                                  "BATTLE AXE", "MACE", "LUNGE MINE",
                                                  "PRO PISTOL", "RPG",
                                                  "GATLING GUN", "AP MINE",
-                                                 "SMOKE", "FLAMETHROWER"};
+                                                 "SMOKE", "FLAMETHROWER",
+                                                 "RIOT SHIELD"};
     static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
-                                                "GRENADE", "FLASH"};
+                                                "GRENADE 1", "GRENADE 2"};
     const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0,
                                        weapon_defs::kWeaponCount - 1);
 
@@ -961,7 +1026,7 @@ void Game::renderGameHUD() {
                         hasPrimaryGatling_ || hasPrimaryFlamethrower_) :
             (i == 1) ? true :
             (i == 2) ? true :
-            (i == 3) ? (hasHEGrenade_ || hasFlashbang_ || hasAPMine_ || hasSmokeGrenade_) : hasFlashbang_;
+            (i == 3) ? (grenadeTypeCount() >= 1) : (grenadeTypeCount() >= 2);
         panel(slotX + slotW * 0.5f, slotY + slotH * 0.5f, slotW, slotH,
               selected ? glm::vec3(0.30f, 0.24f, 0.07f)
                        : (owned ? kPanelLine : glm::vec3(0.06f, 0.07f, 0.09f)));
@@ -1392,20 +1457,37 @@ void Game::renderWeaponViewmodel() {
         idlePitch = 32.0f;
         lightPitch = -32.0f; lightYaw = 0.0f; lightRoll = 0.0f; lightPush = 0.26f;
         heavyPitch = -32.0f; heavyYaw = 0.0f; heavyRoll = 0.0f; heavyPush = 0.30f;
+    } else if (currentWeapon == SHIELD) {
+        // Keep the shield upright facing the camera; kick = forward shove.
+        idlePitch = 0.0f;
+        lightPitch = -6.0f; lightYaw = 0.0f; lightRoll = 0.0f; lightPush = 0.16f;
+        heavyPitch = -6.0f; heavyYaw = 0.0f; heavyRoll = 0.0f; heavyPush = 0.22f;
     }
 
     // The gun sits in the lower-right quadrant but above the weapon HUD panel,
     // so both stay readable. The slight inward yaw shows the side of the model
     // instead of looking straight down the barrel.
-    const glm::vec3 base(
+    glm::vec3 base(
         0.23f + bobX + weaponSwayX_ - inspectEnv * 0.175f - lightEnv * 0.02f,
         -0.02f + bobY + weaponSwayY_ - weaponSwitch_ * 0.18f + inspectEnv * 0.075f
             - lightEnv * 0.05f + heavyEnv * 0.01f + reloadEnv * 0.060f,
         -0.64f + weaponRecoil_ * 0.07f + inspectEnv * 0.075f
             - lightEnv * lightPush - heavyEnv * heavyPush + reloadEnv * 0.035f);
+    const bool shieldViewmodel = currentWeapon == SHIELD;
+    if (shieldViewmodel) {
+        // Hold the riot shield centered so the peek slit sits over the
+        // crosshair and the plate fills most of the screen.
+        base = glm::vec3(0.0f + bobX + weaponSwayX_ + lightEnv * 0.030f,
+                         -0.019f + bobY + weaponSwayY_ - weaponSwitch_ * 0.20f +
+                             heavyEnv * 0.02f,
+                         -0.42f + weaponRecoil_ * 0.02f - lightEnv * 0.10f -
+                             heavyEnv * 0.14f);
+    }
 
     glm::mat4 model = glm::translate(glm::mat4(1.0f), base);
-    model = glm::rotate(model, glm::radians(18.0f + inspectEnv * 105.0f),
+    model = glm::rotate(model,
+                        glm::radians(shieldViewmodel ? 0.0f
+                                                     : 18.0f + inspectEnv * 105.0f),
                         glm::vec3(0.0f, 1.0f, 0.0f));
     model = glm::rotate(model,
                         glm::radians(weaponRecoil_ * 8.0f - inspectEnv * 10.0f -
@@ -1731,6 +1813,104 @@ void Game::renderWeaponViewmodel() {
                 glm::vec3(0.15f, 0.15f, 0.18f), charge);
             add(glm::vec3(0.0f, 0.010f, -0.440f),
                 glm::vec3(0.10f, 0.10f, 0.08f), nose);
+            break;
+        }
+        case SHIELD: {
+            const glm::vec3 steel(0.44f, 0.48f, 0.53f);
+            const glm::vec3 panel(0.36f, 0.40f, 0.45f);
+            const glm::vec3 frame(0.19f, 0.22f, 0.26f);
+            const glm::vec3 dark(0.11f, 0.13f, 0.15f);
+            const uint16_t up = currentWeaponInstance
+                                    ? currentWeaponInstance->getUpgrades()
+                                    : weapon_defs::UPG_NONE;
+            const bool shield_blocked = shieldBlockFlash_ > 0.05f;
+            const float shield_flash_anim = shieldFlashAnim_;
+            const float shield_block_flash = shieldBlockFlash_;
+            // Large riot shield covering most of the view, with a narrow open
+            // horizontal peek slit at the crosshair (x +/-0.24, y 0..0.07).
+            add(glm::vec3(0.0f, -0.325f, -0.55f),
+                glm::vec3(1.45f, 0.65f, 0.055f), steel);
+            add(glm::vec3(0.0f, 0.36f, -0.55f),
+                glm::vec3(1.45f, 0.58f, 0.055f), steel);
+            add(glm::vec3(-0.4825f, 0.035f, -0.55f),
+                glm::vec3(0.485f, 0.07f, 0.055f), steel);
+            add(glm::vec3(0.4825f, 0.035f, -0.55f),
+                glm::vec3(0.485f, 0.07f, 0.055f), steel);
+
+            // Inset panels on the front face (slightly darker, closer to the
+            // camera than the base plate so they read as armour plating).
+            add(glm::vec3(0.0f, -0.315f, -0.516f),
+                glm::vec3(1.18f, 0.48f, 0.014f), panel);
+            add(glm::vec3(0.0f, 0.36f, -0.516f),
+                glm::vec3(1.18f, 0.40f, 0.014f), panel);
+
+            // Reinforced rim framing the peek slit.
+            add(glm::vec3(0.0f, -0.012f, -0.510f),
+                glm::vec3(0.58f, 0.034f, 0.024f), frame);
+            add(glm::vec3(0.0f, 0.082f, -0.510f),
+                glm::vec3(0.58f, 0.034f, 0.024f), frame);
+            add(glm::vec3(-0.262f, 0.035f, -0.510f),
+                glm::vec3(0.036f, 0.13f, 0.024f), frame);
+            add(glm::vec3(0.262f, 0.035f, -0.510f),
+                glm::vec3(0.036f, 0.13f, 0.024f), frame);
+
+            // Outer rim and reinforcement bands so the plate reads as a shield.
+            add(glm::vec3(-0.695f, 0.0f, -0.510f),
+                glm::vec3(0.06f, 1.28f, 0.034f), frame);
+            add(glm::vec3(0.695f, 0.0f, -0.510f),
+                glm::vec3(0.06f, 1.28f, 0.034f), frame);
+            add(glm::vec3(0.0f, -0.615f, -0.510f),
+                glm::vec3(1.39f, 0.065f, 0.034f), frame);
+            add(glm::vec3(0.0f, 0.615f, -0.510f),
+                glm::vec3(1.39f, 0.065f, 0.034f), frame);
+            add(glm::vec3(0.0f, -0.40f, -0.510f),
+                glm::vec3(1.31f, 0.05f, 0.024f), frame);
+            add(glm::vec3(0.0f, 0.40f, -0.510f),
+                glm::vec3(1.31f, 0.05f, 0.024f), frame);
+            add(glm::vec3(0.0f, -0.585f, -0.503f),
+                glm::vec3(0.84f, 0.075f, 0.024f), dark);
+            add(glm::vec3(0.0f, 0.575f, -0.503f),
+                glm::vec3(0.84f, 0.055f, 0.024f), dark);
+            if (up & weapon_defs::UPG_SHIELD_WINDOW) {
+                const glm::vec3 glass = shield_blocked
+                                            ? glm::vec3(0.72f, 0.30f, 0.24f)
+                                            : glm::vec3(0.34f, 0.58f, 0.68f);
+                add(glm::vec3(-0.245f, 0.035f, -0.502f),
+                    glm::vec3(0.017f, 0.095f, 0.014f), glass);
+                add(glm::vec3(0.245f, 0.035f, -0.502f),
+                    glm::vec3(0.017f, 0.095f, 0.014f), glass);
+            }
+            if (up & weapon_defs::UPG_SHIELD_FLASH) {
+                const float flashGlow = std::max(shield_flash_anim, shield_block_flash);
+                const glm::vec3 stripe = glm::mix(
+                    glm::vec3(0.96f, 0.82f, 0.20f),
+                    glm::vec3(1.0f, 1.0f, 0.95f), flashGlow);
+                add(glm::vec3(-0.54f, -0.18f, -0.505f),
+                    glm::vec3(0.11f, 0.74f, 0.022f), stripe);
+                add(glm::vec3(0.54f, -0.18f, -0.505f),
+                    glm::vec3(0.11f, 0.74f, 0.022f), stripe);
+            }
+            if (up & weapon_defs::UPG_SHIELD_SPIKES) {
+                for (int sx = -1; sx <= 1; sx += 2) {
+                    for (int sy = 0; sy < 3; ++sy) {
+                        add(glm::vec3(sx * 0.38f, -0.57f + sy * 0.13f, -0.495f),
+                            glm::vec3(0.095f, 0.095f, 0.12f),
+                            glm::vec3(0.68f, 0.72f, 0.76f));
+                    }
+                }
+            }
+            if (up & weapon_defs::UPG_SHIELD_SIDEARM) {
+                // Exposed right hand / forearm gripping the carried sidearm.
+                add(glm::vec3(0.61f, -0.24f, -0.47f),
+                    glm::vec3(0.14f, 0.17f, 0.20f), glove);
+                add(glm::vec3(0.72f, -0.42f, -0.35f),
+                    glm::vec3(0.17f, 0.18f, 0.36f), sleeve);
+                add(glm::vec3(0.60f, -0.08f, -0.50f),
+                    glm::vec3(0.09f, 0.08f, 0.34f), dark);
+            }
+            // Left forearm bracing the back of the shield.
+            add(glm::vec3(-0.51f, -0.28f, -0.43f),
+                glm::vec3(0.16f, 0.18f, 0.26f), sleeve);
             break;
         }
         case RPG: {

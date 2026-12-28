@@ -70,7 +70,15 @@ enum PacketType : uint8_t {
     PACKET_ECONOMY_STATE = 27,     // Server -> client authoritative money/loadout
     PACKET_MELEE_USE = 28,         // Client -> server: a one-use melee was spent
     PACKET_ROLE_PICK = 29,         // Client -> server: chosen PvP class role
-    PACKET_ROLE_STATE = 30         // Server -> clients: one player's role
+    PACKET_ROLE_STATE = 30,        // Server -> clients: one player's role
+    PACKET_UNDEAD_STATE = 31,      // Host -> server -> co-op peers: wave/enemies
+    PACKET_UNDEAD_ACTION = 32,     // Peer -> server -> host: damage / event
+    PACKET_UNDEAD_FX = 33          // Host -> server -> peers: enemy projectiles / hazards
+};
+
+/// Undead co-op action kinds.
+enum UndeadActionKind : uint8_t {
+    UNDEAD_ACTION_DAMAGE = 1       ///< apply `damage` to host enemy `slot`
 };
 
 /// Client action in BombInteractPacket.
@@ -288,7 +296,7 @@ struct BombInteractPacket {
 struct BuyActionPacket {
     PacketHeader header;
     uint8_t item;              ///< economy::Item (or weapon id for an upgrade)
-    uint8_t upgrade;           ///< weapon_defs::Upgrade bit when bit 6 of item is set
+    uint16_t upgrade;          ///< weapon_defs::Upgrade bit when bit 6 of item is set
     uint8_t weapon;            ///< target weapon for ammo/upgrade (0xFF = none)
 };
 
@@ -306,9 +314,9 @@ struct EconomyStatePacket {
     uint8_t melee;             ///< equipped melee weapon id (economy::MeleeWeapon)
     uint8_t sidearm;           ///< 0 = starter pistol, 1 = pro pistol owned
     /// Selected ammo::Type for every weapon id (per-weapon ammunition).
-    uint8_t ammo[15];
+    uint8_t ammo[16];
     /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
-    uint8_t upgrades[15];
+    uint16_t upgrades[16];
 };
 
 /// Client tells the server a one-use melee weapon was spent, so the
@@ -417,6 +425,81 @@ struct MapPlayerCountPacket {
     uint8_t mapCount;
 };
 
+// ── Undead co-op sync ──────────────────────────────────────────────────────
+// The lowest-id human on the map hosts the survival simulation and streams
+// this snapshot to the server, which relays it to the other players there.
+// Peers send hits back as UndeadActionPacket; host applies them authoritatively.
+const size_t MAX_UNDEAD_NET_ENEMIES = 10;
+const size_t MAX_UNDEAD_NET_PROJECTILES = 12;
+const size_t MAX_UNDEAD_NET_HAZARDS = 8;
+
+struct UndeadEnemyNetState {
+    uint8_t slot = 0;          ///< local Enemy slot on the host (0..9)
+    uint8_t kind = 0;          ///< undead::Kind
+    uint8_t alive = 0;
+    uint8_t flags = 0;         ///< bit 0 active, 1 airborne, 2 thrown, 3 fuse
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float yaw = 0.0f, pitch = 0.0f;
+    float health = 0.0f, maxHealth = 0.0f;
+    float walkPhase = 0.0f, walkBlend = 0.0f;
+    float death = 0.0f, shoot = 0.0f, damage = 0.0f;
+    float fuseTimer = 0.0f, forcedRevealTimer = 0.0f, revealBlinkTime = -1.0f;
+    float burnTime = 0.0f, burnDps = 0.0f;
+};
+
+struct UndeadStatePacket {
+    PacketHeader header;
+    uint32_t hostId = 0;       ///< sender / authoritative simulation host
+    int32_t wave = 0;
+    int32_t spawnsRemaining = 0;
+    int32_t waveTotal = 0;
+    int32_t waveKilled = 0;
+    float intermission = 0.0f;
+    float spawnTimer = 0.0f;
+    float introTimer = 0.0f;
+    uint32_t seenKindsMask = 0;
+    uint32_t introMask = 0;
+    uint8_t waveActive = 0;
+    uint8_t enemyCount = 0;
+    uint8_t pad[2] = {};
+    UndeadEnemyNetState enemies[MAX_UNDEAD_NET_ENEMIES];
+};
+
+struct UndeadProjectileNetState {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float vx = 0.0f, vy = 0.0f, vz = 0.0f;
+    float radius = 0.2f;
+    float lifetime = 0.0f;
+    uint8_t kind = 0;
+    uint8_t pad[3] = {};
+};
+
+struct UndeadHazardNetState {
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float radius = 2.0f;
+    float remaining = 0.0f;
+    float dps = 5.0f;
+};
+
+struct UndeadFxPacket {
+    PacketHeader header;
+    uint32_t hostId = 0;
+    uint8_t projectileCount = 0;
+    uint8_t hazardCount = 0;
+    uint8_t pad[2] = {};
+    UndeadProjectileNetState projectiles[MAX_UNDEAD_NET_PROJECTILES];
+    UndeadHazardNetState hazards[MAX_UNDEAD_NET_HAZARDS];
+};
+
+struct UndeadActionPacket {
+    PacketHeader header;
+    uint8_t action = 0;        ///< UndeadActionKind
+    uint8_t slot = 0;          ///< host Enemy slot
+    uint8_t pad[2] = {};
+    float damage = 0.0f;
+    uint32_t sourcePlayer = 0; ///< sender id (filled by server)
+};
+
 #pragma pack(pop)
 
 const uint32_t PACKET_MAGIC = 0x43554245; // 'CUBE'
@@ -486,6 +569,10 @@ public:
     std::function<void(const EconomyStatePacket&)> onEconomyState;
     /// A player's accepted PvP class (including this client's own echo).
     std::function<void(const RoleStatePacket&)> onRoleState;
+    /// Undead co-op host snapshot / peer damage action / FX snapshot.
+    std::function<void(const UndeadStatePacket&)> onUndeadState;
+    std::function<void(const UndeadActionPacket&)> onUndeadAction;
+    std::function<void(const UndeadFxPacket&)> onUndeadFx;
 
     // Send map change request to server
     void sendMapChange(const std::string& mapName);
@@ -518,13 +605,18 @@ public:
     void sendSellAction(uint8_t item);
 
     /// Ask the server to buy one weapon upgrade (weapon id + Upgrade bit).
-    void sendUpgradeAction(uint8_t weapon, uint8_t upgrade);
+    void sendUpgradeAction(uint8_t weapon, uint16_t upgrade);
 
     /// Tell the server a one-use melee weapon was spent.
     void sendMeleeUse(uint8_t weapon);
 
     /// Tell the server which PvP class this client picked for the coming round.
     void sendRolePick(uint8_t role);
+
+    /// Undead co-op: publish the host snapshot / FX state or send a hit action.
+    void sendUndeadState(const UndeadStatePacket& state);
+    void sendUndeadFx(const UndeadFxPacket& fx);
+    void sendUndeadAction(uint8_t slot, float damage);
 
     // Send a keepalive PING (update() does this on its own every second)
     void sendPing();
@@ -626,9 +718,9 @@ struct ServerPlayer {
     uint8_t smokePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
     /// Selected ammo::Type per weapon id.
-    uint8_t ammo[15] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0}; // RPG=HE
+    uint8_t ammo[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}; // RPG=HE
     /// Bought upgrade mask per weapon id (weapon_defs::Upgrade bits).
-    uint8_t upgrades[15] = {};
+    uint16_t upgrades[16] = {};
     /// Died this round: the next round starts with only the pistol + knife.
     bool diedThisRound = false;
     int lossStreak = 0;

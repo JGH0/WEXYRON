@@ -263,6 +263,20 @@ void ServerBotManager::tick(float deltaTime, NetworkServer& server) {
             follow = humans[static_cast<size_t>(runtime.slot) % humans.size()];
         }
 
+        // Co-op Undead has no PvP bots: park any bot that follows an Undead
+        // client so it cannot appear as a friendly/enemy player on the map.
+        if (follow && follow->gameMode == 3) {
+            if (!player->isDead) {
+                player->health = 0.0f;
+                player->isDead = true;
+                server.broadcastPlayerStateToMap(
+                    runtime.id, runtime.mapName, player->position,
+                    glm::vec3(0.0f), player->yaw, player->pitch, 0.0f, true,
+                    true);
+            }
+            continue;
+        }
+
         const std::string targetMap = follow
             ? (follow->mapName[0] ? std::string(follow->mapName) : config_.defaultMap)
             : runtime.mapName;

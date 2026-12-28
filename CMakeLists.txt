@@ -142,6 +142,7 @@ endif()
 set(CORE_SOURCES
     src/core/game.cpp
     src/core/game_input.cpp
+    src/core/game_console.cpp
     src/core/game_loop.cpp
     src/core/game_gameplay.cpp
     src/core/game_undead.cpp

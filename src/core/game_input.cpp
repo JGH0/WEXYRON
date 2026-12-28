@@ -91,6 +91,29 @@ void Game::processInput(float deltaTime) {
         mouseGUIPosY = (float)my / uiScale - offY;
     }
 
+    // ── In-game console / chat ────────────────────────────────────────
+    // While open, the console owns the keyboard and the cursor is visible;
+    // gameplay/menu input is skipped until ENTER sends or ESC closes it.
+    if (consoleOpen_) {
+        processConsoleInput(deltaTime);
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        return;
+    }
+    const int consoleButton = settings::mouseButtonOf(keyBindings.console);
+    const bool consoleKeyDown = consoleButton >= 0
+                                    ? this->mouseDown(consoleButton)
+                                    : debugKeyDownForTest(keyBindings.console);
+    if (consoleKeyDown && !inp.gameplayConsolePressed) {
+        inp.gameplayConsolePressed = true;
+        if (canOpenConsole()) {
+            openConsole();
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            return;
+        }
+    } else if (!consoleKeyDown) {
+        inp.gameplayConsolePressed = false;
+    }
+
     // ── State dispatch ────────────────────────────────────────────────
     menuActive_ = false;
 
@@ -668,8 +691,13 @@ void Game::processGameInput(float deltaTime) {
     // The pro pistol is semi-automatic: a held trigger fires nothing, every
     // shot needs its own click. The gatling fires a rapid stream of rounds
     // while held, so it must be polled every frame. Other weapons keep firing
-    // while held too.
-    const bool semiAuto = currentWeapon == PRO_PISTOL;
+    // while held too. A sidearm carried on the shield follows its sidearm's
+    // trigger mode.
+    const bool shieldCarrier =
+        currentWeapon == SHIELD &&
+        (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_SIDEARM) != 0;
+    const bool semiAuto = currentWeapon == PRO_PISTOL ||
+                          (shieldCarrier && hasProPistol_);
     const bool shootTriggered = shootDown && (!semiAuto || !inp.gameplayShootPressed);
     inp.gameplayShootPressed = shootDown;
     if (shootTriggered && !roundIntermission && !bombInteraction && !roundFrozen &&
@@ -690,14 +718,26 @@ void Game::processGameInput(float deltaTime) {
         inp.gameplayReloadPressed = false;
     }
 
-    // Knife stab: the scope binding (right mouse by default) is a slower,
-    // higher-damage attack while a melee weapon is held. Firearms keep using
-    // it for the sniper scope.
+    // Knife stab / shield secondary action: the scope binding (right mouse by
+    // default) is the secondary melee action. For the shield this is the
+    // flash when Flash Stripes are fitted, otherwise an alternate bash.
+    const bool meleeAltDown = bindingDown(gameSettings_.bindScope);
     if (isMeleeWeapon(currentWeapon) && currentWeaponInstance &&
-        bindingDown(gameSettings_.bindScope) &&
         !roundIntermission && !bombInteraction && !roundFrozen &&
         !buyPhaseBlocksShooting) {
-        currentWeaponInstance->altAttack(this);
+        if (currentWeapon == SHIELD) {
+            if (meleeAltDown && !inp.gameplayAltPressed) {
+                currentWeaponInstance->altAttack(this);
+            }
+            inp.gameplayAltPressed = meleeAltDown;
+        } else if (meleeAltDown) {
+            currentWeaponInstance->altAttack(this);
+            inp.gameplayAltPressed = false;
+        } else {
+            inp.gameplayAltPressed = false;
+        }
+    } else {
+        inp.gameplayAltPressed = meleeAltDown;
     }
     
     // Weapon switching input.
@@ -739,7 +779,12 @@ void Game::processGameInput(float deltaTime) {
             inp.gameplayPickupPressed = true;
             if (!roundIntermission && !bombInteraction && !roundFrozen &&
                 !buyPhaseBlocksShooting) {
-                pickupWeapon();
+                // E opens a landed Undead supply crate when one is in reach;
+                // otherwise it picks up a dropped weapon / ammo box.
+                if (!openNearbySupplyCrate()) {
+                    pickupWeapon();
+                    pickupAmmo();
+                }
             }
         }
     } else {

@@ -85,6 +85,7 @@ public:
     friend class LungeMine;
     friend class AntiPersonnelMine; ///< plants mines through Game::placeApMine
     friend class Flamethrower;       ///< emits fuel jets through Game
+    friend class RiotShield;         ///< shield kick / flash / sidearm actions
     /**
      * @brief Construct a new Game object
      * 
@@ -251,6 +252,104 @@ public:
     /// "audio", "framegen", "maps", "server").
     void debugOpenMenu(const std::string& name);
 
+    // ── In-game console / chat test hooks ────────────────────────────────────
+    int debugConsoleKey() const { return keyBindings.console; }
+    bool debugConsoleOpenForTest() const { return consoleOpen_; }
+    void debugOpenConsoleForTest() { openConsole(); }
+    void debugCloseConsoleForTest() { closeConsole(); }
+    void debugConsoleTypeForTest(const std::string& text) {
+        if (!consoleOpen_) openConsole();
+        if (consoleInput_.size() < kConsoleMaxLength) {
+            const size_t room = kConsoleMaxLength - consoleInput_.size();
+            consoleInput_ += text.substr(0, room);
+        }
+    }
+    void debugConsoleSetInputForTest(const std::string& text) {
+        if (!consoleOpen_) openConsole();
+        consoleInput_ = text.substr(0, kConsoleMaxLength);
+    }
+    std::string debugConsoleInputForTest() const { return consoleInput_; }
+    bool debugConsoleAutocompleteForTest() { return consoleAutocomplete(); }
+    void debugConsoleSubmitForTest() {
+        if (!consoleOpen_) openConsole();
+        submitConsoleInput();
+    }
+    void debugConsoleRunCommandForTest(const std::string& command) {
+        if (!consoleOpen_) openConsole();
+        consoleInput_ = command;
+        submitConsoleInput();
+    }
+    std::string debugConsoleLastMessageForTest() const {
+        return consoleLines_.empty() ? std::string() : consoleLines_.back();
+    }
+    bool debugOpThermalForTest() const { return opThermal_; }
+    bool debugOpInfiniteAmmoForTest() const { return opInfiniteAmmo_; }
+    bool debugOpInfiniteHealthForTest() const { return opInfiniteHealth_; }
+
+    // ── Riot shield test hooks ───────────────────────────────────────────────
+    int debugShieldWindowHitsForTest() const { return shieldWindowHits_; }
+    bool debugShieldWindowBrokenForTest() const { return shieldWindowBroken_; }
+    bool debugShieldProtectionActiveForTest() const { return shieldProtectionActive(); }
+    float debugShieldFlashCooldownForTest() const { return shieldFlashCooldown_; }
+    bool debugShieldWallCountForTest() const {
+        int n = 0;
+        for (const DroppedWeapon& d : droppedWeapons)
+            if (d.active && d.shieldWall) ++n;
+        return n > 0;
+    }
+    void debugShieldFlashForTest() { shieldFlash(); }
+    void debugShieldFireSidearmForTest() { (void)shieldFireSidearm(); }
+    void debugShieldKickForTest() {
+        if (currentWeaponInstance) currentWeaponInstance->shoot(this);
+    }
+    void debugShieldAltForTest() {
+        if (currentWeaponInstance) currentWeaponInstance->altAttack(this);
+    }
+    /// Apply incoming damage as if fired from `sourcePos`; optional hit height
+    /// (relative to the player's feet) selects the shield window or body.
+    void debugDamagePlayerFromForTest(float damage, int ammoType,
+                                      const glm::vec3& sourcePos,
+                                      float hitHeightFromFeet = -1.0f,
+                                      bool melee = false) {
+        const ammo::Type type = static_cast<ammo::Type>(ammoType);
+        if (hitHeightFromFeet >= 0.0f) {
+            const glm::vec3 hit(playerPos.x, playerPos.y + hitHeightFromFeet,
+                                playerPos.z);
+            damagePlayer(damage, type, &sourcePos, &hit, melee);
+        } else {
+            damagePlayer(damage, type, &sourcePos, nullptr, melee);
+        }
+    }
+    int debugShieldFeatureMaskForTest() const {
+        return static_cast<int>(weaponUpgradeMask(SHIELD));
+    }
+    void debugSetShieldWindowForTest(int hits, bool broken) {
+        shieldWindowHits_ = std::max(0, hits);
+        shieldWindowBroken_ = broken || shieldWindowHits_ <= 0;
+    }
+    bool debugIsFlashedForTest() const { return isFlashed; }
+    float debugFlashEffectTimeForTest() const { return flashEffectTime; }
+    float debugEnemyFlashTimerForTest(int index) const {
+        return (index >= 0 && index < MAX_ENEMIES) ? enemies[index].flashTimer
+                                                   : 0.0f;
+    }
+    int debugEnemyShieldWindowHitsForTest(int index) const {
+        return (index >= 0 && index < MAX_ENEMIES) ? enemies[index].shieldWindowHits
+                                                   : 0;
+    }
+    void debugDropWeaponForTest() { dropWeapon(); }
+    void debugPickupWeaponForTest() { pickupWeapon(); }
+    void debugSetEnemyShieldFeaturesForTest(int index, int features) {
+        if (index >= 0 && index < MAX_ENEMIES) {
+            enemies[index].shieldFeatures = static_cast<uint16_t>(features);
+            enemies[index].shieldWindowHits = weapon_defs::kShieldWindowMaxHits;
+        }
+    }
+    int debugEnemyShieldFeaturesForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0;
+        return static_cast<int>(enemies[index].shieldFeatures);
+    }
+
     // ── Spawn / movement tests ───────────────────────────────────────────────
     /// Start a real match on `mapFile` exactly like the map menu does
     /// (installMap -> resetGame -> PLAYING).
@@ -352,6 +451,10 @@ public:
     }
     int debugWeaponAmmoForTest(int weapon) const {
         return static_cast<int>(weaponAmmo(static_cast<WeaponType>(weapon)));
+    }
+    int debugWeaponMagazineForTest(int weapon) const {
+        Weapon* w = weaponInstance(static_cast<WeaponType>(weapon));
+        return w ? w->getAmmo() : 0;
     }
     int debugCurrentWeaponAmmoTypeForTest() const {
         return currentWeaponInstance
@@ -479,6 +582,14 @@ public:
     bool debugEnemyActiveForTest(int index) const {
         return index >= 0 && index < MAX_ENEMIES && enemies[index].active;
     }
+    bool debugEnemyAirborneForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
+               enemies[index].airborne;
+    }
+    bool debugEnemyThrownAirborneForTest(int index) const {
+        return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
+               enemies[index].thrownAirborne;
+    }
     float debugEnemyBurnForTest(int index) const {
         if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
         return enemies[index].burnTime;
@@ -512,6 +623,31 @@ public:
     // ── Undead mode tests ───────────────────────────────────────────────────
     int debugUndeadWaveForTest() const { return undeadWave_; }
     bool debugUndeadWaveActiveForTest() const { return undeadWaveActive_; }
+    bool debugUndeadIsHostForTest() const { return undeadIsHost(); }
+    uint32_t debugUndeadHostIdForTest() const { return undeadHostId(); }
+    void debugApplyUndeadNetworkStateForTest(int wave, bool active,
+                                             int spawns, int enemyKind,
+                                             const glm::vec3& enemyPos,
+                                             float enemyHealth) {
+        UndeadStatePacket p{};
+        p.hostId = 999;
+        p.wave = wave;
+        p.waveActive = active ? 1 : 0;
+        p.spawnsRemaining = spawns;
+        p.waveTotal = spawns;
+        p.enemyCount = 1;
+        p.enemies[0].slot = 0;
+        p.enemies[0].kind = static_cast<uint8_t>(enemyKind);
+        p.enemies[0].alive = 1;
+        p.enemies[0].flags = 1;
+        p.enemies[0].x = enemyPos.x;
+        p.enemies[0].y = enemyPos.y;
+        p.enemies[0].z = enemyPos.z;
+        p.enemies[0].health = enemyHealth;
+        p.enemies[0].maxHealth = enemyHealth;
+        applyUndeadNetworkState(p);
+    }
+    void debugSendUndeadNetworkSnapshotForTest() { sendUndeadNetworkSnapshot(); }
     int debugUndeadSpawnsRemainingForTest() const { return undeadSpawnsRemaining_; }
     int debugUndeadWaveTotalForTest() const { return undeadWaveTotal_; }
     int debugUndeadAliveForTest() const {
@@ -535,9 +671,7 @@ public:
     void debugDamageEnemyForTest(int index, float damage) {
         if (index < 0 || index >= MAX_ENEMIES || !enemies[index].active ||
             !enemies[index].alive) return;
-        enemies[index].health -= damage;
-        enemies[index].anim.damage = 1.0f;
-        if (enemies[index].health <= 0.0f) killEnemy(enemies[index]);
+        applyEnemyDamage(enemies[index], damage);
     }
     void debugStartUndeadWaveForTest() { startUndeadWave(); }
     void debugSetUndeadIntermissionForTest(float seconds) {
@@ -561,6 +695,58 @@ public:
         return supplyDrops[index].position;
     }
     bool debugSupplyPlaneActiveForTest() const { return supplyPlane_.active; }
+    bool debugOpenSupplyCrateForTest() { return openNearbySupplyCrate(); }
+    int debugDroppedWeaponCountForTest() const {
+        int n = 0;
+        for (const DroppedWeapon& d : droppedWeapons) if (d.active) ++n;
+        return n;
+    }
+    int debugDroppedWeaponTypeForTest(int index) const {
+        if (index < 0 || index >= MAX_DROPPED_WEAPONS) return -1;
+        return droppedWeapons[index].active
+                   ? static_cast<int>(droppedWeapons[index].weapon)
+                   : -1;
+    }
+    bool debugAcquireWeaponForTest(int weapon) {
+        return acquireWeapon(static_cast<WeaponType>(weapon), true, true);
+    }
+    /// Dropped ammo pickup test hooks.
+    int debugDroppedAmmoCountForTest() const {
+        int n = 0;
+        for (const DroppedAmmo& d : droppedAmmo) if (d.active) ++n;
+        return n;
+    }
+    bool debugSpawnAmmoDropForTest(const glm::vec3& at, int weapon, int rounds) {
+        const WeaponType w = static_cast<WeaponType>(weapon);
+        return spawnAmmoDrop(at, w, weaponAmmo(w), rounds);
+    }
+    void debugSettleAmmoDropsForTest() {
+        for (DroppedAmmo& d : droppedAmmo) {
+            if (!d.active) continue;
+            d.position.y = std::max(d.position.y, -1.0f);
+            d.velocity = glm::vec3(0.0f);
+            d.settled = true;
+        }
+    }
+    bool debugPickupAmmoForTest() { return pickupAmmo(); }
+    void debugSetDroppedAmmoPositionForTest(int index, const glm::vec3& at) {
+        if (index >= 0 && index < MAX_DROPPED_AMMO && droppedAmmo[index].active)
+            droppedAmmo[index].position = at;
+    }
+    void debugSetWeaponReserveForTest(int weapon, int reserve) {
+        Weapon* w = weaponInstance(static_cast<WeaponType>(weapon));
+        if (w) w->setReserveAmmoForTest(reserve);
+    }
+    void debugSetWeaponAmmoForTest(int weapon, int ammo, int reserve) {
+        Weapon* w = weaponInstance(static_cast<WeaponType>(weapon));
+        if (!w) return;
+        w->setAmmo(ammo);
+        w->setReserveAmmoForTest(reserve);
+    }
+    int debugWeaponReserveForTest(int weapon) const {
+        Weapon* w = weaponInstance(static_cast<WeaponType>(weapon));
+        return w ? w->getReserveAmmo() : 0;
+    }
     bool debugUndeadNavReadyForTest() const {
         return undeadNav_ && undeadNav_->ready;
     }
@@ -577,7 +763,7 @@ public:
     bool debugEnemyRevealVisibleForTest(int index) const {
         return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
                enemies[index].alive &&
-               undead::revealVisible(enemies[index].revealBlinkTime);
+               (opThermal_ || undead::revealVisible(enemies[index].revealBlinkTime));
     }
     float debugEnemyStationaryTimeForTest(int index) const {
         return (index >= 0 && index < MAX_ENEMIES)
@@ -609,13 +795,20 @@ public:
     }
     void debugBuyUpgradeForTest(int weapon, int upgrade) {
         applyWeaponUpgrade(static_cast<WeaponType>(weapon),
-                           static_cast<uint8_t>(upgrade), true);
+                           static_cast<uint16_t>(upgrade), true);
     }
     void debugBuyAmmoForTest(int weapon, int item) {
         buyAmmo(static_cast<WeaponType>(weapon),
                 static_cast<economy::Item>(item));
     }
     bool debugBuyMenuOpenForTest() const { return gameState == BUY_MENU; }
+    std::string debugBuyEntryValueForTest(int itemId) {
+        buildBuyMenuEntries();
+        for (const BuyEntry& entry : buyEntries_) {
+            if (static_cast<int>(entry.item) == itemId) return entry.value;
+        }
+        return std::string();
+    }
     void debugBuyItemForTest(int item) {
         buyItem(static_cast<economy::Item>(item));
     }
@@ -819,7 +1012,7 @@ public:
         DEATHMATCH,      ///< free-for-all deathmatch
         TEAM_VS_TEAM,    ///< team deathmatch: deathmatch rules with two teams
         BOMB_DEFUSAL,    ///< the only round-based PvP mode
-        UNDEAD           ///< survival waves against undead (offline)
+        UNDEAD           ///< survival waves against undead (solo or co-op)
     };
 
     /// Match length / win-condition preset. Free play keeps the old endless
@@ -893,6 +1086,7 @@ private:
     BattleAxe* battleAxe = nullptr;
     Mace* mace = nullptr;
     LungeMine* lungeMine = nullptr;
+    RiotShield* shield = nullptr;
     Rpg* rpg = nullptr;
     GatlingGun* gatlingGun = nullptr;
     AntiPersonnelMine* apMine = nullptr;
@@ -985,7 +1179,8 @@ private:
         GATLING_GUN,     ///< primary: rapid-fire minigun
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
         SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
-        FLAMETHROWER     ///< primary: continuous burning fuel jet
+        FLAMETHROWER,    ///< primary: continuous burning fuel jet
+        SHIELD           ///< melee slot: riot shield + upgrades
     };
     
     /// Current weapon
@@ -1081,6 +1276,8 @@ private:
         bool gameplayReloadPressed = false; // R manual-reload edge
         bool gameplayDropPressed = false;  // weapon-drop trigger edge
         bool gameplayPickupPressed = false; // pickup trigger edge
+        bool gameplayConsolePressed = false; // console open trigger edge
+        bool gameplayAltPressed = false;     // right-click edge for shield secondary
         bool gameplayWeaponPressed[5] = {false, false, false, false, false}; // indices 0-4
 
         InputState() {
@@ -1122,6 +1319,8 @@ private:
             gameplayReloadPressed = false;
             gameplayDropPressed = false;
             gameplayPickupPressed = false;
+            gameplayConsolePressed = false;
+            gameplayAltPressed = false;
             for (int i = 0; i < 5; i++) gameplayWeaponPressed[i] = false;
         }
     } inp;
@@ -1155,6 +1354,7 @@ private:
         int inspect;      ///< play the weapon inspect animation
         int buy;          ///< open the buy menu
         int role;         ///< open the class picker (mid-round switch)
+        int console;      ///< open the in-game console / chat
         int use;          ///< plant / defuse
         int drop;         ///< drop the held weapon (physics prop)
         int pickup;       ///< pick up a nearby dropped weapon
@@ -1345,6 +1545,9 @@ private:
         float burnDps = 0.0f;
         /// Undead metadata (practice targets keep the defaults).
         undead::Kind undeadKind = undead::WALKER;
+        /// True for enemies spawned as undead (Undead mode or /undead spawn),
+        /// so they render and run the undead AI even in other modes.
+        bool undeadActor = false;
         float maxHealth = 50.0f;
         float attackCooldown = 0.0f;
         // Undead navigation + vertical motion state.
@@ -1364,7 +1567,12 @@ private:
         float wanderSide = 1.0f;
         // Special ability / status state for the expanded undead roster.
         float specialTimer = 0.0f;   ///< leap / grab / raise / scream / charge cooldown
+        float flashTimer = 0.0f;     ///< flashed / stunned by a shield-bang
         float fuseTimer = 0.0f;      ///< Screamer detonation fuse (>0 armed)
+        /// Riot-shield Shielder upgrades (always includes the window bit).
+        uint16_t shieldFeatures = weapon_defs::UPG_SHIELD_WINDOW;
+        int shieldWindowHits = weapon_defs::kShieldWindowMaxHits;
+        float shieldAbilityCooldown = 0.0f;
         float sprintTimer = 0.0f;    ///< Stalker / Behemoth speed burst window
         float forcedRevealTimer = 0.0f; ///< Banshee / Stalker reveal pulse
         float exposedTimer = 0.0f;   ///< Wraith made vulnerable by fire recently
@@ -1476,7 +1684,7 @@ private:
     /// Maximum number of bullet holes
     static const int MAX_BULLET_HOLES = 100;
     /// Maximum number of enemies
-    static const int MAX_ENEMIES = 10;
+    static constexpr int MAX_ENEMIES = 10;
     /// Slot filled by the most recent spawnEnemy() call (tests).
     int lastSpawnedEnemy_ = -1;
     /// Burning fuel pooled on the floor after a flame jet hits a surface.
@@ -1525,14 +1733,33 @@ private:
         glm::vec3 position{0.0f};
         glm::vec3 velocity{0.0f};  ///< thrown velocity while airborne
         float lifetime = 0.0f;     ///< seconds left before it despawns
+        float yaw = 0.0f;          ///< shield wall facing (camera yaw convention)
         bool active = false;
         bool settled = false;      ///< true once resting on the ground
+        bool shieldWall = false;   ///< dropped SHIELD standing upright as cover
     };
     static const int MAX_DROPPED_WEAPONS = 8;
     DroppedWeapon droppedWeapons[MAX_DROPPED_WEAPONS];
 
+    /// A dropped ammo box / loose belt of rounds waiting to be picked up (E).
+    /// Undead kills (especially bosses/heavies) and manual weapon drops can
+    /// leave these on the floor; picking one up refills that weapon's reserve.
+    struct DroppedAmmo {
+        ammo::Type ammoType = ammo::FMJ;
+        WeaponType weapon = PISTOL;
+        int rounds = 0;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float lifetime = 0.0f;
+        bool active = false;
+        bool settled = false;
+    };
+    static constexpr int MAX_DROPPED_AMMO = 16;
+    DroppedAmmo droppedAmmo[MAX_DROPPED_AMMO];
+
     /// A purchased Undead order falling under a parachute. The crate drifts
-    /// with linear drag, lands on the floor and grants its payload once.
+    /// with linear drag, lands on the floor and waits there until the player
+    /// walks up to it and opens it (E). Opening grants the payload once.
     struct SupplyDrop {
         enum PayloadKind : uint8_t { PAYLOAD_ITEM = 0, PAYLOAD_UPGRADE, PAYLOAD_AMMO };
         bool active = false;
@@ -1540,11 +1767,11 @@ private:
         bool delivered = false;
         glm::vec3 position{0.0f};   ///< crate centre (rests ~0.3 above floor)
         glm::vec3 velocity{0.0f};
-        float life = 0.0f;          ///< seconds left after landing
+        float life = 0.0f;          ///< idle time left / fade after opening
         PayloadKind payload = PAYLOAD_ITEM;
         economy::Item item = economy::ITEM_NONE;
         WeaponType weapon = PISTOL;
-        uint8_t upgrade = weapon_defs::UPG_NONE;
+        uint16_t upgrade = weapon_defs::UPG_NONE;
     };
     static const int MAX_SUPPLY_DROPS = 4;
     SupplyDrop supplyDrops[MAX_SUPPLY_DROPS];
@@ -1569,7 +1796,7 @@ private:
         int kind = 0;   ///< 0 acid, 1 scream bolt
         glm::vec3 color{0.55f, 0.85f, 0.20f};
     };
-    static const int MAX_ENEMY_PROJECTILES = 32;
+    static constexpr int MAX_ENEMY_PROJECTILES = 32;
     EnemyProjectile enemyProjectiles[MAX_ENEMY_PROJECTILES];
 
     /// Lingering poison cloud (Gas Ghoul).
@@ -1581,10 +1808,10 @@ private:
         float tickTimer = 0.0f;
         float dps = 5.0f;
     };
-    static const int MAX_UNDEAD_HAZARDS = 16;
+    static constexpr int MAX_UNDEAD_HAZARDS = 16;
     UndeadHazard undeadHazards[MAX_UNDEAD_HAZARDS];
 
-    /// Undead survival run state (offline).
+    /// Undead survival run state (local offline run or host-authoritative run).
     int undeadWave_ = 0;
     int undeadSpawnQueue_[undead::KIND_COUNT] = {0, 0, 0, 0};
     int undeadSpawnsRemaining_ = 0;
@@ -1601,6 +1828,19 @@ private:
     uint32_t undeadSeenKindsMask_ = 0;
     mutable int undeadPathSearches_ = 0;
     int undeadPathBudget_ = 2;   ///< A* searches allowed per frame
+    /// Co-op host snapshot timer and local hunt target (nearest living human).
+    float undeadNetSendTimer_ = 0.0f;
+    uint32_t undeadTargetId_ = 0;
+    glm::vec3 undeadTargetPos_{0.0f};
+    bool undeadTargetIsLocal_ = true;
+    bool undeadTargetAlive_ = true;
+    /// Suppress local kill credit while the host applies a peer's hit action.
+    bool undeadApplyingRemoteDamage_ = false;
+    /// Keep the survival run + loot alive across a network respawn.
+    bool preserveUndeadOnRespawn_ = false;
+    /// Ambient groan timer and supply-shop order flash for UI polish.
+    float undeadGroanTimer_ = 0.0f;
+    float undeadOrderFlash_ = 0.0f;
     /// Array of bomb sites
     BombSite bombSites[MAX_BOMB_SITES];
     /// Bomb for bomb defusal mode
@@ -1697,6 +1937,13 @@ private:
     float lastViewPitch_ = 0.0f;
     /// Tracks the reload state across frames so the swap sound starts once.
     bool weaponWasReloading_ = false;
+    /// Riot shield state: viewport durability, broken flag, flash cooldown and
+    /// short visual timers for the viewmodel/block feedback.
+    int shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+    bool shieldWindowBroken_ = false;
+    float shieldFlashCooldown_ = 0.0f;
+    float shieldFlashAnim_ = 0.0f;
+    float shieldBlockFlash_ = 0.0f;
 
     // ── Player body ───────────────────────────────────────────────────────────
     // Player positions (local, remote, bots) are feet positions; the camera
@@ -1841,10 +2088,13 @@ private:
     // ── glTF assets (player / bomb / first-person weapons) ──────────────────
     // Shared model data; each actor owns a GltfInstance with its own pose.
     std::unique_ptr<GltfModel> playerModel_;
+    std::unique_ptr<GltfModel> undeadModels_[undead::KIND_COUNT];
     std::unique_ptr<GltfModel> bombModel_;
     std::unique_ptr<GltfModel> weaponModels_[weapon_defs::kWeaponCount];  ///< indexed by WeaponType
     GltfInstance remoteModelAnims[MAX_REMOTE_PLAYERS];
     GltfInstance enemyModelAnims[MAX_ENEMIES];
+    GltfInstance undeadModelAnims_[MAX_ENEMIES];
+    int undeadModelAnimKind_[MAX_ENEMIES] = {};
     GltfInstance bombModelAnim_;
     GltfInstance weaponModelAnims_[weapon_defs::kWeaponCount];
     /// Model-space bounds, used to fit each weapon into a buy-menu tile.
@@ -2283,8 +2533,9 @@ private:
     bool hasFlashbang_ = true;
     bool hasAPMine_ = false;
     bool hasSmokeGrenade_ = false;
-    /// The bought pro pistol in the sidearm slot (the starter pistol is always
-    /// owned). Both sidearms remain selectable; key 2 toggles between them.
+    /// The sidearm slot carries exactly one pistol: the starter PISTOL or the
+    /// bought PRO_PISTOL. Acquiring the pro pistol replaces the starter pistol
+    /// (and swapping back replaces it in turn) instead of holding both.
     bool hasProPistol_ = false;
     /// The melee slot holds exactly one weapon (knife by default). Buying an
     /// axe / mace / lunge mine replaces it, like the primary slot.
@@ -2317,7 +2568,7 @@ private:
     /// sniper buys rifle rounds, an RPG buys warheads).
     ammo::Type weaponAmmo_[weapon_defs::kWeaponCount] = {};
     /// Bought upgrades, indexed by WeaponType (weapon_defs::Upgrade bits).
-    uint8_t weaponUpgrades_[weapon_defs::kWeaponCount] = {};
+    uint16_t weaponUpgrades_[weapon_defs::kWeaponCount] = {};
     /// True once this life died; the next economic round starts without the
     /// bought loadout. Survival keeps it (CS-style).
     bool diedThisRound_ = false;
@@ -2337,8 +2588,8 @@ private:
     /// Push the stored upgrade masks onto the live weapon instances.
     void applyWeaponUpgrades();
     void clearWeaponUpgrades();
-    void setWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool owned);
-    uint8_t weaponUpgradeMask(WeaponType weapon) const;
+    void setWeaponUpgrade(WeaponType weapon, uint16_t upgrade, bool owned);
+    uint16_t weaponUpgradeMask(WeaponType weapon) const;
 
     /// True when the held / requested weapon belongs to the player loadout.
     bool weaponOwned(WeaponType weapon) const;
@@ -2428,7 +2679,7 @@ private:
     };
     /// One row of the right-click weapon upgrade panel.
     struct UpgradeEntry {
-        uint8_t upgrade = weapon_defs::UPG_NONE;
+        uint16_t upgrade = weapon_defs::UPG_NONE;
         std::string label;
         std::string value;
         bool owned = false;
@@ -2459,8 +2710,8 @@ private:
     void buildUpgradeEntries();
     void moveUpgradeSelection(int delta);
     void renderUpgradePanel();
-    void buyUpgrade(uint8_t upgrade);
-    bool applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free);
+    void buyUpgrade(uint16_t upgrade);
+    bool applyWeaponUpgrade(WeaponType weapon, uint16_t upgrade, bool free);
     /// Buy / select one compatible ammunition type for `weapon`.
     bool applyAmmoPurchase(WeaponType weapon, economy::Item item, bool free);
     void buyAmmo(WeaponType weapon, economy::Item item);
@@ -2517,13 +2768,35 @@ private:
     /// True for the melee slot weapons (knife, axe, mace, lunge mine).
     static bool isMeleeWeapon(WeaponType weapon) {
         return weapon == KNIFE || weapon == BATTLE_AXE ||
-               weapon == MACE || weapon == LUNGE_MINE;
+               weapon == MACE || weapon == LUNGE_MINE || weapon == SHIELD;
     }
     /// Resolve one melee attack against bodies/bots in front of the player.
     /// `heavy` picks the slower, harder right-mouse attack (and its animation).
     void meleeAttack(float damage, float range, float facingDot, bool heavy);
     /// One-use lunge mine: forward blast that hurts the user a little.
     void lungeMineAttack();
+    // ── Riot shield ─────────────────────────────────────────────────────────
+    /// Left-click shield kick/bashes with `damage` (15, or 50 with spikes).
+    void shieldKick(float damage);
+    /// Right-click flash stripes: flashbang burst that never blinds the user.
+    void shieldFlash();
+    /// Fire the carried sidearm while the shield is up (Sidearm Carrier).
+    bool shieldFireSidearm();
+    /// True while the carried sidearm still has any ammunition.
+    bool shieldSidearmHasAmmo() const;
+    /// Sidearm weapon instance according to the owned sidearm.
+    Weapon* shieldSidearm() const;
+    /// True while the shield protects the player from the front.
+    bool shieldProtectionActive() const;
+    /// Reduce/absorb an incoming frontal hit; returns remaining damage.
+    float shieldApplyIncomingDamage(float damage, ammo::Type ammoType,
+                                    const glm::vec3* sourcePos,
+                                    const glm::vec3* hitPoint, bool melee);
+    /// Place the dropped shield upright as cover (returns false if pool full).
+    bool spawnShieldWall(const glm::vec3& position, float yaw);
+    /// Stop a projectile on a deployed shield wall. Returns true when blocked.
+    bool checkShieldWallProjectile(Projectile& projectile,
+                                   const glm::vec3& from, const glm::vec3& to);
     /// Select one of the five number-key slots (0 = primary ... 4 = flash).
     void selectWeaponSlot(int slot);
     
@@ -2565,6 +2838,23 @@ private:
     void dropWeapon();
     /// Pick up the nearest dropped weapon on the ground (E).
     void pickupWeapon();
+    /// Primary weapon currently in the loadout, or -1 when the slot is empty.
+    int ownedPrimaryWeapon() const;
+    /// Drop one owned weapon type onto the ground as a physics pickup.
+    bool spawnDroppedWeaponPickup(WeaponType weapon, const glm::vec3& position,
+                                  const glm::vec3& velocity, float lifetime = 30.0f);
+    /// Drop a weapon that was replaced from the loadout just in front of the
+    /// player.
+    void dropReplacedWeapon(WeaponType weapon);
+    /// Put a weapon in its inventory slot, keeping the slot rules: one
+    /// primary, one sidearm, one melee and at most two distinct grenade
+    /// types. When the slot is already taken the previous weapon is dropped
+    /// on the ground instead of being silently kept. Returns true when the
+    /// loadout changed; `autoEquip` switches to the new weapon.
+    bool acquireWeapon(WeaponType weapon, bool dropReplaced, bool autoEquip = true);
+    /// Switch to the always-present fallback sidearm (pro pistol if owned,
+    /// otherwise the starter pistol).
+    void equipFallbackSidearm();
     /// Follow how many different grenade types the player owns (max 2).
     int grenadeTypeCount() const {
         return (hasHEGrenade_ ? 1 : 0) + (hasFlashbang_ ? 1 : 0) +
@@ -2575,6 +2865,16 @@ private:
     /// Age dropped weapons (fade / despawn) and draw them on the ground.
     void updateDroppedWeapons(float deltaTime);
     void renderDroppedWeapons();
+    /// Spawn / age / render / collect dropped ammo pickups.
+    bool spawnAmmoDrop(const glm::vec3& position, WeaponType weapon,
+                       ammo::Type ammoType, int rounds,
+                       const glm::vec3& launch = glm::vec3(0.0f));
+    void maybeDropUndeadAmmo(const Enemy& enemy);
+    bool pickupAmmo();
+    void updateDroppedAmmo(float deltaTime);
+    void renderDroppedAmmo();
+    /// Live weapon instance for a WeaponType (nullptr when not allocated).
+    Weapon* weaponInstance(WeaponType weapon) const;
     
     /**
      * @brief Create simple explosion at position
@@ -2589,7 +2889,7 @@ private:
     /**
      * @brief Create flashbang effect at position
      */
-    void createFlashbangEffect(glm::vec3 position);
+    void createFlashbangEffect(glm::vec3 position, bool blindLocal = true);
 
     /// Pop a smoke canister and start a new smoke screen there.
     void spawnSmokeCloud(const glm::vec3& position);
@@ -2663,7 +2963,10 @@ private:
     /**
      * @brief Damage local player
      */
-    void damagePlayer(float damage, ammo::Type ammoType = ammo::FMJ);
+    void damagePlayer(float damage, ammo::Type ammoType = ammo::FMJ,
+                      const glm::vec3* sourcePos = nullptr,
+                      const glm::vec3* hitPoint = nullptr,
+                      bool melee = false, bool shieldBlockable = true);
     
     /**
      * @brief Render flashbang effect
@@ -2767,7 +3070,13 @@ private:
     /// resistance). `incomingDir` is the shot/attack travel direction.
     float undeadIncomingDamageScale(const Enemy& enemy, UndeadDamageSource source,
                                     const glm::vec3& incomingDir,
-                                    bool headshot = false) const;
+                                    bool headshot = false,
+                                    const glm::vec3* hitPoint = nullptr,
+                                    ammo::Type ammoType = ammo::FMJ);
+    /// Per-kind undead voice / attack cue / volume lookup.
+    const char* undeadVoiceSound(undead::Kind kind) const;
+    const char* undeadAttackSound(undead::Kind kind) const;
+    float undeadVoiceVolume(undead::Kind kind) const;
     /// Advance ballistic leaps/throws, enemy projectiles and poison clouds.
     void updateUndeadEffects(float deltaTime);
     void renderUndeadEffects();
@@ -2791,18 +3100,47 @@ private:
     void tryNecromancerRaise(Enemy& necromancer);
     /// True when the cargo drop can accept another order.
     bool canQueueSupplyDrop() const;
-    /// Queue one paid cargo order (payload is applied when the crate lands).
+    /// Queue one paid cargo order (payload waits in the crate when it lands).
     bool queueSupplyDrop(SupplyDrop drop);
     /// Validate an Undead shop order (returns false for owned/invalid items).
     bool canOrderSupplyItem(economy::Item item) const;
     bool canOrderSupplyAmmo(WeaponType weapon, economy::Item item) const;
-    /// Tick crates, parachute drag, landing delivery and the plane fly-by.
+    /// Tick crates, parachute drag, landing and the plane fly-by.
     void updateSupplyDrops(float deltaTime);
+    /// True when a landed, unopened crate is close enough to open with E.
+    bool hasNearbySupplyCrate() const;
+    /// Player opens the nearest landed crate (E): applies its payload once.
+    bool openNearbySupplyCrate();
     /// Draw crates + parachutes + the cargo plane.
     void renderSupplyDrops();
     /// Shared enemy death path: start the collapse animation, credit the kill
     /// and play the kill feedback.
     void killEnemy(Enemy& enemy);
+    /// Apply damage to an enemy through the active mode's authority: on a
+    /// co-op peer the hit is sent to the host; locally it is applied at once.
+    void applyEnemyDamage(Enemy& enemy, float damage);
+
+    // ── Undead co-op / network sync ─────────────────────────────────────────
+    /// True when a live server session is running Undead mode.
+    bool undeadNetworkActive() const;
+    /// Client id of the simulation host (lowest human id on this map).
+    uint32_t undeadHostId() const;
+    /// True when this client owns the authoritative Undead simulation (and
+    /// always true offline).
+    bool undeadIsHost() const;
+    /// Pick the nearest living human as the AI's hunt target (local or peer).
+    void updateUndeadHuntTarget(const Enemy& enemy);
+    /// Apply direct enemy damage to the currently selected hunt target.
+    void damageUndeadHuntTarget(float damage, const glm::vec3& sourcePos,
+                                bool melee = true);
+    /// Per-frame host snapshot / FX publishing and timer bookkeeping.
+    void updateUndeadNetwork(float deltaTime);
+    /// Publish a full wave + enemy snapshot (host only).
+    void sendUndeadNetworkSnapshot();
+    /// Apply a host snapshot on a peer / the host's authoritative hit action.
+    void applyUndeadNetworkState(const UndeadStatePacket& packet);
+    void applyUndeadNetworkAction(const UndeadActionPacket& packet);
+    void applyUndeadNetworkFx(const UndeadFxPacket& packet);
     
     /**
      * @brief Update all active enemies
@@ -2901,7 +3239,7 @@ private:
      * out of the well for the reload animation.
      */
     void drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
-                            uint8_t upgrades, ammo::Type ammoType,
+                            uint16_t upgrades, ammo::Type ammoType,
                             float drop = 0.0f, bool viewmodel = true);
 
     /// Advance weapon bob/sway/recoil and the weapon-switch animation.
@@ -3007,6 +3345,37 @@ private:
      * @param yoffset Scroll Y offset
      */
     static void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
+    /// Text input for the in-game console (printable characters).
+    static void charCallback(GLFWwindow* window, unsigned int codepoint);
+
+    // ── In-game console / chat ───────────────────────────────────────────────
+    static constexpr size_t kConsoleMaxLength = 160;
+    bool consoleOpen_ = false;
+    std::string consoleInput_;
+    std::vector<std::string> consoleLines_;
+    float consoleMessageTimer_ = 0.0f;
+    bool consoleEnterHeld_ = false;
+    bool consoleEscapeHeld_ = false;
+    bool consoleTabHeld_ = false;
+    bool consoleBackspaceHeld_ = false;
+    /// Operator / developer cheats available through the console.
+    bool opInfiniteAmmo_ = false;
+    bool opInfiniteHealth_ = false;
+    bool opThermal_ = false;
+    /// True when the console can be opened in the current screen.
+    bool canOpenConsole() const;
+    void openConsole();
+    void closeConsole();
+    /// Per-frame key handling while the console is open.
+    void processConsoleInput(float deltaTime);
+    /// Run / send whatever is typed in the console input.
+    void submitConsoleInput();
+    /// Execute one slash command (returns false when the command was unknown).
+    bool executeConsoleCommand(const std::string& command);
+    /// Complete the current word (Tab); returns true when something changed.
+    bool consoleAutocomplete();
+    void addConsoleLine(const std::string& text);
+    void renderConsoleOverlay();
     
     /**
      * @brief Process game-specific input (WASD movement)

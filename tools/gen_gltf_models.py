@@ -896,11 +896,518 @@ def ap_mine_boxes(boxes):
 
 
 # ---------------------------------------------------------------------------
+# Bespoke Undead / boss models
+# ---------------------------------------------------------------------------
+#
+# Every undead archetype gets its own baked mesh instead of sharing the
+# layered player rig. The silhouettes are authored around the same 1.8 m body
+# footprint the hit boxes and movement code use, with +Y up and +Z forward
+# (matching humanoid::rootTransform). Glowing eyes/cores use bright vertex
+# colours so they read through the standard glTF lighting path on both
+# backends without extra textures.
+
+def _shade(color, factor):
+    return (max(0.0, min(1.0, color[0] * factor)),
+            max(0.0, min(1.0, color[1] * factor)),
+            max(0.0, min(1.0, color[2] * factor)))
+
+
+def _undead_body(boxes, body, dark, torso_w=0.52, torso_h=0.62,
+                 torso_d=0.30, torso_y=1.10, head_y=1.62, head_size=0.30,
+                 leg_top=0.74, leg_w=0.20, arm_len=0.74, arm_w=0.15,
+                 arm_sep=0.31, foot_h=0.10, lean=0.0):
+    """Shared upright box skeleton; each archetype then adds its own parts.
+
+    Every limb overlaps its parent by a few centimetres. The earlier layout
+    placed the arms outside the torso and started the legs well below the
+    waist, so some archetypes appeared to have floating arms and legs.
+    """
+    def b(center, size, color, rot=(0, 0, 0)):
+        boxes.append((center, size, color, rot, None))
+
+    torso_top = torso_y + torso_h * 0.5
+    torso_bottom = torso_y - torso_h * 0.5
+    if torso_h > 0:
+        b((0.0, torso_y, 0.0), (torso_w, torso_h, torso_d), body,
+          (lean, 0, 0))
+        b((0.0, torso_y - torso_h * 0.42, 0.0),
+          (torso_w * 0.92, torso_h * 0.20, torso_d * 0.96), dark,
+          (lean, 0, 0))
+    if head_size > 0:
+        b((0.0, head_y, 0.0), (head_size, head_size, head_size),
+          _shade(body, 1.12))
+        if torso_h > 0:
+            # Neck joins the head to the torso instead of leaving a gap.
+            neck_top = head_y - head_size * 0.5 + 0.03
+            neck_bottom = torso_top - 0.04
+            if neck_top > neck_bottom:
+                neck_w = min(head_size * 0.55, torso_w * 0.45)
+                b((0.0, (neck_top + neck_bottom) * 0.5, 0.0),
+                  (neck_w, neck_top - neck_bottom, neck_w * 0.90),
+                  _shade(body, 0.86))
+    if leg_top > 0:
+        # Anchor the hips inside the pelvis instead of using leg_top as an
+        # isolated height that can fall short of the torso.
+        top = max(leg_top, torso_bottom + 0.04) if torso_h > 0 else leg_top
+        top += 0.02
+        knee = max(foot_h + 0.06, top * 0.52)
+        upper_top = top
+        upper_bottom = knee - 0.03
+        lower_top = knee + 0.03
+        lower_bottom = max(0.02, foot_h * 0.45)
+        for side in (-1.0, 1.0):
+            x = side * torso_w * 0.25
+            b((x, (upper_bottom + upper_top) * 0.5, 0.0),
+              (leg_w, upper_top - upper_bottom, leg_w * 1.05),
+              _shade(body, 0.90))
+            b((x, (lower_bottom + lower_top) * 0.5, 0.0),
+              (leg_w * 0.88, lower_top - lower_bottom, leg_w * 0.95),
+              _shade(body, 0.78))
+            b((x, foot_h * 0.5, 0.06),
+              (leg_w * 1.02, foot_h, leg_w * 1.55), dark)
+    if arm_len > 0 and arm_w > 0:
+        shoulder_y = torso_y + torso_h * 0.34
+        # Overlap the shoulder into the torso side; arm_sep still controls
+        # the archetype silhouette through the torso/arm dimensions.
+        shoulder_x = torso_w * 0.5 + arm_w * 0.5 - 0.035
+        upper_top = shoulder_y + arm_len * 0.03
+        upper_bottom = shoulder_y - arm_len * 0.47
+        lower_top = shoulder_y - arm_len * 0.42
+        lower_bottom = shoulder_y - arm_len * 0.88
+        hand_h = arm_w * 0.84
+        hand_center_y = lower_bottom + 0.02 - hand_h * 0.5
+        for side in (-1.0, 1.0):
+            x = side * shoulder_x
+            b((x, (upper_top + upper_bottom) * 0.5, 0.0),
+              (arm_w, upper_top - upper_bottom, arm_w * 1.06),
+              _shade(body, 0.94), (0, 0, side * -4.0))
+            b((x + side * arm_w * 0.12, (lower_top + lower_bottom) * 0.5, 0.02),
+              (arm_w * 0.88, lower_top - lower_bottom, arm_w * 0.95),
+              _shade(body, 0.82), (8, 0, side * -3.0))
+            b((x + side * arm_w * 0.16, hand_center_y, 0.06),
+              (arm_w * 0.98, hand_h, arm_w * 1.04), dark)
+
+
+def undead_boxes(kind):
+    boxes = []
+    def b(center, size, color, rot=(0, 0, 0)):
+        boxes.append((center, size, color, rot, None))
+
+    if kind == "walker":
+        body = (0.36, 0.52, 0.22); dark = (0.13, 0.15, 0.10)
+        cloth = (0.28, 0.24, 0.17); bone = (0.78, 0.74, 0.61)
+        glow = (1.0, 0.55, 0.16)
+        _undead_body(boxes, body, dark, torso_w=0.50, torso_h=0.60,
+                     torso_y=1.08, head_y=1.61, leg_top=0.74, arm_len=0.78,
+                     lean=6.0)
+        b((0.0, 1.14, 0.16), (0.44, 0.28, 0.025), cloth)          # torn shirt
+        for i in range(4):                                          # rags
+            b((-0.18 + i * 0.12, 0.82 - (i % 2) * 0.06, 0.13),
+              (0.09, 0.26 + (i % 2) * 0.08, 0.025), cloth)
+        b((-0.075, 1.67, 0.156), (0.055, 0.045, 0.02), glow)        # eyes
+        b((0.075, 1.67, 0.156), (0.055, 0.045, 0.02), glow)
+        b((0.0, 1.53, 0.156), (0.13, 0.025, 0.02), dark)           # mouth
+        b((0.28, 1.30, 0.05), (0.08, 0.08, 0.08), bone)            # elbow bone
+
+    elif kind == "runner":
+        body = (0.62, 0.62, 0.24); dark = (0.18, 0.16, 0.09)
+        cloth = (0.48, 0.25, 0.15); glow = (1.0, 0.64, 0.20)
+        _undead_body(boxes, body, dark, torso_w=0.40, torso_h=0.56,
+                     torso_d=0.24, torso_y=1.16, head_y=1.65, head_size=0.27,
+                     leg_top=0.84, leg_w=0.17, arm_len=0.90, arm_w=0.12,
+                     arm_sep=0.28, lean=13.0)
+        b((0.0, 1.48, 0.0), (0.33, 0.10, 0.28), cloth)             # scarf
+        b((0.20, 1.43, -0.22), (0.10, 0.11, 0.48), cloth,
+          (18, -12, 0))                                             # scarf tail
+        b((-0.07, 1.70, 0.141), (0.05, 0.055, 0.02), glow)
+        b((0.07, 1.70, 0.141), (0.05, 0.055, 0.02), glow)
+        for side in (-1.0, 1.0):                                    # lean ribs
+            b((side * 0.12, 1.20, 0.13), (0.045, 0.30, 0.025),
+              _shade(body, 0.70), (0, 0, side * 16.0))
+
+    elif kind == "brute":
+        body = (0.50, 0.24, 0.18); dark = (0.15, 0.08, 0.07)
+        armor = (0.32, 0.28, 0.25); bone = (0.86, 0.80, 0.65)
+        glow = (1.0, 0.72, 0.18)
+        _undead_body(boxes, body, dark, torso_w=0.78, torso_h=0.74,
+                     torso_d=0.44, torso_y=1.12, head_y=1.64, head_size=0.34,
+                     leg_top=0.72, leg_w=0.27, arm_len=0.88, arm_w=0.24,
+                     arm_sep=0.40, lean=12.0)
+        for side in (-1.0, 1.0):                                    # pauldrons
+            b((side * 0.57, 1.46, 0.0), (0.34, 0.20, 0.42), armor,
+              (0, 0, side * -10.0))
+            b((side * 0.62, 1.34, 0.0), (0.20, 0.24, 0.36), _shade(armor, .75))
+            b((side * 0.18, 1.78, 0.0), (0.11, 0.28, 0.12), bone,
+              (0, 0, side * -26.0))                                 # horns
+            b((side * 0.09, 1.54, 0.19), (0.075, 0.16, 0.065), bone,
+              (16, 0, 0))                                           # tusks
+            b((side * 0.09, 1.69, 0.176), (0.06, 0.05, 0.025), glow)
+        b((0.0, 1.18, 0.23), (0.55, 0.34, 0.06), _shade(armor, .88))# chest plate
+
+    elif kind == "boss":
+        body = (0.40, 0.14, 0.52); dark = (0.12, 0.05, 0.16)
+        gold = (0.92, 0.72, 0.18); armor = (0.24, 0.20, 0.30)
+        cloak = (0.20, 0.06, 0.28); glow = (1.0, 0.42, 1.0)
+        _undead_body(boxes, body, dark, torso_w=0.78, torso_h=0.78,
+                     torso_d=0.44, torso_y=1.18, head_y=1.72, head_size=0.36,
+                     leg_top=0.78, leg_w=0.28, arm_len=0.94, arm_w=0.23,
+                     arm_sep=0.40, lean=5.0)
+        b((0.0, 1.12, -0.30), (0.92, 1.20, 0.10), cloak, (10, 0, 0))# cloak
+        b((0.0, 1.10, 0.27), (0.56, 0.46, 0.08), armor)             # chest
+        b((0.0, 1.26, 0.33), (0.20, 0.20, 0.07), glow)              # core
+        for i in range(5):                                          # crown
+            b((-0.22 + i * 0.11, 2.01, 0.0), (0.055, 0.22, 0.09), gold)
+        for side in (-1.0, 1.0):                                    # horns
+            b((side * 0.23, 1.92, 0.0), (0.13, 0.34, 0.14), gold,
+              (0, 0, side * -32.0))
+            b((side * 0.55, 1.50, 0.0), (0.34, 0.22, 0.46), armor,
+              (0, 0, side * -12.0))
+            b((side * 0.09, 1.77, 0.19), (0.065, 0.055, 0.025), glow)
+        b((0.0, 1.57, 0.19), (0.16, 0.03, 0.025), dark)
+
+    elif kind == "crawler":
+        body = (0.50, 0.42, 0.34); dark = (0.20, 0.14, 0.11)
+        bone = (0.80, 0.75, 0.62); glow = (1.0, 0.42, 0.15)
+        b((0.0, 0.48, 0.0), (0.42, 0.30, 0.72), body)               # low torso
+        b((0.0, 0.44, 0.44), (0.32, 0.26, 0.28), _shade(body, 1.12))# head
+        b((-0.075, 0.50, 0.59), (0.055, 0.045, 0.02), glow)
+        b((0.075, 0.50, 0.59), (0.055, 0.045, 0.02), glow)
+        for side in (-1.0, 1.0):
+            for z in (-0.24, 0.22):                                 # legs
+                b((side * 0.27, 0.28, z), (0.11, 0.42, 0.13), _shade(body, .82),
+                  (0, 0, side * 22.0))
+                b((side * 0.38, 0.08, z + 0.08), (0.15, 0.08, 0.24), dark)
+            b((side * 0.34, 0.58, 0.26), (0.30, 0.10, 0.12), body,
+              (0, 0, side * -28.0))                                 # front arms
+            for k in range(3):                                      # claws
+                b((side * 0.49, 0.52, 0.38 + k * 0.06), (0.05, 0.09, 0.16),
+                  bone, (12, 0, 0))
+            b((side * 0.18, 0.66, -0.18), (0.10, 0.16, 0.10), bone,
+              (-30, 0, side * 15.0))                                # back spikes
+
+    elif kind == "spitter":
+        body = (0.42, 0.68, 0.25); dark = (0.16, 0.22, 0.10)
+        acid = (0.58, 1.0, 0.20); glow = (0.75, 1.0, 0.25)
+        _undead_body(boxes, body, dark, torso_w=0.48, torso_h=0.58,
+                     torso_d=0.30, torso_y=1.10, head_y=1.70, head_size=0.29,
+                     leg_top=0.76, arm_len=0.74, arm_w=0.14, lean=14.0)
+        b((0.0, 1.86, 0.14), (0.28, 0.26, 0.26), acid)              # throat sac
+        b((0.0, 1.60, 0.18), (0.22, 0.18, 0.16), _shade(acid, .82))
+        b((0.0, 1.26, -0.20), (0.34, 0.34, 0.22), _shade(acid, .72))# acid back
+        for side in (-1.0, 1.0):
+            b((side * 0.075, 1.75, 0.16), (0.055, 0.045, 0.02), glow)
+            b((side * 0.77 * 0.25, 1.45, 0.0), (0.09, 0.14, 0.09), acid)
+
+    elif kind == "bloater":
+        body = (0.52, 0.50, 0.25); dark = (0.18, 0.16, 0.08)
+        sick = (0.86, 0.82, 0.25); blister = (0.72, 0.86, 0.28)
+        _undead_body(boxes, body, dark, torso_w=0.68, torso_h=0.62,
+                     torso_d=0.44, torso_y=1.04, head_y=1.52, head_size=0.27,
+                     leg_top=0.62, leg_w=0.22, arm_len=0.66, arm_w=0.16,
+                     arm_sep=0.44, lean=8.0)
+        b((0.0, 1.02, 0.25), (0.72, 0.62, 0.48), sick)              # belly
+        for i, (x, y, z) in enumerate(((-0.24, 1.22, 0.50), (0.22, 1.10, 0.50),
+                                       (0.0, 0.90, 0.52), (-0.18, 0.82, 0.46),
+                                       (0.28, 1.34, 0.36))):
+            b((x, y, z), (0.15, 0.15, 0.09), blister)               # boils
+        b((0.0, 1.53, 0.14), (0.16, 0.04, 0.03), dark)              # mouth
+        for side in (-1.0, 1.0):
+            b((side * 0.07, 1.56, 0.14), (0.045, 0.04, 0.02), (1, .8, .2))
+
+    elif kind == "stalker":
+        body = (0.28, 0.26, 0.34); dark = (0.09, 0.08, 0.12)
+        bone = (0.72, 0.68, 0.64); glow = (0.85, 0.45, 1.0)
+        _undead_body(boxes, body, dark, torso_w=0.38, torso_h=0.58,
+                     torso_d=0.22, torso_y=1.16, head_y=1.66, head_size=0.26,
+                     leg_top=0.82, leg_w=0.15, arm_len=1.16, arm_w=0.11,
+                     arm_sep=0.26, lean=17.0)
+        b((0.0, 1.46, -0.19), (0.36, 0.14, 0.22), _shade(body, .74))# mantle
+        for i in range(3):                                          # back spikes
+            b((0.0, 1.30 + i * 0.15, -0.29), (0.08, 0.18, 0.12), bone,
+              (-28, 0, 0))
+        for side in (-1.0, 1.0):
+            b((side * 0.07, 1.71, 0.136), (0.06, 0.035, 0.02), glow)
+            hand_x = side * (0.19 + 0.16)
+            for k in range(3):                                      # claws
+                b((hand_x + side * 0.03, 0.16, 0.04 + k * 0.05),
+                  (0.035, 0.24, 0.035), bone, (10, 0, side * 8.0))
+
+    elif kind == "shielder":
+        body = (0.34, 0.42, 0.55); dark = (0.12, 0.14, 0.18)
+        steel = (0.42, 0.47, 0.54); trim = (0.88, 0.70, 0.24)
+        _undead_body(boxes, body, dark, torso_w=0.52, torso_h=0.64,
+                     torso_d=0.32, torso_y=1.10, head_y=1.62, head_size=0.30,
+                     leg_top=0.76, arm_len=0.74, arm_w=0.16, lean=4.0)
+        # Large riot shield matching the player's shield: covers the face,
+        # leaves a gap at the feet and a narrow horizontal peek slit at eye
+        # level. Built as panels around the opening so the slit is real.
+        shield_x = 0.03
+        shield_z = 0.43
+        plate_t = 0.10
+        # Bottom plate: y 0.38 .. 1.64 (gap at feet below 0.38).
+        b((shield_x, 1.01, shield_z), (0.88, 1.26, plate_t), steel)
+        # Top plate above the slit: y 1.71 .. 1.78.
+        b((shield_x, 1.745, shield_z), (0.88, 0.07, plate_t), steel)
+        # Side pieces beside the slit: slit x -0.15..0.21 (width 0.36).
+        b((shield_x - 0.32, 1.675, shield_z), (0.24, 0.07, plate_t), steel)
+        b((shield_x + 0.32, 1.675, shield_z), (0.24, 0.07, plate_t), steel)
+        # Front reinforcement face, rim and hazard stripes.
+        b((shield_x, 0.92, shield_z + 0.058), (0.70, 0.94, 0.035),
+          _shade(steel, .82))
+        b((shield_x, 1.60, shield_z + 0.075), (0.44, 0.035, 0.025), trim)
+        b((shield_x, 1.73, shield_z + 0.075), (0.44, 0.025, 0.025), trim)
+        b((shield_x - 0.34, 0.92, shield_z + 0.06), (0.09, 0.86, 0.025), trim)
+        b((shield_x + 0.34, 0.92, shield_z + 0.06), (0.09, 0.86, 0.025), trim)
+        b((shield_x, 0.42, shield_z + 0.06), (0.76, 0.07, 0.025), dark)
+        b((0.0, 1.72, 0.0), (0.36, 0.16, 0.36), steel)              # helm
+        b((0.0, 1.68, 0.185), (0.22, 0.06, 0.025), dark)
+        b((-0.075, 1.70, 0.20), (0.045, 0.035, 0.02), trim)
+        b((0.075, 1.70, 0.20), (0.045, 0.035, 0.02), trim)
+
+    elif kind == "howler":
+        body = (0.55, 0.36, 0.62); dark = (0.16, 0.09, 0.18)
+        bone = (0.85, 0.80, 0.70); glow = (0.92, 0.55, 1.0)
+        _undead_body(boxes, body, dark, torso_w=0.44, torso_h=0.62,
+                     torso_d=0.25, torso_y=1.12, head_y=1.62, head_size=0.29,
+                     leg_top=0.78, arm_len=0.76, arm_w=0.12, lean=10.0)
+        b((0.0, 1.66, 0.24), (0.30, 0.32, 0.28), _shade(body, .75)) # gaping jaw
+        b((0.0, 1.59, 0.40), (0.22, 0.15, 0.05), dark)
+        b((0.0, 1.75, 0.37), (0.24, 0.06, 0.05), bone)
+        for side in (-1.0, 1.0):
+            b((side * 0.16, 1.82, 0.0), (0.10, 0.24, 0.12), bone,
+              (0, 0, side * -30.0))                                 # crest
+            b((side * 0.08, 1.75, 0.15), (0.05, 0.045, 0.025), glow)
+        b((0.0, 1.28, 0.17), (0.34, 0.12, 0.08), _shade(body, 1.12))# chest
+
+    elif kind == "wraith":
+        body = (0.55, 0.72, 0.82); dark = (0.14, 0.20, 0.26)
+        shroud = (0.24, 0.36, 0.44); glow = (0.65, 0.95, 1.0)
+        _undead_body(boxes, body, dark, torso_w=0.44, torso_h=0.64,
+                     torso_d=0.24, torso_y=1.28, head_y=1.78, head_size=0.29,
+                     leg_top=0.0, arm_len=0.82, arm_w=0.11, arm_sep=0.27,
+                     lean=4.0)
+        # Tattered trailing shroud strips instead of legs.
+        for i in range(6):
+            x = -0.25 + i * 0.10
+            b((x, 0.50, -0.03 + (i % 2) * 0.04),
+              (0.10, 0.82 - (i % 3) * 0.10, 0.06), shroud,
+              (4 + (i % 2) * 4, 0, (i - 2.5) * 2.0))
+        b((0.0, 1.42, -0.17), (0.64, 0.56, 0.08), shroud, (6, 0, 0))# cloak
+        b((0.0, 1.70, 0.0), (0.42, 0.18, 0.40), dark)               # hood
+        b((-0.075, 1.80, 0.15), (0.05, 0.04, 0.02), glow)
+        b((0.075, 1.80, 0.15), (0.05, 0.04, 0.02), glow)
+        b((0.0, 1.35, 0.14), (0.14, 0.14, 0.05), glow)              # core
+
+    elif kind == "screamer":
+        body = (0.72, 0.34, 0.20); dark = (0.20, 0.11, 0.08)
+        core = (1.0, 0.55, 0.12); glow = (1.0, 0.82, 0.25)
+        _undead_body(boxes, body, dark, torso_w=0.56, torso_h=0.60,
+                     torso_d=0.34, torso_y=1.02, head_y=1.54, head_size=0.27,
+                     leg_top=0.64, leg_w=0.20, arm_len=0.64, arm_w=0.15,
+                     arm_sep=0.38, lean=8.0)
+        b((0.0, 1.06, 0.26), (0.44, 0.48, 0.30), _shade(core, .56))# bomb torso
+        b((0.0, 1.04, 0.44), (0.20, 0.20, 0.07), core)              # lit core
+        b((0.0, 1.30, 0.42), (0.12, 0.12, 0.08), glow)
+        b((0.0, 1.52, 0.0), (0.24, 0.16, 0.24), dark)               # fuse cap
+        b((0.0, 1.72, 0.02), (0.05, 0.28, 0.05), dark, (8, 0, 0))  # fuse
+        b((0.03, 1.88, 0.06), (0.11, 0.11, 0.11), glow)             # spark
+        for side in (-1.0, 1.0):
+            b((side * 0.075, 1.59, 0.14), (0.05, 0.04, 0.02), glow)
+            b((side * 0.20, 1.18, 0.36), (0.09, 0.09, 0.09), core)
+
+    elif kind == "juggernaut":
+        body = (0.28, 0.24, 0.22); dark = (0.08, 0.08, 0.09)
+        iron = (0.34, 0.36, 0.40); brass = (0.76, 0.55, 0.20)
+        glow = (1.0, 0.62, 0.16)
+        _undead_body(boxes, body, dark, torso_w=0.86, torso_h=0.80,
+                     torso_d=0.48, torso_y=1.18, head_y=1.72, head_size=0.36,
+                     leg_top=0.78, leg_w=0.30, arm_len=0.98, arm_w=0.27,
+                     arm_sep=0.46, lean=7.0)
+        b((0.0, 1.20, 0.31), (0.70, 0.62, 0.10), iron)              # slab plate
+        b((0.0, 1.34, 0.37), (0.32, 0.12, 0.04), brass)
+        b((0.0, 1.06, 0.37), (0.26, 0.10, 0.04), _shade(iron, .7))
+        for side in (-1.0, 1.0):
+            b((side * 0.62, 1.55, 0.0), (0.38, 0.25, 0.48), iron,
+              (0, 0, side * -8.0))
+            b((side * 0.68, 1.35, 0.0), (0.22, 0.26, 0.38), _shade(iron, .74))
+            b((side * 0.22, 1.94, 0.0), (0.16, 0.34, 0.16), iron,
+              (0, 0, side * -30.0))
+            b((side * 0.27, 2.10, 0.0), (0.09, 0.22, 0.10), brass,
+              (0, 0, side * -48.0))
+            b((side * 0.085, 1.79, 0.19), (0.055, 0.045, 0.025), glow)
+            for z in (-0.16, 0.0, 0.16):                            # chains
+                b((side * 0.24, 1.20, z), (0.06, 0.50, 0.06), brass,
+                  (0, 0, side * 18.0))
+        b((0.0, 1.59, 0.19), (0.20, 0.08, 0.035), dark)
+
+    elif kind == "necromancer":
+        body = (0.30, 0.22, 0.48); dark = (0.10, 0.07, 0.17)
+        robe = (0.18, 0.12, 0.30); bone = (0.82, 0.78, 0.66)
+        glow = (0.55, 1.0, 0.58)
+        _undead_body(boxes, body, dark, torso_w=0.46, torso_h=0.62,
+                     torso_d=0.28, torso_y=1.18, head_y=1.70, head_size=0.30,
+                     leg_top=0.0, arm_len=0.80, arm_w=0.13, arm_sep=0.28,
+                     lean=4.0)
+        b((0.0, 0.74, 0.0), (0.64, 1.30, 0.42), robe)               # long robe
+        b((0.0, 0.45, 0.21), (0.46, 0.50, 0.025), _shade(robe, .72))
+        b((0.0, 1.78, 0.0), (0.44, 0.22, 0.42), _shade(robe, .82))  # hood
+        b((0.0, 1.70, 0.15), (0.20, 0.20, 0.06), dark)
+        b((-0.07, 1.72, 0.19), (0.05, 0.04, 0.02), glow)
+        b((0.07, 1.72, 0.19), (0.05, 0.04, 0.02), glow)
+        b((0.0, 1.48, 0.18), (0.07, 0.07, 0.03), glow)              # third eye
+        # Staff held on the right side with a glowing orb.
+        b((0.46, 1.04, 0.06), (0.075, 1.82, 0.075), (0.28, 0.20, 0.12),
+          (0, 0, -4.0))
+        b((0.40, 1.98, 0.06), (0.19, 0.19, 0.19), glow)
+        b((0.40, 1.98, 0.06), (0.27, 0.05, 0.27), bone, (0, 0, 45.0))
+
+    elif kind == "hound":
+        body = (0.48, 0.30, 0.20); dark = (0.17, 0.10, 0.07)
+        bone = (0.82, 0.76, 0.62); glow = (1.0, 0.48, 0.16)
+        b((0.0, 0.62, 0.0), (0.38, 0.30, 0.86), body)               # torso
+        b((0.0, 0.68, 0.52), (0.34, 0.28, 0.34), _shade(body, 1.10))# head
+        b((0.0, 0.62, 0.72), (0.25, 0.17, 0.20), _shade(body, .86)) # snout
+        b((0.0, 0.60, 0.825), (0.15, 0.09, 0.035), dark)           # nose/mouth
+        b((0.0, 0.56, 0.76), (0.24, 0.05, 0.06), bone)             # teeth
+        for side in (-1.0, 1.0):
+            b((side * 0.13, 0.86, 0.43), (0.10, 0.22, 0.10), _shade(body, .82),
+              (0, 0, side * -18.0))                                 # ears
+            b((side * 0.085, 0.73, 0.69), (0.05, 0.04, 0.02), glow)
+            for z in (-0.28, 0.30):                                 # legs
+                b((side * 0.20, 0.32, z), (0.13, 0.48, 0.15), _shade(body, .88))
+                b((side * 0.20, 0.08, z + 0.05), (0.17, 0.09, 0.25), dark)
+            for i in range(3):                                      # back spikes
+                b((side * 0.08, 0.84, -0.34 + i * 0.20),
+                  (0.08, 0.20, 0.08), bone, (-22, 0, 0))
+        b((0.0, 0.68, -0.54), (0.13, 0.13, 0.42), _shade(body, .82),
+          (-18, 0, 0))                                              # tail
+        b((0.0, 0.74, 0.0), (0.42, 0.08, 0.90), _shade(body, .78),
+          (0, 0, 0))                                                # saddle spine
+
+    elif kind == "gas_ghoul":
+        body = (0.40, 0.58, 0.20); dark = (0.14, 0.18, 0.09)
+        gas = (0.48, 0.88, 0.26); glow = (0.62, 1.0, 0.30)
+        _undead_body(boxes, body, dark, torso_w=0.60, torso_h=0.62,
+                     torso_d=0.36, torso_y=1.08, head_y=1.58, head_size=0.28,
+                     leg_top=0.68, leg_w=0.22, arm_len=0.70, arm_w=0.17,
+                     arm_sep=0.40, lean=12.0)
+        b((0.0, 1.08, 0.24), (0.56, 0.46, 0.24), _shade(gas, .74))  # bloated
+        for i, (x, z) in enumerate(((-0.26, -0.24), (0.28, -0.22),
+                                    (-0.12, -0.32), (0.16, -0.30))):
+            b((x, 1.24, z), (0.17, 0.42, 0.17), _shade(gas, .58))   # gas tanks
+            b((x, 1.48, z), (0.10, 0.10, 0.10), glow)
+        b((0.0, 1.05, 0.40), (0.20, 0.18, 0.10), gas)              # vent sac
+        for i in range(3):                                          # vents
+            b((-0.10 + i * 0.10, 0.88, 0.30), (0.05, 0.12, 0.05), glow)
+        for side in (-1.0, 1.0):
+            b((side * 0.07, 1.64, 0.14), (0.05, 0.04, 0.02), glow)
+            b((side * 0.31, 1.18, 0.0), (0.10, 0.10, 0.10), glow)
+
+    elif kind == "banshee":
+        body = (0.68, 0.68, 0.82); dark = (0.20, 0.18, 0.28)
+        hair = (0.82, 0.80, 0.95); dress = (0.36, 0.34, 0.54)
+        glow = (1.0, 0.95, 1.0)
+        _undead_body(boxes, body, dark, torso_w=0.42, torso_h=0.60,
+                     torso_d=0.24, torso_y=1.24, head_y=1.72, head_size=0.29,
+                     leg_top=0.0, arm_len=0.86, arm_w=0.10, arm_sep=0.26,
+                     lean=2.0)
+        # Flowing ragged dress strips.
+        for i in range(7):
+            x = -0.27 + i * 0.09
+            b((x, 0.50, -0.02), (0.10, 1.02 - (i % 3) * 0.12, 0.07), dress,
+              (3 + (i % 2) * 5, 0, (i - 3) * 2.5))
+        # Long spectral hair framing a screaming face.
+        for side in (-1.0, 1.0):
+            for k in range(3):
+                b((side * (0.18 + k * 0.04), 1.70 - k * 0.10, -0.04 - k * 0.03),
+                  (0.09, 0.66 + k * 0.12, 0.08), hair, (-6, 0, side * -4.0))
+            b((side * 0.07, 1.76, 0.155), (0.045, 0.045, 0.02), glow)
+        b((0.0, 1.57, 0.15), (0.12, 0.16, 0.035), dark)            # wailing mouth
+        b((0.0, 1.50, 0.17), (0.09, 0.05, 0.025), glow)            # inner glow
+        b((0.0, 1.32, 0.14), (0.14, 0.14, 0.04), glow)             # chest sigil
+
+    elif kind == "behemoth":
+        body = (0.32, 0.18, 0.16); dark = (0.10, 0.06, 0.06)
+        plate = (0.24, 0.14, 0.12); bone = (0.88, 0.78, 0.62)
+        glow = (1.0, 0.48, 0.14)
+        _undead_body(boxes, body, dark, torso_w=0.96, torso_h=0.88,
+                     torso_d=0.54, torso_y=1.24, head_y=1.80, head_size=0.42,
+                     leg_top=0.84, leg_w=0.34, arm_len=1.06, arm_w=0.30,
+                     arm_sep=0.52, lean=9.0)
+        b((0.0, 1.26, 0.34), (0.78, 0.66, 0.12), plate)            # chest slab
+        b((0.0, 1.36, 0.41), (0.28, 0.28, 0.06), glow)             # molten core
+        b((0.0, 1.12, 0.41), (0.42, 0.12, 0.05), _shade(plate, .72))
+        for side in (-1.0, 1.0):
+            b((side * 0.68, 1.62, 0.0), (0.44, 0.30, 0.54), plate,
+              (0, 0, side * -10.0))
+            b((side * 0.74, 1.38, 0.0), (0.26, 0.30, 0.44), _shade(plate, .74))
+            b((side * 0.25, 2.06, 0.0), (0.18, 0.46, 0.18), bone,
+              (0, 0, side * -30.0))
+            b((side * 0.36, 2.30, 0.0), (0.11, 0.30, 0.12), bone,
+              (0, 0, side * -52.0))
+            b((side * 0.095, 1.89, 0.22), (0.07, 0.055, 0.03), glow)
+            for i in range(4):                                      # back spikes
+                b((side * 0.30, 1.50 - i * 0.12, -0.40 - i * 0.02),
+                  (0.14, 0.26, 0.20), bone, (-24 - i * 8, 0, side * 10.0))
+        b((0.0, 1.64, 0.22), (0.26, 0.08, 0.04), dark)             # maw
+        for side in (-1.0, 1.0):
+            b((side * 0.10, 1.61, 0.24), (0.07, 0.15, 0.06), bone, (14, 0, 0))
+
+    elif kind == "thrower":
+        body = (0.48, 0.38, 0.28); dark = (0.17, 0.13, 0.10)
+        leather = (0.28, 0.19, 0.11); sack = (0.38, 0.34, 0.26)
+        glow = (1.0, 0.68, 0.28)
+        _undead_body(boxes, body, dark, torso_w=0.58, torso_h=0.64,
+                     torso_d=0.32, torso_y=1.12, head_y=1.62, head_size=0.28,
+                     leg_top=0.76, leg_w=0.22, arm_len=1.02, arm_w=0.19,
+                     arm_sep=0.42, lean=8.0)
+        # Leather throwing harness / straps.
+        b((0.0, 1.24, 0.0), (0.66, 0.10, 0.38), leather)
+        b((0.0, 1.02, 0.0), (0.60, 0.08, 0.34), leather)
+        for side in (-1.0, 1.0):
+            b((side * 0.30, 1.18, 0.17), (0.08, 0.50, 0.06), leather,
+              (0, 0, side * 12.0))
+            b((side * 0.24, 1.42, -0.22), (0.22, 0.26, 0.18), sack)
+            b((side * 0.07, 1.67, 0.145), (0.055, 0.045, 0.02), glow)
+            # Additional heavy throwing arm / oversized hand.
+            b((side * 0.52, 1.36, 0.10), (0.20, 0.24, 0.24), _shade(body, .86))
+            b((side * 0.56, 1.18, 0.20), (0.26, 0.20, 0.28), dark)
+        b((0.0, 1.55, 0.15), (0.16, 0.035, 0.03), dark)
+        b((0.0, 1.82, -0.16), (0.28, 0.28, 0.20), sack)            # carried body
+        b((0.0, 1.82, -0.03), (0.16, 0.16, 0.12), _shade(body, .8))
+
+    else:
+        body = (0.36, 0.52, 0.22); dark = (0.12, 0.14, 0.10)
+        _undead_body(boxes, body, dark)
+
+    return boxes
+
+
+UNDEAD_MODEL_NAMES = [
+    "walker", "runner", "brute", "boss", "crawler", "spitter", "bloater",
+    "stalker", "shielder", "howler", "wraith", "screamer", "juggernaut",
+    "necromancer", "hound", "gas_ghoul", "banshee", "behemoth", "thrower",
+]
+
+
+def build_undead(name):
+    writer = GltfWriter()
+    material = writer.add_material("undead_" + name, roughness=0.88)
+    mesh = writer.add_mesh(undead_boxes(name), material)
+    root = writer.add_node("undead_" + name + "_root")
+    writer.doc["nodes"][root]["mesh"] = mesh
+    writer.set_scene_roots([root])
+    return writer
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 def is_external_model(path):
     """True when `path` exists but was not written by this box generator."""
+    if not os.path.exists(path):
+        return False
     try:
         with open(path, "rb") as handle:
             header = handle.read(20)
@@ -932,6 +1439,8 @@ def main():
         ("weapon_flamethrower.glb",
          build_weapon("weapon_flamethrower", flamethrower_boxes)),
     ]
+    jobs += [("undead_%s.glb" % name, build_undead(name))
+             for name in UNDEAD_MODEL_NAMES]
 
     for filename, writer in jobs:
         path = os.path.join(OUT_DIR, filename)

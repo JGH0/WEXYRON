@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 
 static int failures = 0;
@@ -131,7 +132,7 @@ int main() {
     game.gameSettings().infiniteAmmo = false;
     game.applySettingsForTest();
 
-    // ── Cargo drop: order charges immediately, gear arrives on landing ──────
+    // ── Cargo drop: order charges immediately, crate waits to be opened ─────
     if (!game.debugInstallMapForTest(makeFloorMap())) {
         std::printf("FAIL: could not install floor map\n");
         return 1;
@@ -150,14 +151,25 @@ int main() {
     bool landedAtSomePoint = false;
     for (int i = 0; i < 900 && !landedAtSomePoint; ++i) {
         game.debugStepForTest(1, kDt);
-        landedAtSomePoint = game.debugSupplyDropDeliveredForTest(0);
+        landedAtSomePoint = game.debugSupplyDropLandedForTest(0);
     }
     const glm::vec3 crate1 = game.debugSupplyDropPositionForTest(0);
     CHECK(landedAtSomePoint);
     CHECK(crate1.y < crate0.y - 5.0f);
+    // Landing alone must not grant the gear: the crate stays on the ground
+    // until the player walks over and opens it with E.
+    CHECK(game.debugArmorForTest() == 0);
+    CHECK(!game.debugSupplyDropDeliveredForTest(0));
+    CHECK(!game.debugOpenSupplyCrateForTest());          // too far away
+    game.debugSetFeetForTest(glm::vec3(crate1.x, 0.0f, crate1.z));
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugOpenSupplyCrateForTest());
     CHECK(game.debugArmorForTest() == 100);
-    // Let the opened crate fade, then confirm it does not deliver twice.
+    CHECK(game.debugSupplyDropDeliveredForTest(0));
+    // Once opened the payload is consumed; it cannot be collected twice.
+    CHECK(!game.debugOpenSupplyCrateForTest());
     for (int i = 0; i < 150; ++i) game.debugStepForTest(1, kDt);
+    CHECK(game.debugSupplyDropCountForTest() == 0);
     CHECK(game.debugArmorForTest() == 100);
 
     // ── Typed undead stats + kill reward + boss reward ──────────────────────
@@ -218,6 +230,88 @@ int main() {
     const float healthBefore = game.debugPlayerHealth();
     for (int i = 0; i < 120; ++i) game.debugStepForTest(1, kDt);
     CHECK(game.debugPlayerHealth() < healthBefore);
+
+    // Screamers (and Bloaters) must walk toward the player before their fuse
+    // triggers; the melee-only branches used to swallow their movement.
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install screamer walk map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugStepForTest(2, kDt);
+    game.debugSpawnUndeadForTest(undead::SCREAMER, glm::vec3(0.0f, 0.0f, 4.0f));
+    const int screamer = game.debugLastSpawnedEnemyForTest();
+    CHECK(screamer >= 0);
+    const glm::vec3 screamerBefore = game.debugEnemyPositionForTest(screamer);
+    for (int i = 0; i < 60; ++i) game.debugStepForTest(1, kDt);
+    const glm::vec3 screamerAfter = game.debugEnemyPositionForTest(screamer);
+    const float screamerDistBefore = glm::length(screamerBefore - glm::vec3(0.0f));
+    const float screamerDistAfter = glm::length(screamerAfter - glm::vec3(0.0f));
+    std::printf("screamer walk: %.2f -> %.2f\n", screamerDistBefore,
+                screamerDistAfter);
+    CHECK(screamerDistAfter < screamerDistBefore - 0.5f);
+
+    // ── Crawler pounce + Thrower hurl abilities ─────────────────────────────
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install crawler/thrower test map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetYawForTest(0.0f);
+    game.debugStepForTest(2, kDt);
+    game.debugSpawnUndeadForTest(undead::CRAWLER, glm::vec3(8.0f, 0.0f, 0.0f));
+    const int crawler = game.debugLastSpawnedEnemyForTest();
+    CHECK(crawler >= 0);
+    bool crawlerLeapt = false;
+    float crawlerPeakY = 0.0f;
+    for (int i = 0; i < 180; ++i) {
+        game.debugStepForTest(1, kDt);
+        crawlerPeakY = std::max(crawlerPeakY,
+                                game.debugEnemyPositionForTest(crawler).y);
+        crawlerLeapt = crawlerLeapt || game.debugEnemyAirborneForTest(crawler);
+        if (crawlerLeapt && crawlerPeakY > 0.30f) break;
+    }
+    std::printf("crawler leap=%d peakY=%.2f\n", crawlerLeapt ? 1 : 0,
+                crawlerPeakY);
+    CHECK(crawlerLeapt);
+    CHECK(crawlerPeakY > 0.30f);
+
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install thrower test map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetYawForTest(0.0f);
+    game.debugStepForTest(2, kDt);
+    // The ally starts outside grab radius: the Thrower must approach it,
+    // grab it and hurl it toward the player.
+    game.debugSpawnUndeadForTest(undead::THROWER, glm::vec3(8.0f, 0.0f, 0.0f));
+    const int thrower = game.debugLastSpawnedEnemyForTest();
+    game.debugSpawnUndeadForTest(undead::WALKER, glm::vec3(16.0f, 0.0f, 0.0f));
+    const int thrownAlly = game.debugLastSpawnedEnemyForTest();
+    CHECK(thrower >= 0);
+    CHECK(thrownAlly >= 0);
+    bool throwerThrew = false;
+    float thrownPeakY = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        game.debugStepForTest(1, kDt);
+        thrownPeakY = std::max(thrownPeakY,
+                               game.debugEnemyPositionForTest(thrownAlly).y);
+        throwerThrew = throwerThrew ||
+                       (game.debugEnemyAirborneForTest(thrownAlly) &&
+                        game.debugEnemyThrownAirborneForTest(thrownAlly));
+        if (throwerThrew && thrownPeakY > 0.30f) break;
+    }
+    std::printf("thrower throw=%d allyPeakY=%.2f\n", throwerThrew ? 1 : 0,
+                thrownPeakY);
+    CHECK(throwerThrew);
+    CHECK(thrownPeakY > 0.30f);
 
     // ── Pathfinding around a yaw-rotated obstacle ───────────────────────────
     if (!game.debugInstallMapForTest(makeRotatedBarrierMap())) {
@@ -497,6 +591,173 @@ int main() {
     game.debugStepForTest(60, kDt);
     CHECK(!game.debugPlayerStuck());
     CHECK(std::abs(game.debugFeetY() - 0.60f) < 0.12f);
+
+    // ── Bespoke undead / boss glTF models ───────────────────────────────────
+    for (int k = 0; k < undead::KIND_COUNT; ++k) {
+        const std::string path = std::string("assets/models/undead_") +
+            undead::modelStem(static_cast<undead::Kind>(k)) + ".glb";
+        const bool present = std::filesystem::exists(path) &&
+            std::filesystem::file_size(path) > 5000;
+        if (!present) std::printf("FAIL: missing bespoke model %s\n", path.c_str());
+        CHECK(present);
+    }
+    CHECK(std::string(undead::modelStem(undead::BOSS)) == "boss");
+    CHECK(std::string(undead::modelStem(undead::HOUND)) == "hound");
+    CHECK(sizeof(UndeadStatePacket) <= MAX_PACKET_SIZE);
+    CHECK(sizeof(UndeadFxPacket) <= MAX_PACKET_SIZE);
+
+    // Dedicated undead / supply audio assets (including the previously
+    // missing weapon effects used by gear bought in Undead mode).
+    static const char* const kSoundFiles[] = {
+        "undead_groan_1", "undead_groan_2", "undead_groan_3",
+        "undead_attack", "undead_death", "undead_boss_roar",
+        "undead_special", "undead_howl", "undead_screamer", "supply_plane",
+        "supply_radio", "supply_open", "ammo_pickup", "gatling_fire",
+        "rpg_launch", "ap_mine_place",
+        "undead_walker_voice", "undead_runner_screech", "undead_brute_roar",
+        "undead_crawler_chitter", "undead_spitter_hiss",
+        "undead_bloater_gurgle", "undead_stalker_hiss",
+        "undead_shielder_grumble", "undead_howler_howl",
+        "undead_wraith_wail", "undead_juggernaut_roar",
+        "undead_necromancer_chant", "undead_hound_bark",
+        "undead_gas_ghoul_hiss", "undead_banshee_scream",
+        "undead_behemoth_roar", "undead_thrower_growl",
+        "undead_crawler_leap", "undead_thrower_throw",
+        "undead_necromancer_raise", "undead_spitter_spit",
+        "undead_bloater_burst", "undead_stalker_dash",
+        "undead_behemoth_charge", "undead_shielder_clang"
+    };
+    for (const char* sound : kSoundFiles) {
+        const std::string path = std::string("assets/audio/effects/") +
+                                 sound + ".wav";
+        const bool present = std::filesystem::exists(path) &&
+            std::filesystem::file_size(path) > 1000;
+        if (!present) std::printf("FAIL: missing sound %s\n", path.c_str());
+        CHECK(present);
+    }
+
+    // ── Dropped ammo pickups ────────────────────────────────────────────────
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install ammo drop map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugStepForTest(2, kDt);
+    game.debugSetWeaponReserveForTest(0, 9);   // pistol: room for a pickup
+    CHECK(game.debugWeaponReserveForTest(0) == 9);
+    CHECK(game.debugSpawnAmmoDropForTest(glm::vec3(0.4f, 0.3f, 0.0f), 0, 5));
+    CHECK(game.debugDroppedAmmoCountForTest() == 1);
+    const int reserveBeforePickup = game.debugWeaponReserveForTest(0);
+    CHECK(game.debugPickupAmmoForTest());
+    CHECK(game.debugWeaponReserveForTest(0) == reserveBeforePickup + 5);
+    CHECK(game.debugDroppedAmmoCountForTest() == 0);
+
+    // A boss kill always drops a supply box (even if no random roll needed).
+    const int dropsBeforeBossKill = game.debugDroppedAmmoCountForTest();
+    game.debugSpawnUndeadForTest(undead::BOSS, glm::vec3(5.0f, 0.0f, 5.0f));
+    const int ammoBoss = game.debugLastSpawnedEnemyForTest();
+    CHECK(ammoBoss >= 0);
+    game.debugDamageEnemyForTest(ammoBoss, 999999.0f);
+    CHECK(game.debugDroppedAmmoCountForTest() > dropsBeforeBossKill);
+
+    // ── Inventory slot rules: 1 primary, 1 sidearm, 2 grenades, 1 melee ────
+    // Overflowing a slot drops the previous weapon on the ground instead of
+    // silently keeping two copies of the same category.
+    game.debugAcquireWeaponForTest(1);                 // pump shotgun
+    CHECK(game.debugWeaponOwnedForTest(1));
+    const int droppedBeforePrimarySwap = game.debugDroppedWeaponCountForTest();
+    game.debugAcquireWeaponForTest(2);                 // sniper replaces it
+    CHECK(game.debugWeaponOwnedForTest(2));
+    CHECK(!game.debugWeaponOwnedForTest(1));
+    CHECK(game.debugDroppedWeaponCountForTest() == droppedBeforePrimarySwap + 1);
+    bool droppedShotgun = false;
+    for (int i = 0; i < 8; ++i)
+        if (game.debugDroppedWeaponTypeForTest(i) == 1) droppedShotgun = true;
+    CHECK(droppedShotgun);
+
+    // One sidearm: pro pistol replaces the starter pistol, no double pistol.
+    const int droppedBeforeSidearm = game.debugDroppedWeaponCountForTest();
+    game.debugAcquireWeaponForTest(9);                 // pro pistol
+    CHECK(game.debugWeaponOwnedForTest(9));
+    CHECK(!game.debugWeaponOwnedForTest(0));
+    CHECK(game.debugDroppedWeaponCountForTest() == droppedBeforeSidearm + 1);
+    game.debugSelectWeaponSlotForTest(1);
+    CHECK(game.debugWeaponForTest() == 9);
+    game.debugSelectWeaponSlotForTest(1);
+    CHECK(game.debugWeaponForTest() == 9);
+
+    // One melee weapon: each new melee replaces the old one; the starter knife
+    // is fallback gear and is not dropped, while a real replacement (axe) is.
+    const int droppedBeforeAxe = game.debugDroppedWeaponCountForTest();
+    game.debugAcquireWeaponForTest(6);                 // battle axe
+    CHECK(game.debugWeaponOwnedForTest(6));
+    CHECK(!game.debugWeaponOwnedForTest(5));
+    CHECK(game.debugDroppedWeaponCountForTest() == droppedBeforeAxe);
+    game.debugAcquireWeaponForTest(7);                 // mace replaces axe
+    CHECK(game.debugWeaponOwnedForTest(7));
+    CHECK(!game.debugWeaponOwnedForTest(6));
+    CHECK(game.debugDroppedWeaponCountForTest() == droppedBeforeAxe + 1);
+
+    // At most two different grenade types; a third replaces and drops one.
+    game.debugAcquireWeaponForTest(3);                 // HE
+    game.debugAcquireWeaponForTest(4);                 // flashbang
+    CHECK(game.debugWeaponOwnedForTest(3));
+    CHECK(game.debugWeaponOwnedForTest(4));
+    const int droppedBeforeGrenade = game.debugDroppedWeaponCountForTest();
+    game.debugAcquireWeaponForTest(12);                // AP mine (third)
+    CHECK(game.debugWeaponOwnedForTest(12));
+    const int grenadeTypesOwned =
+        (game.debugWeaponOwnedForTest(3) ? 1 : 0) +
+        (game.debugWeaponOwnedForTest(4) ? 1 : 0) +
+        (game.debugWeaponOwnedForTest(12) ? 1 : 0) +
+        (game.debugWeaponOwnedForTest(13) ? 1 : 0);
+    CHECK(grenadeTypesOwned == 2);
+    CHECK(game.debugDroppedWeaponCountForTest() == droppedBeforeGrenade + 1);
+
+    // ── Co-op network snapshot application (peer side) ──────────────────────
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install co-op state map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    const int coopMoneyBefore = game.debugMoneyForTest();
+    game.debugSetPlayerHealthForTest(40.0f);
+    game.debugApplyUndeadNetworkStateForTest(
+        4, true, 2, static_cast<int>(undead::BOSS),
+        glm::vec3(3.0f, 0.0f, 3.0f), 500.0f);
+    CHECK(game.debugUndeadWaveForTest() == 4);
+    CHECK(game.debugUndeadWaveActiveForTest());
+    CHECK(game.debugUndeadSpawnsRemainingForTest() == 2);
+    CHECK(game.debugUndeadAliveForTest() == 1);
+    CHECK(game.debugEnemyActiveForTest(0));
+    CHECK(game.debugEnemyKindForTest(0) == static_cast<int>(undead::BOSS));
+    CHECK(std::fabs(game.debugEnemyHealthForTest(0) - 500.0f) < 0.01f);
+    CHECK(game.debugEnemyMaxHealthForTest(0) >= 500.0f);
+
+    // Host signals wave clear: the peer gets the wave-clear reward and heal.
+    game.debugApplyUndeadNetworkStateForTest(
+        4, false, 0, static_cast<int>(undead::BOSS),
+        glm::vec3(3.0f, 0.0f, 3.0f), 0.0f);
+    CHECK(!game.debugUndeadWaveActiveForTest());
+    CHECK(game.debugMoneyForTest() ==
+          std::min(economy::kMaxMoney,
+                   coopMoneyBefore + undead::waveClearReward(4)));
+    CHECK(game.debugPlayerHealth() > 40.0f);
+    CHECK(game.debugUndeadIsHostForTest());   // offline = local host
+
+    // Supply-shop polish / pending-order state: order kevlar, verify the tile
+    // reports INBOUND instead of offering a duplicate purchase, then render
+    // the full shop overlay (dispatch manifest + selected detail card).
+    game.debugBuyItemForTest(economy::ITEM_KEVLAR);
+    CHECK(game.debugSupplyDropCountForTest() >= 1);
+    CHECK(game.debugBuyEntryValueForTest(economy::ITEM_KEVLAR) == "INBOUND");
+    game.debugOpenBuyMenuForTest();
+    CHECK(game.debugBuyMenuOpenForTest());
+    game.render();
+    game.debugCloseBuyMenuForTest();
 
     game.render();   // HUD / enemy rendering path must not crash in Undead mode
 

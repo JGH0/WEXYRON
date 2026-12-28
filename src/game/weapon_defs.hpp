@@ -33,18 +33,32 @@ constexpr uint8_t kAllModes = kDeathmatch | kTeamVsTeam | kBombDefusal | kUndead
 constexpr uint8_t kCasualModes = kDeathmatch | kTeamVsTeam | kUndead;
 
 /// Weapon ids match Game::WeaponType / systems/weapon.hpp.
-constexpr int kWeaponCount = 15;
+constexpr int kWeaponCount = 16;
 
 /// Buyable weapon upgrades. Stored as a bitmask per carried weapon.
-enum Upgrade : uint8_t {
+enum Upgrade : uint16_t {
     UPG_NONE = 0,
     UPG_EXTENDED_MAG = 1u << 0, ///< +50% ammunition capacity
     UPG_RECOIL = 1u << 1,       ///< 20% faster follow-up shots
     UPG_LASER = 1u << 2,        ///< tighter spread (shotgun / gatling)
     UPG_SCOPE = 1u << 3,        ///< scope / stock: less visual kick per shot
     UPG_THERMAL_SCOPE = 1u << 4,///< sniper thermal vision while scoped
-    UPG_DRUM_MAG = 1u << 5      ///< +100% capacity (pistols / rifles)
+    UPG_DRUM_MAG = 1u << 5,     ///< +100% capacity (pistols / rifles)
+    // ── Riot shield upgrades ────────────────────────────────────────────────
+    UPG_SHIELD_WINDOW = 1u << 6,  ///< bullet-resistant viewport (15 hits / 1 AP)
+    UPG_SHIELD_FLASH  = 1u << 7,  ///< right-click flashes instead of bashing
+    UPG_SHIELD_SIDEARM = 1u << 8, ///< left-click fires the sidearm (bash if empty)
+    UPG_SHIELD_SPIKES = 1u << 9   ///< shield bash deals 50 instead of 15
 };
+
+/// Shield window durability (normal rounds); an AP-style round breaks it in 1.
+constexpr int kShieldWindowMaxHits = 15;
+
+/// True for rounds that punch straight through the shield window.
+inline bool breaksShieldWindow(int ammoType) {
+    return ammoType == ammo::AP || ammoType == ammo::APHE ||
+           ammoType == ammo::APCR || ammoType == ammo::SABOT;
+}
 
 struct Def {
     const char* name;
@@ -70,6 +84,7 @@ inline const Def& def(int weaponId) {
         {"AP MINE",     0.6f, kAllModes},
         {"SMOKE GRENADE", 0.4f, kAllModes},
         {"FLAMETHROWER", 7.5f, kAllModes},      ///< continuous fuel jet + ground fire
+        {"SHIELD",      4.5f, kAllModes},       ///< riot shield (melee slot)
     };
     return kDefs[(weaponId >= 0 && weaponId < kWeaponCount) ? weaponId : 0];
 }
@@ -124,7 +139,7 @@ inline float reloadSeconds(int weaponId) {
 inline int slotForWeaponId(int weaponId) {
     switch (weaponId) {
         case 0: case 9:                 return 1; // sidearm
-        case 5: case 6: case 7: case 8: return 2; // melee
+        case 5: case 6: case 7: case 8: case 15: return 2; // melee
         case 3: case 4: case 12: case 13: return 3; // grenade
         default:                        return 0; // primary
     }
@@ -146,6 +161,7 @@ inline int itemWeaponId(int item) {
         case economy::ITEM_MELEE_AXE:            return 6;
         case economy::ITEM_MELEE_MACE:           return 7;
         case economy::ITEM_MELEE_LUNGE:          return 8;
+        case economy::ITEM_MELEE_SHIELD:         return 15;
         case economy::ITEM_SIDEARM_PISTOL:       return 0;
         case economy::ITEM_SIDEARM_PRO_PISTOL:   return 9;
         default:                                 return -1;
@@ -307,8 +323,8 @@ inline bool itemAllowedInMode(int item, int gameMode) {
 
 // ── Upgrades ────────────────────────────────────────────────────────────────
 
-/// Which upgrades a weapon can take. Melee weapons and throwables have none.
-inline uint8_t upgradeMaskForWeapon(int weaponId) {
+/// Which upgrades a weapon can take. Most melee weapons and throwables have none.
+inline uint16_t upgradeMaskForWeapon(int weaponId) {
     switch (weaponId) {
         case 0: case 9:            // pistols
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_DRUM_MAG;
@@ -323,6 +339,9 @@ inline uint8_t upgradeMaskForWeapon(int weaponId) {
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_LASER | UPG_SCOPE;
         case 14:                   // flamethrower: bigger tank, faster flow, stock
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_SCOPE;
+        case 15:                   // riot shield
+            return UPG_SHIELD_WINDOW | UPG_SHIELD_FLASH |
+                   UPG_SHIELD_SIDEARM | UPG_SHIELD_SPIKES;
         default:
             return UPG_NONE;
     }
@@ -330,13 +349,13 @@ inline uint8_t upgradeMaskForWeapon(int weaponId) {
 
 /// True when `upgrade` cannot be installed while `owned` is already fitted.
 /// A weapon can have either an extended magazine or a drum magazine, not both.
-inline bool upgradeConflicts(uint8_t owned, uint8_t upgrade) {
+inline bool upgradeConflicts(uint16_t owned, uint16_t upgrade) {
     if (upgrade == UPG_DRUM_MAG)     return (owned & UPG_EXTENDED_MAG) != 0;
     if (upgrade == UPG_EXTENDED_MAG) return (owned & UPG_DRUM_MAG) != 0;
     return false;
 }
 
-inline const char* upgradeName(uint8_t upgrade) {
+inline const char* upgradeName(uint16_t upgrade) {
     switch (upgrade) {
         case UPG_EXTENDED_MAG: return "EXTENDED MAG";
         case UPG_RECOIL:       return "RECOIL CONTROL";
@@ -344,11 +363,15 @@ inline const char* upgradeName(uint8_t upgrade) {
         case UPG_SCOPE:        return "SCOPE / STOCK";
         case UPG_THERMAL_SCOPE:return "THERMAL SCOPE";
         case UPG_DRUM_MAG:     return "DRUM MAG";
+        case UPG_SHIELD_WINDOW:return "BULLETPROOF WINDOW";
+        case UPG_SHIELD_FLASH: return "FLASH STRIPES";
+        case UPG_SHIELD_SIDEARM:return "SIDEARM CARRIER";
+        case UPG_SHIELD_SPIKES:return "SHIELD SPIKES";
         default:               return "UPGRADE";
     }
 }
 
-inline int upgradePrice(uint8_t upgrade) {
+inline int upgradePrice(uint16_t upgrade) {
     switch (upgrade) {
         case UPG_EXTENDED_MAG: return 350;
         case UPG_RECOIL:       return 300;
@@ -356,6 +379,10 @@ inline int upgradePrice(uint8_t upgrade) {
         case UPG_SCOPE:        return 450;
         case UPG_THERMAL_SCOPE:return 1200;
         case UPG_DRUM_MAG:     return 700;
+        case UPG_SHIELD_WINDOW:return 500;
+        case UPG_SHIELD_FLASH: return 650;
+        case UPG_SHIELD_SIDEARM:return 700;
+        case UPG_SHIELD_SPIKES:return 800;
         default:               return 0;
     }
 }

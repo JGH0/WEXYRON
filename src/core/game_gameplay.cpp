@@ -522,6 +522,10 @@ bool Game::getRemotePlayerFeet(uint32_t id, glm::vec3& feet) const {
 
 void Game::applyPlayerDamage(float damage, ammo::Type ammoType) {
     if (isDead || damage <= 0.0f || spawnProtectionTimer_ > 0.0f) return;
+    if (opInfiniteHealth_) {
+        playerHealth = playerMaxHealth;
+        return;
+    }
 
     // Online the server owns armor too (health arrives in PlayerState), so
     // only the offline damage path applies the local vest.
@@ -619,7 +623,12 @@ void Game::dieLocally() {
 
 void Game::respawnLocally() {
     respawnPending_ = false;
+    // Co-op Undead respawns keep the shared wave / enemies and the player's
+    // bought loadout; only the body, ammo and temporary effects reset.
+    preserveUndeadOnRespawn_ = isUndeadMode() && networkClient &&
+                               networkClient->isConnected();
     resetGame();
+    preserveUndeadOnRespawn_ = false;
     // A fresh respawn cannot be hit for one second (the server enforces the
     // same window for PvP; this also covers local damage sources).
     spawnProtectionTimer_ = kSpawnProtectionSeconds;
@@ -638,6 +647,7 @@ void Game::clearBots() {
         enemies[i].active = false;
         enemies[i].alive  = false;
         enemies[i].undeadKind = undead::WALKER;
+        enemies[i].undeadActor = false;
         enemies[i].maxHealth = 50.0f;
         enemies[i].attackCooldown = 0.0f;
         enemies[i].navPath.clear();
@@ -673,11 +683,16 @@ void Game::updatePlayerPhysics(float deltaTime) {
     // Check for death by falling. A dead player is not falling again: the
     // respawn code (or the death screen) owns the body until it comes back.
     if (playerPos.y < -20.0f && !isDead) {
-        playerHealth = 0.0f;
-        std::cout << "Player fell out of the world and died!" << std::endl;
-        reportLocalDamage(100.0f);
-        dieLocally();
-        return;
+        if (opInfiniteHealth_) {
+            placeAtSafePosition(playerPos);
+            playerVelocity = glm::vec3(0.0f);
+        } else {
+            playerHealth = 0.0f;
+            std::cout << "Player fell out of the world and died!" << std::endl;
+            reportLocalDamage(100.0f);
+            dieLocally();
+            return;
+        }
     }
     
     // ── Ground state ────────────────────────────────────────────────────────
@@ -1090,6 +1105,10 @@ void Game::switchWeapon(WeaponType weapon) {
             currentWeaponInstance = lungeMine;
             std::cout << "Switched to Lunge Mine!" << std::endl;
             break;
+        case SHIELD:
+            currentWeaponInstance = shield;
+            std::cout << "Switched to Riot Shield!" << std::endl;
+            break;
         case RPG:
             currentWeaponInstance = rpg;
             std::cout << "Switched to RPG! Ammo: " << (infiniteAmmoMode ? "∞" : std::to_string(rpg->getAmmo())) << std::endl;
@@ -1119,18 +1138,18 @@ void Game::switchWeapon(WeaponType weapon) {
 void Game::cycleWeapon(int direction) {
     // Mouse-wheel order: pistol, primaries, melee group, throwables. Weapons
     // the current loadout does not own are skipped.
-    static const WeaponType kOrder[15] = {
+    static const WeaponType kOrder[16] = {
         PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER, KNIFE, BATTLE_AXE, MACE,
-        LUNGE_MINE, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE,
+        LUNGE_MINE, SHIELD, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE,
         SMOKE_GRENADE, FLAMETHROWER
     };
     int index = 0;
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 16; ++i) {
         if (kOrder[i] == currentWeapon) { index = i; break; }
     }
     const int step = direction >= 0 ? 1 : -1;
-    for (int offset = 1; offset <= 15; ++offset) {
-        const int candidate = ((index + step * offset) % 15 + 15) % 15;
+    for (int offset = 1; offset <= 16; ++offset) {
+        const int candidate = ((index + step * offset) % 16 + 16) % 16;
         if (kOrder[candidate] == currentWeapon) continue;
         if (!weaponOwned(kOrder[candidate])) continue;
         switchWeapon(kOrder[candidate]);
@@ -1187,14 +1206,9 @@ void Game::selectWeaponSlot(int slot) {
             else                         playDryFire();
             break;
         case Weapon::SLOT_SIDEARM:
-            // The starter pistol is always owned; the pro pistol is a bought
-            // upgrade. If both are owned this key toggles, otherwise it equips
-            // whichever sidearm is owned.
-            if (hasProPistol_) {
-                switchWeapon(currentWeapon == PRO_PISTOL ? PISTOL : PRO_PISTOL);
-            } else {
-                switchWeapon(PISTOL);
-            }
+            // The sidearm slot holds exactly one pistol: the pro pistol when
+            // owned, otherwise the starter pistol.
+            switchWeapon(hasProPistol_ ? PRO_PISTOL : PISTOL);
             break;
         case Weapon::SLOT_MELEE:
             switchWeapon(meleeWeapon_);
@@ -1262,19 +1276,17 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
         const glm::vec3 chest(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (!facing(chest)) continue;
         float applied = damage;
-        if (isUndeadMode()) {
+        if (isUndeadMode() || enemies[i].undeadActor) {
             applied *= undeadIncomingDamageScale(
-                enemies[i], UNDEAD_DMG_MELEE, chest - origin);
+                enemies[i], UNDEAD_DMG_MELEE, chest - origin, false, &chest);
         }
         if (applied <= 0.0f) {
             playSoundEffect("bullet_impact", chest, 0.6f);
             return;
         }
-        enemies[i].health -= applied;
-        enemies[i].anim.damage = 1.0f;
+        applyEnemyDamage(enemies[i], applied);
         playSoundEffect("hit_flesh", chest, 0.9f);
         playUiSound("hitmarker");
-        if (enemies[i].health <= 0.0f) killEnemy(enemies[i]);
         return;
     }
 }
@@ -1340,9 +1352,7 @@ void Game::lungeMineAttack() {
                                 : 1.0f;
         const glm::vec3 centre(enemies[i].x, enemies[i].y + 0.9f * scale, enemies[i].z);
         if (glm::length(centre - blast) >= kBlastRadius) continue;
-        enemies[i].health -= kBlastDamage;
-        enemies[i].anim.damage = 1.0f;
-        if (enemies[i].health <= 0.0f) killEnemy(enemies[i]);
+        applyEnemyDamage(enemies[i], kBlastDamage);
     }
 
     // A little self damage (armor / spawn protection still apply).
@@ -1355,6 +1365,271 @@ void Game::lungeMineAttack() {
         networkClient->sendMeleeUse(static_cast<uint8_t>(economy::ITEM_MELEE_LUNGE));
     }
     switchWeapon(KNIFE);
+}
+
+// ---------------------------------------------------------------------------
+// Riot shield (player melee weapon + upgrades)
+// ---------------------------------------------------------------------------
+
+Weapon* Game::shieldSidearm() const {
+    return hasProPistol_ ? static_cast<Weapon*>(proPistol)
+                         : static_cast<Weapon*>(pistol);
+}
+
+bool Game::shieldProtectionActive() const {
+    if (!weaponOwned(SHIELD)) return false;
+    if (currentWeapon == SHIELD) return true;
+    const bool carrier =
+        (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_SIDEARM) != 0;
+    return carrier && (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL);
+}
+
+void Game::shieldKick(float damage) {
+    // Use the normal melee hit path so kick damage, range and hit feedback are
+    // shared with the other melee weapons.
+    meleeAttack(damage, 2.35f, 0.20f, damage >= 50.0f);
+    playSoundEffect("hit_flesh", playerPos + glm::vec3(0.0f, 0.9f, 0.0f),
+                    0.35f, 1.15f);
+}
+
+void Game::shieldFlash() {
+    const bool hasFlash =
+        (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_FLASH) != 0;
+    if (!hasFlash || shieldFlashCooldown_ > 0.0f) return;
+    shieldFlashCooldown_ = RiotShield::kFlashCooldown;
+    shieldFlashAnim_ = 1.0f;
+
+    glm::vec3 forward = camera.Front;
+    forward.y = 0.0f;
+    if (glm::length(forward) < 0.001f) forward = glm::vec3(1.0f, 0.0f, 0.0f);
+    forward = glm::normalize(forward);
+    const glm::vec3 burstPos = playerPos + glm::vec3(0.0f, currentEyeHeight(), 0.0f) +
+                               forward * 1.15f;
+    // A shield flash is a flashbang burst that never blinds its user.
+    createFlashbangEffect(burstPos, false);
+
+    // Bright muzzle-like burst for the flash itself.
+    for (int i = 0; i < MAX_EXPLOSIONS; ++i) {
+        if (explosions[i].active) continue;
+        explosions[i].position = burstPos;
+        explosions[i].scale = 0.25f;
+        explosions[i].maxScale = 2.6f;
+        explosions[i].lifetime = 0.28f;
+        explosions[i].active = true;
+        explosions[i].color = glm::vec3(1.0f, 0.98f, 0.86f);
+        break;
+    }
+}
+
+bool Game::shieldFireSidearm() {
+    const bool carrier =
+        (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_SIDEARM) != 0;
+    if (!carrier) return false;
+    Weapon* side = shieldSidearm();
+    if (!side || !side->canShoot()) return false;
+    side->shoot(this);
+    return true;
+}
+
+bool Game::shieldSidearmHasAmmo() const {
+    Weapon* side = shieldSidearm();
+    if (!side) return false;
+    return side->isInfiniteAmmo() || side->getAmmo() > 0 ||
+           side->getReserveAmmo() > 0;
+}
+
+float Game::shieldApplyIncomingDamage(float damage, ammo::Type ammoType,
+                                      const glm::vec3* sourcePos,
+                                      const glm::vec3* hitPoint, bool melee) {
+    if (damage <= 0.0f || !shieldProtectionActive()) return damage;
+    // Deployed wall turns off held-shield protection via weaponOwned(SHIELD).
+
+    const float yawRad = glm::radians(camera.Yaw);
+    const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+    const glm::vec3 right(-std::sin(yawRad), 0.0f, std::cos(yawRad));
+
+    if (sourcePos) {
+        glm::vec3 toSource = *sourcePos - playerPos;
+        toSource.y = 0.0f;
+        const float len = glm::length(toSource);
+        if (len > 0.001f) {
+            if (glm::dot(toSource / len, forward) < 0.10f) {
+                return damage;   // flank or rear hit bypasses the shield
+            }
+        }
+    }
+
+    float localX = 0.0f;
+    float localY = currentBodyCenterHeight();
+    if (hitPoint) {
+        const glm::vec3 delta = *hitPoint - playerPos;
+        localX = glm::dot(delta, right);
+        localY = delta.y;
+    }
+
+    // Large full-height shield with a narrow peek slit at eye level.
+    const float eye = currentEyeHeight();
+    const float winBottom = eye - 0.12f;
+    const float winTop = eye + 0.12f;
+    if (hitPoint && (std::abs(localX) > 0.86f || localY < 0.12f ||
+                     localY > eye + 0.30f)) {
+        return damage;   // above, below or around the shield
+    }
+    if (melee) {
+        // Kicks/melee are stopped by the shield plate.
+        shieldBlockFlash_ = 1.0f;
+        playSoundEffect("bullet_impact",
+                        playerPos + glm::vec3(0.0f, 0.9f, 0.0f), 0.55f, 0.8f);
+        return 0.0f;
+    }
+
+    const bool hitWindow = std::abs(localX) <= 0.24f &&
+                           localY >= winBottom && localY <= winTop;
+    if (hitWindow) {
+        const bool hasWindow =
+            (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_WINDOW) != 0;
+        if (!hasWindow || shieldWindowBroken_ || shieldWindowHits_ <= 0) {
+            return damage;   // open/broken viewport lets the round through
+        }
+        const bool broke = weapon_defs::breaksShieldWindow(
+            static_cast<int>(ammoType));
+        if (broke) {
+            shieldWindowHits_ = 0;
+            shieldWindowBroken_ = true;
+        } else {
+            shieldWindowHits_ = std::max(0, shieldWindowHits_ - 1);
+            if (shieldWindowHits_ <= 0) shieldWindowBroken_ = true;
+        }
+        shieldBlockFlash_ = 1.0f;
+        playSoundEffect("bullet_impact",
+                        playerPos + glm::vec3(0.0f, localY, 0.0f), 0.75f, 1.1f);
+        if (shieldWindowBroken_) {
+            playSoundEffect("explosion",
+                            playerPos + glm::vec3(0.0f, localY, 0.0f), 0.22f,
+                            1.6f);
+        }
+        return 0.0f;
+    }
+
+    // Shield plate blocks the hit.
+    shieldBlockFlash_ = 1.0f;
+    playSoundEffect("bullet_impact",
+                    playerPos + glm::vec3(0.0f, 0.85f, 0.0f), 0.65f, 0.75f);
+    return 0.0f;
+}
+
+bool Game::spawnShieldWall(const glm::vec3& position, float yaw) {
+    for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) {
+        if (droppedWeapons[i].active) continue;
+        DroppedWeapon& slot = droppedWeapons[i];
+        slot = DroppedWeapon{};
+        slot.weapon = SHIELD;
+        slot.position = position;
+        slot.velocity = glm::vec3(0.0f);
+        slot.lifetime = 300.0f;
+        slot.yaw = yaw;
+        slot.active = true;
+        slot.settled = true;
+        slot.shieldWall = true;
+        return true;
+    }
+    return false;
+}
+
+bool Game::checkShieldWallProjectile(Projectile& projectile,
+                                     const glm::vec3& from,
+                                     const glm::vec3& to) {
+    if (projectile.type == 9) return false;   // flame puffs pass/fade naturally
+    const bool bullet = projectile.type == 0 || projectile.type == 3 ||
+                        projectile.type == 4 || projectile.type == 6;
+    for (DroppedWeapon& wall : droppedWeapons) {
+        if (!wall.active || !wall.shieldWall) continue;
+        const float yawRad = glm::radians(wall.yaw);
+        const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+        const glm::vec3 right(-std::sin(yawRad), 0.0f, std::cos(yawRad));
+        auto local = [&](const glm::vec3& p) {
+            const glm::vec3 d = p - wall.position;
+            return glm::vec3(glm::dot(d, right), d.y, glm::dot(d, forward));
+        };
+        const glm::vec3 l0 = local(from);
+        const glm::vec3 l1 = local(to);
+        const glm::vec3 delta = l1 - l0;
+        float tMin = 0.0f, tMax = 1.0f;
+        bool hit = true;
+        auto slab = [&](float p0, float d, float mn, float mx) {
+            if (!hit) return;
+            if (std::abs(d) < 1.0e-6f) {
+                if (p0 < mn || p0 > mx) hit = false;
+                return;
+            }
+            float t1 = (mn - p0) / d;
+            float t2 = (mx - p0) / d;
+            if (t1 > t2) std::swap(t1, t2);
+            tMin = std::max(tMin, t1);
+            tMax = std::min(tMax, t2);
+            if (tMin > tMax) hit = false;
+        };
+        slab(l0.x, delta.x, -0.56f, 0.56f);
+        slab(l0.y, delta.y, 0.08f, 1.84f);
+        slab(l0.z, delta.z, -0.09f, 0.09f);
+        if (!hit) continue;
+
+        const glm::vec3 hitLocal = l0 + delta * tMin;
+        const glm::vec3 hitPoint = from + (to - from) * tMin;
+        const bool inWindow = std::abs(hitLocal.x) <= 0.24f &&
+                              hitLocal.y >= 1.48f && hitLocal.y <= 1.72f;
+        if (inWindow) {
+            const bool hasWindow =
+                (weaponUpgradeMask(SHIELD) & weapon_defs::UPG_SHIELD_WINDOW) != 0;
+            if (!hasWindow || shieldWindowBroken_ || shieldWindowHits_ <= 0) {
+                continue;   // through the open/broken viewport
+            }
+            if (weapon_defs::breaksShieldWindow(
+                    static_cast<int>(projectile.ammoType))) {
+                shieldWindowHits_ = 0;
+                shieldWindowBroken_ = true;
+            } else {
+                shieldWindowHits_ = std::max(0, shieldWindowHits_ - 1);
+                if (shieldWindowHits_ <= 0) shieldWindowBroken_ = true;
+            }
+        }
+
+        projectile.position = hitPoint;
+        if (bullet) {
+            playSoundEffect("bullet_impact", hitPoint, 0.6f);
+            projectile.active = false;
+            if (activeProjectiles > 0) --activeProjectiles;
+            return true;
+        }
+        if (projectile.type == 1 || projectile.type == 5) {
+            if (!projectile.detonated) {
+                projectile.detonated = true;
+                projectile.active = false;
+                if (activeProjectiles > 0) --activeProjectiles;
+                createSimpleExplosion(hitPoint, &projectile);
+            }
+            return true;
+        }
+        if (projectile.type == 2) {
+            if (!projectile.detonated) {
+                projectile.detonated = true;
+                projectile.active = false;
+                if (activeProjectiles > 0) --activeProjectiles;
+                createFlashbangEffect(hitPoint);
+            }
+            return true;
+        }
+        if (projectile.type == 8) {
+            if (!projectile.detonated) {
+                projectile.detonated = true;
+                projectile.active = false;
+                if (activeProjectiles > 0) --activeProjectiles;
+                spawnSmokeCloud(hitPoint);
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 void Game::updateScope(float deltaTime) {
@@ -1622,6 +1897,24 @@ void Game::renderPlacedMines() {
 }
 
 void Game::dropWeapon() {
+    // Dropping the riot shield deploys it upright as a temporary wall that can
+    // be picked back up with E.
+    if (currentWeapon == SHIELD) {
+        if (!weaponOwned(SHIELD)) return;
+        const float yawRad = glm::radians(camera.Yaw);
+        const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+        glm::vec3 pos = playerPos + forward * 0.9f;
+        pos.y = playerPos.y;
+        if (!spawnShieldWall(pos, camera.Yaw)) return;
+        meleeWeapon_ = KNIFE;
+        currentWeapon = KNIFE;
+        currentWeaponInstance = knife;
+        weaponSwitch_ = 1.0f;
+        playUiSound("ui_select");
+        std::cout << "Deployed shield wall at (" << pos.x << ", " << pos.y
+                  << ", " << pos.z << ")" << std::endl;
+        return;
+    }
     // Grenades/mines are thrown, not dropped on the ground.
     if (isMeleeWeapon(currentWeapon)) return;
     if (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
@@ -1629,13 +1922,6 @@ void Game::dropWeapon() {
         return;
     }
     if (!weaponOwned(currentWeapon)) return;
-
-    // Find a free dropped-weapon slot; otherwise do nothing (pool is full).
-    DroppedWeapon* slot = nullptr;
-    for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) {
-        if (!droppedWeapons[i].active) { slot = &droppedWeapons[i]; break; }
-    }
-    if (!slot) return;
 
     // Throw the weapon a bit in front of the player along the aim direction.
     // We use the authored yaw/pitch (like throwPhysicsProps) so it leaves the
@@ -1649,8 +1935,15 @@ void Game::dropWeapon() {
     const glm::vec3 origin = eye + forward * 0.8f;
     const glm::vec3 launch = forward * 5.0f + glm::vec3(0.0f, 1.0f, 0.0f);
 
-    // Remember which weapon is dropped and remove it from the loadout.
+    // Remember which weapon is dropped and remove it from the loadout. The
+    // starter pistol and fallback gear are never manually dropped.
     const WeaponType dropped = currentWeapon;
+    const bool droppable = dropped == PUMP_SHOTGUN || dropped == SNIPER ||
+                           dropped == RPG || dropped == GATLING_GUN ||
+                           dropped == FLAMETHROWER || dropped == PRO_PISTOL;
+    if (!droppable || !spawnDroppedWeaponPickup(dropped, origin, launch, 30.0f)) {
+        return;   // pool full / fallback gear: keep the weapon rather than lose it
+    }
     switch (dropped) {
         case PUMP_SHOTGUN: hasPrimaryShotgun_ = false; break;
         case SNIPER:       hasPrimarySniper_ = false; break;
@@ -1658,24 +1951,25 @@ void Game::dropWeapon() {
         case GATLING_GUN:  hasPrimaryGatling_ = false; break;
         case FLAMETHROWER: hasPrimaryFlamethrower_ = false; break;
         case PRO_PISTOL:   hasProPistol_ = false; break;
-        default: return;   // never drop the starter pistol
+        default: break;
     }
 
-    slot->weapon = dropped;
-    slot->position = origin;
-    slot->velocity = launch;
-    slot->settled = false;
-    slot->lifetime = 30.0f;   // lingers for 30 seconds then despawns
-    slot->active = true;
+    // Drop the remaining spare ammunition as a separate pickup beside the
+    // weapon, so dropping gear also leaves something to recover with E.
+    Weapon* droppedInstance = weaponInstance(dropped);
+    if (droppedInstance && droppedInstance->getReserveAmmo() > 0) {
+        const int rounds = droppedInstance->getReserveAmmo();
+        spawnAmmoDrop(origin, dropped,
+                      droppedInstance->getAmmoType(), rounds,
+                      launch * 0.65f + glm::vec3(0.0f, 0.4f, 0.0f));
+    }
 
-    // Fall back to the starter pistol, which is always owned.
-    currentWeapon = PISTOL;
-    currentWeaponInstance = pistol;
-    weaponSwitch_ = 1.0f;
+    // Fall back to the owned sidearm (pro pistol when owned, else starter).
+    equipFallbackSidearm();
     playUiSound("ui_select");
     std::cout << "Dropped weapon " << static_cast<int>(dropped) << " at ("
-              << slot->position.x << ", " << slot->position.y << ", "
-              << slot->position.z << ")" << std::endl;
+              << origin.x << ", " << origin.y << ", " << origin.z << ")"
+              << std::endl;
 }
 
 void Game::pickupWeapon() {
@@ -1691,31 +1985,15 @@ void Game::pickupWeapon() {
     }
     if (!best) { return; }   // nothing in reach: let E fall through to use/plant
 
-    // Grant it back into the loadout (one primary / one sidearm slot).
-    switch (best->weapon) {
-        case PUMP_SHOTGUN: hasPrimaryShotgun_ = true; hasPrimarySniper_ = false;
-                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false;
-                           hasPrimaryFlamethrower_ = false; break;
-        case SNIPER:       hasPrimarySniper_ = true;  hasPrimaryShotgun_ = false;
-                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false;
-                           hasPrimaryFlamethrower_ = false; break;
-        case RPG:          hasPrimaryRpg_ = true;     hasPrimaryShotgun_ = false;
-                           hasPrimarySniper_ = false;  hasPrimaryGatling_ = false;
-                           hasPrimaryFlamethrower_ = false; break;
-        case GATLING_GUN:  hasPrimaryGatling_ = true; hasPrimaryShotgun_ = false;
-                           hasPrimarySniper_ = false;  hasPrimaryRpg_ = false;
-                           hasPrimaryFlamethrower_ = false; break;
-        case FLAMETHROWER: hasPrimaryFlamethrower_ = true;
-                           hasPrimaryShotgun_ = false; hasPrimarySniper_ = false;
-                           hasPrimaryRpg_ = false;     hasPrimaryGatling_ = false; break;
-        case PRO_PISTOL:   hasProPistol_ = true; break;
-        default: break;
-    }
+    // Grant it into its slot, dropping any previous weapon of that slot.
     const WeaponType picked = best->weapon;
-    best->active = false;
-    switchWeapon(picked);
-    playUiSound("pickup");
-    std::cout << "Picked up weapon " << static_cast<int>(picked) << std::endl;
+    const bool changed = acquireWeapon(picked, true, true);
+    if (changed || weaponOwned(picked)) {
+        best->active = false;
+        if (!changed) switchWeapon(picked);
+        playUiSound("pickup");
+        std::cout << "Picked up weapon " << static_cast<int>(picked) << std::endl;
+    }
 }
 
 void Game::updateDroppedWeapons(float deltaTime) {
@@ -1724,7 +2002,8 @@ void Game::updateDroppedWeapons(float deltaTime) {
         if (!d.active) continue;
 
         // Simple thrown physics: fall under gravity until the weapon lands on
-        // the ground under it, then rest there.
+        // the ground under it, then rest there. Deployed shield walls are
+        // static cover and only age out.
         if (!d.settled) {
             d.velocity.y -= 15.0f * deltaTime;
             d.position += d.velocity * deltaTime;
@@ -1762,22 +2041,262 @@ void Game::renderDroppedWeapons() {
         if (!d.active) continue;
         // Draw the weapon's own viewmodel lying flat on the ground.
         const int weaponIndex = static_cast<int>(d.weapon);
+        const int modelIndex = d.weapon == PRO_PISTOL ? static_cast<int>(PISTOL)
+                                                      : weaponIndex;
         // Fade out during the last second of its lifetime.
         if (d.lifetime < 1.0f && std::fmod(d.lifetime, 0.2f) < 0.1f) continue;
+
+        if (d.shieldWall) {
+            const float yawRad = glm::radians(d.yaw);
+            const glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+            const glm::vec3 left(std::sin(yawRad), 0.0f, -std::cos(yawRad));
+            glm::mat4 root(1.0f);
+            root[0] = glm::vec4(left, 0.0f);
+            root[1] = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            root[2] = glm::vec4(forward, 0.0f);
+            root[3] = glm::vec4(d.position, 1.0f);
+            auto box = [&](const glm::vec3& c, const glm::vec3& s,
+                           const glm::vec3& col) {
+                glm::mat4 m = glm::translate(root, c);
+                m = glm::scale(m, s);
+                renderer.drawCube(m, col);
+            };
+            const glm::vec3 steel(0.36f, 0.40f, 0.46f);
+            const glm::vec3 dark(0.16f, 0.18f, 0.21f);
+            const uint16_t up = weaponUpgradeMask(SHIELD);
+            // Overall plate with a real opening for the viewport window.
+            box(glm::vec3(0.0f, 0.68f, 0.0f), glm::vec3(1.10f, 1.20f, 0.10f), steel);
+            box(glm::vec3(0.0f, 1.76f, 0.0f), glm::vec3(1.10f, 0.14f, 0.10f), steel);
+            box(glm::vec3(-0.365f, 1.48f, 0.0f), glm::vec3(0.37f, 0.42f, 0.10f), steel);
+            box(glm::vec3(0.365f, 1.48f, 0.0f), glm::vec3(0.37f, 0.42f, 0.10f), steel);
+            box(glm::vec3(0.0f, 0.12f, 0.0f), glm::vec3(1.14f, 0.10f, 0.14f), dark);
+            if (up & weapon_defs::UPG_SHIELD_FLASH) {
+                box(glm::vec3(-0.38f, 1.05f, 0.065f),
+                    glm::vec3(0.18f, 0.70f, 0.025f), glm::vec3(1.0f, 0.86f, 0.22f));
+                box(glm::vec3(0.38f, 1.05f, 0.065f),
+                    glm::vec3(0.18f, 0.70f, 0.025f), glm::vec3(1.0f, 0.86f, 0.22f));
+            }
+            if (up & weapon_defs::UPG_SHIELD_SPIKES) {
+                for (int sx = -1; sx <= 1; sx += 2) {
+                    for (int sy = 0; sy < 3; ++sy) {
+                        box(glm::vec3(sx * 0.30f, 0.40f + sy * 0.28f, 0.09f),
+                            glm::vec3(0.10f, 0.10f, 0.12f),
+                            glm::vec3(0.62f, 0.66f, 0.70f));
+                    }
+                }
+            }
+            continue;
+        }
 
         glm::mat4 m = glm::translate(glm::mat4(1.0f), d.position);
         m = glm::rotate(m, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         m = glm::rotate(m, glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         m = glm::scale(m, glm::vec3(0.6f));
-        if (weaponIndex >= 0 && weaponIndex < weapon_defs::kWeaponCount && weaponModels_[weaponIndex] &&
-            weaponModels_[weaponIndex]->isLoaded()) {
-            renderer.submitModel(weaponModels_[weaponIndex].get(),
-                                  &weaponModelAnims_[weaponIndex], m);
+        if (modelIndex >= 0 && modelIndex < weapon_defs::kWeaponCount &&
+            weaponModels_[modelIndex] && weaponModels_[modelIndex]->isLoaded()) {
+            renderer.submitModel(weaponModels_[modelIndex].get(),
+                                  &weaponModelAnims_[modelIndex], m);
         } else {
             // Fallback: a simple box in a weapon-ish colour.
             glm::mat4 box = glm::translate(glm::mat4(1.0f), d.position);
             box = glm::scale(box, glm::vec3(0.5f, 0.12f, 0.14f));
             renderer.drawCube(box, glm::vec3(0.32f, 0.30f, 0.26f));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dropped ammo pickups
+// ---------------------------------------------------------------------------
+
+bool Game::spawnAmmoDrop(const glm::vec3& position, WeaponType weapon,
+                         ammo::Type ammoType, int rounds,
+                         const glm::vec3& launch) {
+    if (rounds <= 0) return false;
+    DroppedAmmo* slot = nullptr;
+    for (int i = 0; i < MAX_DROPPED_AMMO; ++i) {
+        if (!droppedAmmo[i].active) { slot = &droppedAmmo[i]; break; }
+    }
+    if (!slot) return false;
+    slot->weapon = weapon;
+    slot->ammoType = ammo::valid(ammoType) ? ammoType : ammo::FMJ;
+    slot->rounds = rounds;
+    slot->position = position;
+    slot->velocity = launch;
+    slot->settled = launch.x == 0.0f && launch.y == 0.0f && launch.z == 0.0f;
+    slot->lifetime = 40.0f;
+    slot->active = true;
+    return true;
+}
+
+namespace {
+int ammoDropRoundsForWeapon(int weapon) {
+    switch (weapon) {
+        case 0: case 9:  return 18;  // pistols
+        case 1:          return 6;   // pump shotgun
+        case 2:          return 3;   // sniper
+        case 10:         return 1;   // RPG
+        case 11:         return 60;  // gatling
+        case 14:         return 24;  // flamethrower
+        default:         return 0;
+    }
+}
+} // namespace
+
+void Game::maybeDropUndeadAmmo(const Enemy& enemy) {
+    if (!isUndeadMode()) return;
+    const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
+                                  ? enemy.undeadKind
+                                  : undead::WALKER;
+    const undead::Def& def = undead::def(kind);
+    const bool guaranteed = def.boss || kind == undead::JUGGERNAUT ||
+                            kind == undead::BEHEMOTH;
+    // Regular undead drop ammunition roughly two times in five; bosses and
+    // heavies always leave a supply box.
+    if (!guaranteed && std::rand() % 100 >= 40) return;
+
+    // Prefer the currently held firearm; otherwise fall back to an owned
+    // primary, the pro pistol, or the starter pistol.
+    WeaponType dropWeapon = PISTOL;
+    Weapon* held = weaponInstance(currentWeapon);
+    if (weaponOwned(currentWeapon) && held && held->isFirearm() &&
+        ammoDropRoundsForWeapon(static_cast<int>(currentWeapon)) > 0) {
+        dropWeapon = currentWeapon;
+    } else if (hasPrimaryFlamethrower_) dropWeapon = FLAMETHROWER;
+    else if (hasPrimaryGatling_)      dropWeapon = GATLING_GUN;
+    else if (hasPrimaryRpg_)          dropWeapon = RPG;
+    else if (hasPrimarySniper_)       dropWeapon = SNIPER;
+    else if (hasPrimaryShotgun_)      dropWeapon = PUMP_SHOTGUN;
+    else if (hasProPistol_)           dropWeapon = PRO_PISTOL;
+
+    int rounds = ammoDropRoundsForWeapon(static_cast<int>(dropWeapon));
+    if (def.boss || kind == undead::JUGGERNAUT ||
+        kind == undead::BEHEMOTH || kind == undead::BRUTE) {
+        rounds *= 2;
+    }
+    if (rounds <= 0) return;
+
+    const float angle = static_cast<float>(std::rand() % 628) / 100.0f;
+    const glm::vec3 launch(std::cos(angle) * 1.2f, 1.4f,
+                           std::sin(angle) * 1.2f);
+    const glm::vec3 at(enemy.x, enemy.y + 0.75f,
+                       enemy.z);
+    spawnAmmoDrop(at, dropWeapon, weaponAmmo(dropWeapon), rounds, launch);
+}
+
+bool Game::pickupAmmo() {
+    const glm::vec3 playerCentre = playerPos + glm::vec3(0.0f, 0.8f, 0.0f);
+    DroppedAmmo* best = nullptr;
+    float bestDist = 2.2f;
+    for (int i = 0; i < MAX_DROPPED_AMMO; ++i) {
+        DroppedAmmo& d = droppedAmmo[i];
+        if (!d.active) continue;
+        if (!weaponOwned(d.weapon)) continue;
+        const glm::vec3 delta = d.position - playerCentre;
+        const float horizontal = std::sqrt(delta.x * delta.x + delta.z * delta.z);
+        if (horizontal > bestDist || std::abs(delta.y) > 2.4f) continue;
+        bestDist = horizontal;
+        best = &d;
+    }
+    if (!best) return false;
+
+    Weapon* weapon = weaponInstance(best->weapon);
+    if (!weapon) return false;
+    const int added = weapon->addReserveAmmo(best->rounds);
+    if (added <= 0) return false;
+
+    if (ammo::valid(best->ammoType) &&
+        weapon_defs::ammoAllowedForWeapon(static_cast<int>(best->weapon),
+                                          static_cast<int>(best->ammoType))) {
+        setWeaponAmmo(best->weapon, best->ammoType);
+    }
+    // Keep legacy grenade mirrors in sync if a non-firearm pickup is added.
+    if (best->weapon == GRENADE) grenadeCount = grenade ? grenade->getAmmo() : 0;
+    if (best->weapon == FLASHBANG) flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+    if (best->weapon == AP_MINE) apMineCount = apMine ? apMine->getAmmo() : 0;
+    if (best->weapon == SMOKE_GRENADE) smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
+
+    playSoundEffect("ammo_pickup", best->position, 0.8f);
+    std::cout << "Picked up " << added << " " << ammo::name(best->ammoType)
+              << " rounds for " << weapon_defs::def(static_cast<int>(best->weapon)).name
+              << std::endl;
+    best->active = false;
+    return true;
+}
+
+void Game::updateDroppedAmmo(float deltaTime) {
+    for (int i = 0; i < MAX_DROPPED_AMMO; ++i) {
+        DroppedAmmo& d = droppedAmmo[i];
+        if (!d.active) continue;
+        if (!d.settled) {
+            d.velocity.y -= 15.0f * deltaTime;
+            d.position += d.velocity * deltaTime;
+            float groundY = d.position.y;
+            bool found = false;
+            if (currentMap) {
+                const glm::vec3 mn(d.position.x - 0.12f, d.position.y + 0.2f,
+                                   d.position.z - 0.12f);
+                const glm::vec3 mx(d.position.x + 0.12f, d.position.y + 0.2f,
+                                   d.position.z + 0.12f);
+                float height = d.position.y;
+                glm::vec3 nrm;
+                if (groundSurfaceUnderBox(mn, mx, 18.0f, 1.0f, height, nrm)) {
+                    groundY = height;
+                    found = true;
+                }
+            } else {
+                found = true;
+            }
+            if (found && d.position.y <= groundY + 0.12f) {
+                d.position.y = groundY + 0.12f;
+                d.velocity = glm::vec3(0.0f);
+                d.settled = true;
+            }
+        }
+        d.lifetime -= deltaTime;
+        if (d.lifetime <= 0.0f) d.active = false;
+    }
+}
+
+void Game::renderDroppedAmmo() {
+    for (int i = 0; i < MAX_DROPPED_AMMO; ++i) {
+        const DroppedAmmo& d = droppedAmmo[i];
+        if (!d.active) continue;
+        // Blink out during the last second of its lifetime.
+        if (d.lifetime < 1.0f && std::fmod(d.lifetime, 0.2f) < 0.1f) continue;
+
+        const ammo::Color stripe = ammo::stripeColor(d.ammoType);
+        const glm::vec3 stripeColor(stripe.r, stripe.g, stripe.b);
+        const bool explosive = d.weapon == RPG;
+        const glm::vec3 boxColor = explosive ? glm::vec3(0.28f, 0.20f, 0.14f)
+                                             : glm::vec3(0.20f, 0.27f, 0.16f);
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), d.position);
+        m = glm::rotate(m, glm::radians(d.settled ? 18.0f : 0.0f),
+                        glm::vec3(0.0f, 1.0f, 0.0f));
+        m = glm::scale(m, explosive ? glm::vec3(0.42f, 0.22f, 0.24f)
+                                    : glm::vec3(0.34f, 0.18f, 0.24f));
+        renderer.drawCube(m, boxColor);
+
+        // Bright ammo-type band across the lid so the pickup reads at range.
+        glm::mat4 band = glm::translate(glm::mat4(1.0f), d.position +
+                                        glm::vec3(0.0f, explosive ? 0.02f : 0.10f,
+                                                  0.0f));
+        band = glm::rotate(band, glm::radians(d.settled ? 18.0f : 0.0f),
+                           glm::vec3(0.0f, 1.0f, 0.0f));
+        band = glm::scale(band, explosive ? glm::vec3(0.26f, 0.05f, 0.27f)
+                                          : glm::vec3(0.20f, 0.055f, 0.255f));
+        renderer.drawCube(band, stripeColor);
+
+        // Upright casing(s) poking out of the box for the primary weapons.
+        if (!explosive && d.weapon != PISTOL && d.weapon != PRO_PISTOL) {
+            glm::mat4 round = glm::translate(
+                glm::mat4(1.0f), d.position + glm::vec3(-0.07f, 0.16f, 0.02f));
+            round = glm::scale(round, glm::vec3(0.055f, 0.16f, 0.055f));
+            renderer.drawCube(round, stripeColor * 0.85f);
+            round = glm::translate(
+                glm::mat4(1.0f), d.position + glm::vec3(0.06f, 0.155f, -0.02f));
+            round = glm::scale(round, glm::vec3(0.050f, 0.15f, 0.050f));
+            renderer.drawCube(round, glm::vec3(0.72f, 0.55f, 0.22f));
         }
     }
 }
@@ -1847,6 +2366,14 @@ void Game::updateProjectiles(float deltaTime) {
                 }
                 activeProjectiles--;
             };
+
+            // Deployed riot-shield walls block projectiles (and absorb shots
+            // on their bullet-resistant window when that upgrade is fitted).
+            if (projectiles[i].active &&
+                checkShieldWallProjectile(projectiles[i], prevPos,
+                                          projectiles[i].position)) {
+                continue;
+            }
             
             // Check map block collisions for grenades/flashbangs (they should bounce, not stick)
             if ((isGrenade || isFlashbang || isRpg || isSmoke) && currentMap) {
@@ -2312,8 +2839,7 @@ void Game::updateFlameParticle(int index, float deltaTime) {
             p.hitMask |= bit;
 
             const float damage = flamethrower::kDirectDamage * p.damageScale * energy;
-            enemy.health -= damage;
-            enemy.anim.damage = 1.0f;
+            applyEnemyDamage(enemy, damage);
             applyBurnToEnemy(enemy, flamethrower::kBurnDps * p.damageScale,
                              flamethrower::kBurnDuration);
             if (flameHitSoundCooldown_ <= 0.0f) {
@@ -2321,7 +2847,6 @@ void Game::updateFlameParticle(int index, float deltaTime) {
                 playUiSound("hitmarker");
                 flameHitSoundCooldown_ = 0.09f;
             }
-            if (enemy.health <= 0.0f) killEnemy(enemy);
         }
 
         // Networked bodies / offline bots.
@@ -2511,17 +3036,15 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
             float distance = distanceToBody(position, enemyFeet, enemyHeight);
             if (distance < explosionRadius) {
                 float scaleMult = 1.0f;
-                if (isUndeadMode()) {
+                if (isUndeadMode() || enemies[j].undeadActor) {
                     scaleMult = undeadIncomingDamageScale(
                         enemies[j], UNDEAD_DMG_EXPLOSION, glm::vec3(0.0f));
                 }
-                enemies[j].health -= blastDamage * scaleMult;
-                enemies[j].anim.damage = 1.0f;
+                applyEnemyDamage(enemies[j], blastDamage * scaleMult);
                 playUiSound("hitmarker");
                 std::cout << "Enemy hit by explosion! Health: " << enemies[j].health << std::endl;
 
-                if (enemies[j].health <= 0.0f) {
-                    killEnemy(enemies[j]);
+                if (!enemies[j].alive) {
                     std::cout << "Enemy killed by explosion!" << std::endl;
                 }
             }
@@ -2555,17 +3078,35 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     }
 }
 
-void Game::createFlashbangEffect(glm::vec3 position) {
+void Game::createFlashbangEffect(glm::vec3 position, bool blindLocal) {
     std::cout << "FLASH! Flashbang detonated at: (" << position.x << ", " << position.y << ", " << position.z << ")" << std::endl;
 
     playSoundEffect("flashbang_explode", position);
+    float flashRadius = 12.0f; // 12 unit flash radius
+
+    // Disorient enemies in the blast radius (a real stun timer, not only log).
+    for (int j = 0; j < MAX_ENEMIES; j++) {
+        if (!enemies[j].active || !enemies[j].alive) continue;
+        const glm::vec3 enemyPos(enemies[j].x, enemies[j].y, enemies[j].z);
+        const float enemyDistance = glm::length(position - enemyPos);
+        if (enemyDistance < flashRadius) {
+            const float strength = 1.0f - enemyDistance / flashRadius;
+            enemies[j].flashTimer = std::max(
+                enemies[j].flashTimer, 1.5f + 2.5f * std::max(0.0f, strength));
+            std::cout << "Enemy disoriented by flashbang!" << std::endl;
+        }
+    }
+
+    if (!blindLocal) {
+        // A shield flash never blinds the user.
+        return;
+    }
 
     // The flash is seen from the eyes, not the feet. Using the feet as the ray
     // origin made a flashbang on lower ground (or on the floor below a ledge)
     // look "blocked" even when the camera could see it directly.
     const glm::vec3 eye = camera.Position;
     float playerDistance = glm::length(position - eye);
-    float flashRadius = 12.0f; // 12 unit flash radius (increased for more aggressive effect)
 
     // Check if there's a wall between the eyes and the flashbang (but ignore
     // walls very close to the flashbang itself).
@@ -2635,17 +3176,6 @@ void Game::createFlashbangEffect(glm::vec3 position) {
     flashEffectTime = duration;
     isFlashed = true;
     std::cout << "Player flashed! Duration: " << flashEffectTime << " seconds (facing: " << facing << ", distance: " << playerDistance << ")" << std::endl;
-
-    // Disorient enemies temporarily (log-only for now)
-    for (int j = 0; j < MAX_ENEMIES; j++) {
-        if (enemies[j].active && enemies[j].alive) {
-            glm::vec3 enemyPos(enemies[j].x, enemies[j].y, enemies[j].z);
-            float enemyDistance = glm::length(position - enemyPos);
-            if (enemyDistance < flashRadius) {
-                std::cout << "Enemy disoriented by flashbang!" << std::endl;
-            }
-        }
-    }
 }
 
 void Game::updateFlashbangEffect(float deltaTime) {
@@ -3287,36 +3817,61 @@ void Game::renderBulletHoles() {
 
 void Game::killEnemy(Enemy& enemy) {
     if (!enemy.alive) return;
+    const bool undead = isUndeadMode() || enemy.undeadActor;
+    // When the co-op host applies a peer's hit action, the peer gets credit
+    // (and local drops); the host only runs the shared death consequences.
+    const bool remoteCredit = undead && undeadApplyingRemoteDamage_;
+    // The peer that landed the killing blow gets optimistic local feedback,
+    // while the host owns the authoritative explosion / gas hazards.
+    const bool peerClient = undead && networkClient && networkClient->isConnected() &&
+                            !undeadIsHost();
     // Leave the slot active for a moment so the body can collapse visibly;
     // updateEnemies() retires it after deathTimer reaches zero.
     enemy.alive = false;
     enemy.anim.death = 0.0f;
     enemy.deathTimer = 2.8f;
-    kills_++;
-    if (isUndeadMode()) {
+    if (!remoteCredit) ++kills_;
+    if (undead) {
         const undead::Kind kind = undead::validKind(static_cast<int>(enemy.undeadKind))
                                       ? enemy.undeadKind
                                       : undead::WALKER;
         const int reward = undead::def(kind).reward;
-        money_ = std::min(economy::kMaxMoney, money_ + reward);
-        ++undeadWaveKilled_;
-        playSoundEffect("enemy_death",
-                        glm::vec3(enemy.x, enemy.y + 1.0f, enemy.z), 0.85f);
-        std::cout << "Undead " << undead::name(kind) << " defeated (+$"
-                  << reward << ")" << std::endl;
+        if (isUndeadMode()) {
+            if (!remoteCredit) {
+                money_ = std::min(economy::kMaxMoney, money_ + reward);
+                maybeDropUndeadAmmo(enemy);
+            }
+            ++undeadWaveKilled_;
+        }
+        const glm::vec3 deathPos(enemy.x, enemy.y + 1.0f, enemy.z);
+        if (kind == undead::BOSS) {
+            playSoundEffect("undead_boss_roar", deathPos, 0.95f);
+        } else {
+            playSoundEffect("undead_death", deathPos, 0.68f,
+                            0.94f + static_cast<float>(std::rand() % 12) * 0.01f);
+            // Layer the kind's own dying voice over the generic collapse.
+            playSoundEffect(undeadVoiceSound(kind), deathPos, 0.80f, 0.74f);
+        }
+        if (!remoteCredit) {
+            std::cout << "Undead " << undead::name(kind) << " defeated";
+            if (isUndeadMode()) std::cout << " (+$" << reward << ")";
+            std::cout << std::endl;
+        }
         const undead::Def& def = undead::def(kind);
         const float abilityDamage =
             def.damage * undead::damageScale(undeadWave_);
-        if (kind == undead::BLOATER) {
+        if (!peerClient && kind == undead::BLOATER) {
+            playSoundEffect("undead_bloater_burst", deathPos, 0.95f);
             detonateUndeadBlast(enemy, 3.5f, abilityDamage, true);
-        } else if (kind == undead::SCREAMER && enemy.fuseTimer > 0.0f) {
+        } else if (!peerClient && kind == undead::SCREAMER &&
+                   enemy.fuseTimer > 0.0f) {
             detonateUndeadBlast(enemy, 3.0f, abilityDamage, true);
-        } else if (kind == undead::GAS_GHOUL) {
+        } else if (!peerClient && kind == undead::GAS_GHOUL) {
             spawnUndeadGasCloud(glm::vec3(enemy.x, enemy.y, enemy.z),
                                 2.4f, 5.0f, abilityDamage * 1.5f);
         }
     }
-    playUiSound("kill_bling");
+    if (!remoteCredit) playUiSound("kill_bling");
     std::cout << "Enemy defeated!" << std::endl;
 }
 
@@ -3345,6 +3900,7 @@ void Game::spawnEnemy(const glm::vec3& position) {
             enemies[i].burnTime = 0.0f;
             enemies[i].burnDps = 0.0f;
             enemies[i].undeadKind = undead::WALKER;
+            enemies[i].undeadActor = false;
             enemies[i].attackCooldown = 0.0f;
             enemies[i].navPath.clear();
             enemies[i].navIndex = 0;
@@ -3416,9 +3972,7 @@ void Game::applyFragmentationCone(Projectile& projectile, const glm::vec3& impac
                                 : 1.0f;
         float factor = 0.0f;
         if (!inCone(glm::vec3(enemy.x, enemy.y + 0.9f * scale, enemy.z), factor)) continue;
-        enemy.health -= baseDamage * factor;
-        enemy.anim.damage = 1.0f;
-        if (enemy.health <= 0.0f) killEnemy(enemy);
+        applyEnemyDamage(enemy, baseDamage * factor);
     }
 
     // Remote bodies this client owns (networked teammates/enemies or bots).
@@ -3489,10 +4043,9 @@ void Game::updateBurns(float deltaTime) {
         Enemy& enemy = enemies[i];
         if (!enemy.active || !enemy.alive || enemy.burnTime <= 0.0f) continue;
         const float step = std::min(deltaTime, enemy.burnTime);
-        enemy.health -= enemy.burnDps * step;
+        applyEnemyDamage(enemy, enemy.burnDps * step);
         enemy.burnTime = std::max(0.0f, enemy.burnTime - deltaTime);
         if (enemy.burnTime <= 0.0f) enemy.burnDps = 0.0f;
-        if (enemy.health <= 0.0f) killEnemy(enemy);
     }
 
     // Remote bodies / offline bots owned by this client.
@@ -3524,11 +4077,15 @@ void Game::updateBurns(float deltaTime) {
     // Local player.
     if (playerBurnTime_ > 0.0f && !isDead) {
         const float step = std::min(deltaTime, playerBurnTime_);
-        playerHealth -= playerBurnDps_ * step;
+        if (opInfiniteHealth_) {
+            playerHealth = playerMaxHealth;
+        } else {
+            playerHealth -= playerBurnDps_ * step;
+        }
         playerBurnTime_ = std::max(0.0f, playerBurnTime_ - deltaTime);
         if (playerBurnTime_ <= 0.0f) playerBurnDps_ = 0.0f;
         damageEffectTime = std::max(damageEffectTime, 0.25f);
-        if (playerHealth <= 0.0f) {
+        if (playerHealth <= 0.0f && !opInfiniteHealth_) {
             playerHealth = 0.0f;
             dieLocally();
         }
@@ -3626,10 +4183,10 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
         humanoid::hitZone(best.point, enemyFeet, target.yaw);
     float damage = ammoDamage(projectile,
                               humanoid::damageMultiplier(zone));
-    if (isUndeadMode()) {
+    if (isUndeadMode() || target.undeadActor) {
         damage *= undeadIncomingDamageScale(
             target, UNDEAD_DMG_BULLET, projectile.velocity,
-            zone == humanoid::HitZone::Head);
+            zone == humanoid::HitZone::Head, &best.point, projectile.ammoType);
     }
     if (damage <= 0.0f) {
         // Shielder absorbed a frontal body shot: the round still stops.
@@ -3638,8 +4195,7 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
         activeProjectiles--;
         return true;
     }
-    target.health -= damage;
-    target.anim.damage = 1.0f;
+    applyEnemyDamage(target, damage);
 
     // Incendiary rounds keep burning after the hit.
     if (ammo::burnDps(projectile.ammoType) > 0.0f) {
@@ -3658,9 +4214,7 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
               << humanoid::damageMultiplier(zone) << ")! Health: "
               << target.health << std::endl;
 
-    if (target.health <= 0.0f) {
-        killEnemy(target);
-    }
+    // applyEnemyDamage() already routed the kill to killEnemy().
     // Bullets stop at the body they hit (throwables are handled above and must
     // stay active until the caller detonates them).
     projectile.active = false;
@@ -3674,8 +4228,26 @@ void Game::updateEnemies(float deltaTime) {
         updateUndeadMode(deltaTime);
         return;
     }
+    // Undead spawned through the console in a normal mode keep their own
+    // undead AI (walking, specials, thread/leap logic) and are skipped by the
+    // legacy practice-target loop below.
+    bool hasUndeadActors = false;
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (enemies[i].active && enemies[i].undeadActor) {
+            hasUndeadActors = true;
+            break;
+        }
+    }
+    bool hasUndeadFx = false;
+    for (const EnemyProjectile& p : enemyProjectiles)
+        if (p.active) { hasUndeadFx = true; break; }
+    for (const UndeadHazard& h : undeadHazards)
+        if (h.active) { hasUndeadFx = true; break; }
+    if (hasUndeadActors) updateUndeadEnemies(deltaTime);
+    if (hasUndeadActors || hasUndeadFx) updateUndeadEffects(deltaTime);
     for (int i = 0; i < MAX_ENEMIES; i++) {
         if (!enemies[i].active) continue;
+        if (enemies[i].undeadActor) continue;
 
         if (enemies[i].alive) {
             // Calculate direction to player
@@ -3753,8 +4325,19 @@ bool Game::checkProjectilePlayerBody(Projectile& projectile) {
     return true;
 }
 
-void Game::damagePlayer(float damage, ammo::Type ammoType) {
+void Game::damagePlayer(float damage, ammo::Type ammoType,
+                        const glm::vec3* sourcePos, const glm::vec3* hitPoint,
+                        bool melee, bool shieldBlockable) {
     if (isDead || spawnProtectionTimer_ > 0.0f) return; // Dead or spawn-protected
+    if (opInfiniteHealth_) {
+        playerHealth = playerMaxHealth;
+        return;
+    }
+    if (shieldBlockable) {
+        damage = shieldApplyIncomingDamage(damage, ammoType, sourcePos, hitPoint,
+                                           melee);
+        if (damage <= 0.0f) return;
+    }
     
     if (!isConnectedToServer()) absorbArmor(damage, ammoType);
     if (damage <= 0.0f) return;
@@ -4452,7 +5035,7 @@ void Game::endRound(int winner, RoundEndReason reason) {
         if (distToBomb < 12.0f) {
             // A blast that reaches the body always deals the full damage; it
             // does not taper off towards the edge of the radius.
-            damagePlayer(100.0f);
+            damagePlayer(100.0f, ammo::FMJ, nullptr, nullptr, false, false);
         }
     }
 }
@@ -4641,7 +5224,11 @@ void Game::updateLocalBots(float deltaTime) {
     const bool playerAlive = !isDead && !spectatorMode && gameState == PLAYING;
     localBots_->update(
         deltaTime, playerPos, playerTeam & 1, playerAlive,
-        [this](float damage) { damagePlayer(damage); },
+        [this](float damage, const glm::vec3& source, uint8_t projectileType) {
+            ammo::Type ammoType = ammo::FMJ;
+            if (projectileType == 4) ammoType = ammo::FMJ;   // sniper
+            damagePlayer(damage, ammoType, &source, nullptr, false);
+        },
         [this](const glm::vec3& origin, const glm::vec3& velocity, uint8_t type) {
             // Visible tracer round. Damage is already applied by the bot AI,
             // but the round still travels from the muzzle, collides with the

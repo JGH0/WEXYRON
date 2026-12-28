@@ -396,6 +396,7 @@ Game::Game(int width, int height)
     battleAxe = new BattleAxe();
     mace      = new Mace();
     lungeMine = new LungeMine();
+    shield    = new RiotShield();
     rpg       = new Rpg();
     gatlingGun = new GatlingGun();
     apMine    = new AntiPersonnelMine();
@@ -527,6 +528,7 @@ Game::Game(int width, int height)
     glfwSetWindowUserPointer(window, this);
     glfwSetCursorPosCallback(window, mouseCallback);
     glfwSetScrollCallback(window, scrollCallback);
+    glfwSetCharCallback(window, charCallback);
     // Start in the menu (NORMAL in init()); enable raw motion now so the
     // first capture does not need a restart, and focus the game window so
     // the console does not steal the first click.
@@ -569,6 +571,7 @@ Game::~Game() {
     delete mace;
     delete lungeMine;
     delete flamethrower;
+    delete shield;
     if (currentMap) delete currentMap;
 
     // glTF models own GPU buffers/textures (via the render backend): release
@@ -672,6 +675,22 @@ void Game::initModels() {
                   << " clips)" << std::endl;
     }
 
+    // Bespoke undead / boss models, one baked glTF per archetype.
+    for (int i = 0; i < undead::KIND_COUNT; ++i) {
+        const std::string path = std::string("assets/models/undead_") +
+                                 undead::modelStem(static_cast<undead::Kind>(i)) +
+                                 ".glb";
+        undeadModels_[i] = std::make_unique<GltfModel>();
+        if (!undeadModels_[i]->load(path)) {
+            std::cerr << "[models] " << path << ": " << undeadModels_[i]->error()
+                      << " (falling back to layered humanoid)" << std::endl;
+            undeadModels_[i].reset();
+        } else {
+            std::cout << "[models] " << path << std::endl;
+        }
+    }
+    for (int i = 0; i < MAX_ENEMIES; ++i) undeadModelAnimKind_[i] = -1;
+
     // Bomb prop with a baked blinking-light clip.
     bombModel_ = std::make_unique<GltfModel>();
     if (!bombModel_->load("assets/models/bomb.glb")) {
@@ -701,6 +720,7 @@ void Game::initModels() {
         "assets/models/weapon_ap_mine.glb",
         nullptr,    // SMOKE_GRENADE (procedural fallback)
         "assets/models/weapon_flamethrower.glb",
+        nullptr,    // SHIELD (procedural fallback)
     };
     for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
         if (!kFiles[i]) continue;
@@ -1234,9 +1254,14 @@ void Game::resetGame() {
     for (int i = 0; i < MAX_BULLET_HOLES; i++)
         bulletHoles[i].lifetime = 0.0f;
 
-    // Placed mines and dropped weapons do not survive a map/match reset.
+    const bool preserveUndead = isUndeadMode() && preserveUndeadOnRespawn_;
+    // Placed mines, dropped weapons and dropped ammo do not survive a reset,
+    // except that a co-op Undead respawn preserves nearby floor loot.
     for (int i = 0; i < MAX_PLACED_MINES; ++i) placedMines[i].active = false;
-    for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
+    if (!preserveUndead) {
+        for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
+        for (int i = 0; i < MAX_DROPPED_AMMO; ++i) droppedAmmo[i] = DroppedAmmo{};
+    }
     // Smoke screens are tied to the map/round as well.
     for (SmokeCloud& cloud : smokeClouds) cloud.active = false;
     // Burning ground / pooled fuel does not survive a respawn or new round.
@@ -1244,25 +1269,28 @@ void Game::resetGame() {
     flameHitSoundCooldown_ = 0.0f;
 
     // Enemies (and clear any falling Undead supply crates on respawn).
-    activeEnemies = 0;
-    for (int i = 0; i < MAX_ENEMIES; i++) {
-        enemies[i].active = false;
-        enemies[i].alive  = false;
-        enemies[i].undeadKind = undead::WALKER;
-        enemies[i].maxHealth = 50.0f;
-        enemies[i].attackCooldown = 0.0f;
-        enemies[i].navPath.clear();
-        enemies[i].navIndex = 0;
-        enemies[i].verticalVelocity = 0.0f;
-        enemies[i].stuckTimer = 0.0f;
-        enemies[i].revealStationaryTime = 0.0f;
-        enemies[i].revealBlinkTime = -1.0f;
-        enemies[i].wanderTimer = 0.0f;
-        enemies[i].wanderSide = 1.0f;
+    if (!preserveUndead) {
+        activeEnemies = 0;
+        for (int i = 0; i < MAX_ENEMIES; i++) {
+            enemies[i].active = false;
+            enemies[i].alive  = false;
+            enemies[i].undeadKind = undead::WALKER;
+            enemies[i].undeadActor = false;
+            enemies[i].maxHealth = 50.0f;
+            enemies[i].attackCooldown = 0.0f;
+            enemies[i].navPath.clear();
+            enemies[i].navIndex = 0;
+            enemies[i].verticalVelocity = 0.0f;
+            enemies[i].stuckTimer = 0.0f;
+            enemies[i].revealStationaryTime = 0.0f;
+            enemies[i].revealBlinkTime = -1.0f;
+            enemies[i].wanderTimer = 0.0f;
+            enemies[i].wanderSide = 1.0f;
+        }
+        for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
+        supplyPlane_ = SupplyPlane{};
+        if (isUndeadMode()) resetUndeadRun();
     }
-    for (SupplyDrop& drop : supplyDrops) drop = SupplyDrop{};
-    supplyPlane_ = SupplyPlane{};
-    if (isUndeadMode()) resetUndeadRun();
 
     // Weapons
     currentWeapon    = PISTOL;
@@ -1288,6 +1316,11 @@ void Game::resetGame() {
 
     // Ammo: every round starts with full magazines. Economic rounds keep the
     // pistol/knife and whatever was bought; other modes own everything.
+    shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+    shieldWindowBroken_ = false;
+    shieldFlashCooldown_ = 0.0f;
+    shieldFlashAnim_ = 0.0f;
+    shieldBlockFlash_ = 0.0f;
     refillAllAmmo();
     resetRoundLoadout();
 
@@ -1323,6 +1356,28 @@ void Game::resetGame() {
 // Economy, loadouts and ammo
 // ---------------------------------------------------------------------------
 
+Weapon* Game::weaponInstance(WeaponType weapon) const {
+    switch (weapon) {
+        case PISTOL:       return pistol;
+        case PRO_PISTOL:   return proPistol;
+        case PUMP_SHOTGUN: return shotgun;
+        case SNIPER:       return sniper;
+        case GRENADE:      return grenade;
+        case FLASHBANG:    return flashbang;
+        case KNIFE:        return knife;
+        case BATTLE_AXE:   return battleAxe;
+        case MACE:         return mace;
+        case LUNGE_MINE:   return lungeMine;
+        case RPG:          return rpg;
+        case GATLING_GUN:  return gatlingGun;
+        case AP_MINE:      return apMine;
+        case SMOKE_GRENADE:return smokeGrenade;
+        case FLAMETHROWER: return flamethrower;
+        case SHIELD:       return shield;
+        default:           return nullptr;
+    }
+}
+
 bool Game::weaponOwned(WeaponType weapon) const {
     switch (weapon) {
         case PUMP_SHOTGUN: return hasPrimaryShotgun_;
@@ -1337,17 +1392,206 @@ bool Game::weaponOwned(WeaponType weapon) const {
         case BATTLE_AXE:   return meleeWeapon_ == BATTLE_AXE;
         case MACE:         return meleeWeapon_ == MACE;
         case LUNGE_MINE:   return meleeWeapon_ == LUNGE_MINE;
+        case SHIELD:       return meleeWeapon_ == SHIELD;
         case KNIFE:        return meleeWeapon_ == KNIFE;
         case PRO_PISTOL:   return hasProPistol_;
-        case PISTOL:
-        default:           return true;   // always-owned starter gear
+        case PISTOL:       return !hasProPistol_;   // one sidearm at a time
+        default:           return false;
     }
+}
+
+int Game::ownedPrimaryWeapon() const {
+    if (hasPrimaryShotgun_)      return PUMP_SHOTGUN;
+    if (hasPrimarySniper_)       return SNIPER;
+    if (hasPrimaryRpg_)          return RPG;
+    if (hasPrimaryGatling_)      return GATLING_GUN;
+    if (hasPrimaryFlamethrower_) return FLAMETHROWER;
+    return -1;
+}
+
+bool Game::spawnDroppedWeaponPickup(WeaponType weapon, const glm::vec3& position,
+                                    const glm::vec3& velocity, float lifetime) {
+    for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) {
+        if (droppedWeapons[i].active) continue;
+        DroppedWeapon& slot = droppedWeapons[i];
+        slot.weapon = weapon;
+        slot.position = position;
+        slot.velocity = velocity;
+        slot.settled = false;
+        slot.lifetime = lifetime;
+        slot.active = true;
+        slot.shieldWall = false;
+        slot.yaw = 0.0f;
+        return true;
+    }
+    return false;
+}
+
+void Game::dropReplacedWeapon(WeaponType weapon) {
+    // Replaced shields are set down as cover, like manually dropping one.
+    if (weapon == SHIELD) {
+        const float yawRad = glm::radians(camera.Yaw);
+        glm::vec3 forward(std::cos(yawRad), 0.0f, std::sin(yawRad));
+        glm::vec3 pos = playerPos + forward * 0.9f;
+        pos.y = playerPos.y;
+        spawnShieldWall(pos, camera.Yaw);
+        return;
+    }
+    // Toss the replaced item a little in front of the player so it lands as a
+    // real pickup they can swap back to later (instead of silently vanishing).
+    const float yaw = glm::radians(camera.Yaw);
+    const float pitch = glm::radians(camera.Pitch);
+    const glm::vec3 forward(std::cos(pitch) * std::cos(yaw),
+                            std::sin(pitch),
+                            std::cos(pitch) * std::sin(yaw));
+    const glm::vec3 eye(playerPos.x, playerPos.y + eyeHeight, playerPos.z);
+    glm::vec3 origin = eye + forward * 0.65f;
+    origin.y = std::max(playerPos.y + 0.25f, origin.y);
+    const glm::vec3 launch = forward * 1.8f + glm::vec3(0.0f, 1.1f, 0.0f);
+    spawnDroppedWeaponPickup(weapon, origin, launch, 45.0f);
+}
+
+void Game::equipFallbackSidearm() {
+    currentWeapon = hasProPistol_ ? PRO_PISTOL : PISTOL;
+    currentWeaponInstance = hasProPistol_
+                                ? static_cast<Weapon*>(proPistol)
+                                : static_cast<Weapon*>(pistol);
+    weaponSwitch_ = 1.0f;
+    weaponInspect_ = 0.0f;
+}
+
+bool Game::acquireWeapon(WeaponType weapon, bool dropReplaced, bool autoEquip) {
+    const int slot = weapon_defs::slotForWeaponId(static_cast<int>(weapon));
+    if (slot == 1) {   // sidearm: exactly one pistol (starter vs pro)
+        if (weapon == PRO_PISTOL) {
+            if (hasProPistol_) {
+                if (autoEquip) switchWeapon(PRO_PISTOL);
+                return false;
+            }
+            if (dropReplaced) dropReplacedWeapon(PISTOL);
+            hasProPistol_ = true;
+            lastSidearm_ = PRO_PISTOL;
+            if (autoEquip) switchWeapon(PRO_PISTOL);
+            return true;
+        }
+        if (weapon == PISTOL) {
+            if (!hasProPistol_) {
+                if (autoEquip) switchWeapon(PISTOL);
+                return false;
+            }
+            if (dropReplaced) dropReplacedWeapon(PRO_PISTOL);
+            hasProPistol_ = false;
+            lastSidearm_ = PISTOL;
+            if (autoEquip) switchWeapon(PISTOL);
+            return true;
+        }
+        return false;
+    }
+
+    if (slot == 0) {   // primary: one long gun carrying the whole slot
+        const int current = ownedPrimaryWeapon();
+        if (current == static_cast<int>(weapon)) {
+            if (autoEquip) switchWeapon(weapon);
+            return false;
+        }
+        if (current >= 0 && dropReplaced) {
+            dropReplacedWeapon(static_cast<WeaponType>(current));
+        }
+        hasPrimaryShotgun_ = false;
+        hasPrimarySniper_ = false;
+        hasPrimaryRpg_ = false;
+        hasPrimaryGatling_ = false;
+        hasPrimaryFlamethrower_ = false;
+        switch (weapon) {
+            case PUMP_SHOTGUN:      hasPrimaryShotgun_ = true;      break;
+            case SNIPER:            hasPrimarySniper_ = true;       break;
+            case RPG:               hasPrimaryRpg_ = true;          break;
+            case GATLING_GUN:       hasPrimaryGatling_ = true;      break;
+            case FLAMETHROWER:      hasPrimaryFlamethrower_ = true; break;
+            default: return false;
+        }
+        lastPrimary_ = weapon;
+        if (autoEquip) switchWeapon(weapon);
+        return true;
+    }
+
+    if (slot == 2) {   // melee: exactly one blade / blunt / charge
+        if (meleeWeapon_ == weapon) {
+            if (autoEquip) switchWeapon(weapon);
+            return false;
+        }
+        // The starter knife is the fallback melee gear: never drop it as clutter
+        // when a bought melee weapon takes the slot.
+        if (dropReplaced && meleeWeapon_ != KNIFE) dropReplacedWeapon(meleeWeapon_);
+        meleeWeapon_ = weapon;
+        if (weapon == LUNGE_MINE && lungeMine && lungeMine->getAmmo() <= 0) {
+            lungeMine->setAmmo(1);
+        }
+        if (autoEquip) switchWeapon(weapon);
+        return true;
+    }
+
+    if (slot == 3) {   // grenades: at most two distinct types
+        WeaponType owned[4];
+        int count = 0;
+        ownedGrenadeTypes(owned, count);
+        for (int i = 0; i < count; ++i) {
+            if (owned[i] == weapon) {
+                if (autoEquip) switchWeapon(weapon);
+                return false;
+            }
+        }
+        const int limit = std::max(1, roleGrenadeTypeLimit());
+        while (grenadeTypeCount() >= limit) {
+            WeaponType dropType = weapon;
+            bool found = false;
+            if (lastGrenade_ != weapon &&
+                Weapon::isGrenadeType(static_cast<Weapon::WeaponType>(lastGrenade_)) &&
+                weaponOwned(lastGrenade_)) {
+                dropType = lastGrenade_;
+                found = true;
+            } else {
+                ownedGrenadeTypes(owned, count);
+                for (int i = 0; i < count; ++i) {
+                    if (owned[i] != weapon) {
+                        dropType = owned[i];
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) break;
+            if (dropReplaced) dropReplacedWeapon(dropType);
+            switch (dropType) {
+                case GRENADE:       hasHEGrenade_ = false;    break;
+                case FLASHBANG:     hasFlashbang_ = false;    break;
+                case AP_MINE:       hasAPMine_ = false;       break;
+                case SMOKE_GRENADE: hasSmokeGrenade_ = false; break;
+                default: break;
+            }
+        }
+        switch (weapon) {
+            case GRENADE:       hasHEGrenade_ = true;    break;
+            case FLASHBANG:     hasFlashbang_ = true;    break;
+            case AP_MINE:       hasAPMine_ = true;       break;
+            case SMOKE_GRENADE: hasSmokeGrenade_ = true; break;
+            default: return false;
+        }
+        // Replacing the grenade currently in hand must not leave a stale
+        // currentWeapon behind.
+        if (!weaponOwned(currentWeapon)) equipFallbackSidearm();
+        if (autoEquip) switchWeapon(weapon);
+        return true;
+    }
+
+    return false;
 }
 
 void Game::refreshWeaponInfiniteAmmo() {
     // Paid modes own their ammo economy: the infinite-ammo option must never
     // turn them into a sandbox. Everywhere else the option applies.
-    infiniteAmmoMode = gameSettings_.infiniteAmmo && !isPaidMode();
+    infiniteAmmoMode = opInfiniteAmmo_ ||
+                       (gameSettings_.infiniteAmmo && !isPaidMode());
     if (pistol)    pistol->setInfiniteAmmo(infiniteAmmoMode);
     if (proPistol) proPistol->setInfiniteAmmo(infiniteAmmoMode);
     if (shotgun)   shotgun->setInfiniteAmmo(infiniteAmmoMode);
@@ -1362,6 +1606,7 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (knife)     knife->setInfiniteAmmo(true);   // melee has no ammo
     if (battleAxe) battleAxe->setInfiniteAmmo(true);
     if (mace)      mace->setInfiniteAmmo(true);
+    if (shield)    shield->setInfiniteAmmo(true);
     // The lunge mine is a one-use item: never infinite.
     if (lungeMine) lungeMine->setInfiniteAmmo(false);
 }
@@ -1433,19 +1678,19 @@ float Game::loadoutJumpScale() const {
     return weapon_defs::jumpScale(loadoutWeight());
 }
 
-uint8_t Game::weaponUpgradeMask(WeaponType weapon) const {
+uint16_t Game::weaponUpgradeMask(WeaponType weapon) const {
     const int id = static_cast<int>(weapon);
     if (id < 0 || id >= weapon_defs::kWeaponCount) return weapon_defs::UPG_NONE;
     return weaponUpgrades_[id];
 }
 
-void Game::setWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool owned) {
+void Game::setWeaponUpgrade(WeaponType weapon, uint16_t upgrade, bool owned) {
     const int id = static_cast<int>(weapon);
     if (id < 0 || id >= weapon_defs::kWeaponCount) return;
     if (owned) {
         weaponUpgrades_[id] |= upgrade;
     } else {
-        weaponUpgrades_[id] = static_cast<uint8_t>(weaponUpgrades_[id] & ~upgrade);
+        weaponUpgrades_[id] = static_cast<uint16_t>(weaponUpgrades_[id] & ~upgrade);
     }
     applyWeaponUpgrades();
 }
@@ -1462,10 +1707,13 @@ void Game::applyWeaponUpgrades() {
     apply(rpg);
     apply(gatlingGun);
     apply(flamethrower);
+    apply(shield);
 }
 
 void Game::clearWeaponUpgrades() {
-    for (uint8_t& mask : weaponUpgrades_) mask = weapon_defs::UPG_NONE;
+    for (uint16_t& mask : weaponUpgrades_) mask = weapon_defs::UPG_NONE;
+    shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+    shieldWindowBroken_ = false;
     applyWeaponUpgrades();
 }
 
@@ -1479,6 +1727,12 @@ void Game::refillAllAmmo() {
     if (smokeGrenade) smokeGrenade->refill();
     if (lungeMine) lungeMine->refill();
     if (flamethrower) flamethrower->refill();
+    if (shield) shield->refill();
+    shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+    shieldWindowBroken_ = false;
+    shieldFlashCooldown_ = 0.0f;
+    shieldFlashAnim_ = 0.0f;
+    shieldBlockFlash_ = 0.0f;
     // Legacy mirrors used by the old per-weapon helpers and the console log.
     pistolAmmo     = pistol ? pistol->getAmmo() : 0;
     shotgunAmmo    = shotgun ? shotgun->getAmmo() : 0;
@@ -1489,8 +1743,16 @@ void Game::refillAllAmmo() {
 
 void Game::resetRoundLoadout() {
     if (isUndeadMode()) {
-        // Survival runs are fresh every respawn: restart the wave director
-        // and drop the player back in with the starter pistol + knife.
+        if (preserveUndeadOnRespawn_) {
+            // Co-op respawn: keep the bought gear, money and shared wave.
+            if (!weaponOwned(currentWeapon)) {
+                currentWeapon = PISTOL;
+                currentWeaponInstance = pistol;
+            }
+            return;
+        }
+        // Offline survival runs are fresh every respawn: restart the wave
+        // director and drop back in with the starter pistol + knife.
         resetEconomyForMatch();
         currentWeapon = PISTOL;
         currentWeaponInstance = pistol;
@@ -1571,8 +1833,10 @@ void Game::resetRoundLoadout() {
 
     // Never keep holding gear the new round did not grant.
     if (!weaponOwned(currentWeapon)) {
-        currentWeapon = PISTOL;
-        currentWeaponInstance = pistol;
+        currentWeapon = hasProPistol_ ? PRO_PISTOL : PISTOL;
+        currentWeaponInstance = hasProPistol_
+                                    ? static_cast<Weapon*>(proPistol)
+                                    : static_cast<Weapon*>(pistol);
     }
 
     // The death penalty applies once, to the next round spawn.
@@ -1675,132 +1939,89 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             if (economic && defuseKit_) return false;
             defuseKit_ = true;
             break;
-        case economy::ITEM_PRIMARY_SHOTGUN: {
+        case economy::ITEM_PRIMARY_SHOTGUN:
             if (economic && hasPrimaryShotgun_) return false;
-            hasPrimaryShotgun_ = true;
-            hasPrimarySniper_ = false;   // one primary slot
-            hasPrimaryRpg_ = false;
-            hasPrimaryGatling_ = false;
-            hasPrimaryFlamethrower_ = false;
-            lastPrimary_ = PUMP_SHOTGUN;
             if (shotgun) shotgun->refill();
-            switchWeapon(PUMP_SHOTGUN);
+            acquireWeapon(PUMP_SHOTGUN, true, true);
             break;
-        }
-        case economy::ITEM_PRIMARY_SNIPER: {
+        case economy::ITEM_PRIMARY_SNIPER:
             if (economic && hasPrimarySniper_) return false;
-            hasPrimarySniper_ = true;
-            hasPrimaryShotgun_ = false;  // one primary slot
-            hasPrimaryRpg_ = false;
-            hasPrimaryGatling_ = false;
-            hasPrimaryFlamethrower_ = false;
-            lastPrimary_ = SNIPER;
             if (sniper) sniper->refill();
-            switchWeapon(SNIPER);
+            acquireWeapon(SNIPER, true, true);
             break;
-        }
-        case economy::ITEM_PRIMARY_RPG: {
+        case economy::ITEM_PRIMARY_RPG:
             if (economic && hasPrimaryRpg_) return false;
-            // Only one primary slot: buying the RPG replaces the others.
-            hasPrimaryRpg_ = true;
-            hasPrimaryShotgun_ = false;
-            hasPrimarySniper_ = false;
-            hasPrimaryGatling_ = false;
-            hasPrimaryFlamethrower_ = false;
-            lastPrimary_ = RPG;
             if (rpg) rpg->refill();
-            switchWeapon(RPG);
+            acquireWeapon(RPG, true, true);
             break;
-        }
-        case economy::ITEM_PRIMARY_GATLING: {
+        case economy::ITEM_PRIMARY_GATLING:
             if (economic && hasPrimaryGatling_) return false;
-            // Only one primary slot: buying the gatling replaces the others.
-            hasPrimaryGatling_ = true;
-            hasPrimaryShotgun_ = false;
-            hasPrimarySniper_ = false;
-            hasPrimaryRpg_ = false;
-            hasPrimaryFlamethrower_ = false;
-            lastPrimary_ = GATLING_GUN;
             if (gatlingGun) gatlingGun->refill();
-            switchWeapon(GATLING_GUN);
+            acquireWeapon(GATLING_GUN, true, true);
             break;
-        }
-        case economy::ITEM_PRIMARY_FLAMETHROWER: {
+        case economy::ITEM_PRIMARY_FLAMETHROWER:
             if (economic && hasPrimaryFlamethrower_) return false;
-            // Only one primary slot: buying the flamethrower replaces the
-            // previous primary just like the other primary weapons.
-            hasPrimaryFlamethrower_ = true;
-            hasPrimaryShotgun_ = false;
-            hasPrimarySniper_ = false;
-            hasPrimaryRpg_ = false;
-            hasPrimaryGatling_ = false;
-            lastPrimary_ = FLAMETHROWER;
             if (flamethrower) flamethrower->refill();
-            switchWeapon(FLAMETHROWER);
+            acquireWeapon(FLAMETHROWER, true, true);
             break;
-        }
         case economy::ITEM_HE_GRENADE:
             if (economic && hasHEGrenade_) return false;
-            // Max grenade types total.
-            if (economic && (int(hasFlashbang_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
-            hasHEGrenade_ = true;
+            if (economic && grenadeTypeCount() >= roleGrenadeTypeLimit()) return false;
             if (grenade) grenade->setAmmo(free ? grenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             grenadeCount = grenade ? grenade->getAmmo() : 0;
+            acquireWeapon(GRENADE, true, false);
             break;
         case economy::ITEM_FLASHBANG:
             if (economic && hasFlashbang_) return false;
-            // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasAPMine_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
-            hasFlashbang_ = true;
+            if (economic && grenadeTypeCount() >= roleGrenadeTypeLimit()) return false;
             if (flashbang) flashbang->setAmmo(free ? flashbang->getInitialAmmo() : economy::kMaxGrenadePieces);
             flashbangCount = flashbang ? flashbang->getAmmo() : 0;
+            acquireWeapon(FLASHBANG, true, false);
             break;
         case economy::ITEM_GRENADE_AP_MINE:
             if (economic && hasAPMine_) return false;
-            // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasSmokeGrenade_)) >= roleGrenadeTypeLimit()) return false;
-            hasAPMine_ = true;
+            if (economic && grenadeTypeCount() >= roleGrenadeTypeLimit()) return false;
             if (apMine) apMine->setAmmo(free ? apMine->getInitialAmmo() : economy::kMaxGrenadePieces);
             apMineCount = apMine ? apMine->getAmmo() : 0;
+            acquireWeapon(AP_MINE, true, false);
             break;
         case economy::ITEM_SMOKE_GRENADE:
             if (economic && hasSmokeGrenade_) return false;
-            // Max grenade types total.
-            if (economic && (int(hasHEGrenade_) + int(hasFlashbang_) + int(hasAPMine_)) >= roleGrenadeTypeLimit()) return false;
-            hasSmokeGrenade_ = true;
+            if (economic && grenadeTypeCount() >= roleGrenadeTypeLimit()) return false;
             if (smokeGrenade) smokeGrenade->setAmmo(free ? smokeGrenade->getInitialAmmo() : economy::kMaxGrenadePieces);
             smokeGrenadeCount = smokeGrenade ? smokeGrenade->getAmmo() : 0;
+            acquireWeapon(SMOKE_GRENADE, true, false);
             break;
         case economy::ITEM_SIDEARM_PISTOL:
-            // The starter pistol is always owned: this row just re-equips it.
-            switchWeapon(PISTOL);
+            acquireWeapon(PISTOL, true, true);
             break;
         case economy::ITEM_SIDEARM_PRO_PISTOL:
             if (economic && hasProPistol_) return false;
-            hasProPistol_ = true;
             if (proPistol) proPistol->refill();
-            switchWeapon(PRO_PISTOL);
+            acquireWeapon(PRO_PISTOL, true, true);
             break;
         case economy::ITEM_MELEE_KNIFE:
             if (economic && meleeWeapon_ == KNIFE) return false;
-            meleeWeapon_ = KNIFE;
-            switchWeapon(KNIFE);
+            acquireWeapon(KNIFE, true, true);
             break;
         case economy::ITEM_MELEE_AXE:
             if (economic && meleeWeapon_ == BATTLE_AXE) return false;
-            meleeWeapon_ = BATTLE_AXE;
-            switchWeapon(BATTLE_AXE);
+            acquireWeapon(BATTLE_AXE, true, true);
             break;
         case economy::ITEM_MELEE_MACE:
             if (economic && meleeWeapon_ == MACE) return false;
-            meleeWeapon_ = MACE;
-            switchWeapon(MACE);
+            acquireWeapon(MACE, true, true);
             break;
         case economy::ITEM_MELEE_LUNGE:
             if (economic && meleeWeapon_ == LUNGE_MINE) return false;
-            meleeWeapon_ = LUNGE_MINE;
             if (lungeMine) lungeMine->setAmmo(1);   // one fresh charge
-            switchWeapon(LUNGE_MINE);
+            acquireWeapon(LUNGE_MINE, true, true);
+            break;
+        case economy::ITEM_MELEE_SHIELD:
+            if (economic && meleeWeapon_ == SHIELD) return false;
+            shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+            shieldWindowBroken_ = false;
+            acquireWeapon(SHIELD, true, true);
             break;
         case economy::ITEM_AMMO_FMJ:
         case economy::ITEM_AMMO_AP:
@@ -1836,7 +2057,7 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
     return true;
 }
 
-bool Game::applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free) {
+bool Game::applyWeaponUpgrade(WeaponType weapon, uint16_t upgrade, bool free) {
     const int id = static_cast<int>(weapon);
     if (id < 0 || id >= weapon_defs::kWeaponCount) return false;
     if (upgrade == weapon_defs::UPG_NONE) return false;
@@ -1854,6 +2075,10 @@ bool Game::applyWeaponUpgrade(WeaponType weapon, uint8_t upgrade, bool free) {
         money_ -= cost;
     }
     setWeaponUpgrade(weapon, upgrade, true);
+    if (weapon == SHIELD && upgrade == weapon_defs::UPG_SHIELD_WINDOW) {
+        shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
+        shieldWindowBroken_ = false;
+    }
     playUiSound("pickup");
     return true;
 }
@@ -1909,7 +2134,7 @@ void Game::buyAmmo(WeaponType weapon, economy::Item item) {
     buildUpgradeEntries();
 }
 
-void Game::buyUpgrade(uint8_t upgrade) {
+void Game::buyUpgrade(uint16_t upgrade) {
     if (!upgradePanelOpen_ || upgrade == weapon_defs::UPG_NONE) return;
 
     // Online the server owns money and the upgrade table, exactly like a
@@ -2063,6 +2288,15 @@ bool Game::applySellItem(economy::Item item, bool free) {
             meleeWeapon_ = KNIFE;
             if (lungeMine) lungeMine->setAmmo(1);
             break;
+        case economy::ITEM_MELEE_SHIELD:
+            if (meleeWeapon_ != SHIELD) return false;
+            refund = economy::price(item);
+            meleeWeapon_ = KNIFE;
+            if (currentWeapon == SHIELD) {
+                currentWeapon = KNIFE;
+                currentWeaponInstance = knife;
+            }
+            break;
         case economy::ITEM_HE_GRENADE:
             if (!hasHEGrenade_) return false;
             refund = economy::price(item);
@@ -2101,8 +2335,10 @@ bool Game::applySellItem(economy::Item item, bool free) {
     }
     // Never keep holding a primary / melee the player no longer owns.
     if (currentWeaponInstance && !weaponOwned(currentWeapon)) {
-        currentWeapon = PISTOL;
-        currentWeaponInstance = pistol;
+        currentWeapon = hasProPistol_ ? PRO_PISTOL : PISTOL;
+        currentWeaponInstance = hasProPistol_
+                                    ? static_cast<Weapon*>(proPistol)
+                                    : static_cast<Weapon*>(pistol);
     }
     return true;
 }
@@ -2184,9 +2420,11 @@ void Game::mouseCallback(GLFWwindow* window, double xpos, double ypos) {
         yoffset *= 0.35f;
     }
     // Player look is always active; the editor only looks while the right
-    // mouse button is held, so its panels stay clickable.
-    if (game->gameState == PLAYING ||
-        (game->gameState == MAP_EDITOR && game->editorLookActive_)) {
+    // mouse button is held, so its panels stay clickable. The console frees
+    // the mouse for its input line and never turns the camera.
+    if (!game->consoleOpen_ &&
+        (game->gameState == PLAYING ||
+         (game->gameState == MAP_EDITOR && game->editorLookActive_))) {
         game->camera.ProcessMouseMovement(xoffset, yoffset);
     }
 }
@@ -2199,8 +2437,8 @@ void Game::scrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset
     // camera (the sniper scope stays on its own held binding). Menus and death
     // screens ignore the wheel; the editor uses it for placement distance and
     // texture cycling.
-    if (game->gameState == PLAYING && !game->isDead && !game->spectatorMode &&
-        yoffset != 0.0) {
+    if (game->gameState == PLAYING && !game->consoleOpen_ && !game->isDead &&
+        !game->spectatorMode && yoffset != 0.0) {
         game->pendingWeaponScroll_ = yoffset > 0.0 ? -1 : 1;
     } else if (game->gameState == MAP_EDITOR && yoffset != 0.0) {
         game->pendingEditorScroll_ += yoffset > 0.0 ? 1 : -1;
