@@ -39,8 +39,44 @@ enum Kind : uint8_t {
     BANSHEE = 16,    ///< ranged scream, reveals and disorients
     BEHEMOTH = 17,   ///< mid-tier boss with a charge attack
     THROWER = 18,    ///< grabs small undead and throws them at the player
-    KIND_COUNT = 19
+    GHOST_LADY = 19, ///< wave-10 boss: crawling, lunging spectral lady
+    KIND_COUNT = 20
 };
+
+/// Animation clips used by the Ghost Lady boss (names match the glTF asset).
+enum class BossAnim : uint8_t {
+    Idle = 0,
+    Catwalk,
+    Turn,
+    Beckon,
+    Cackle,
+    Lunge,
+    CrawlAttack,
+    Run,
+    Crawl,
+    Rise,
+    IdleToCrawl,
+    Count
+};
+
+inline const char* bossAnimName(BossAnim anim) {
+    switch (anim) {
+        case BossAnim::Idle:        return "Idle";
+        case BossAnim::Catwalk:     return "Catwalk";
+        case BossAnim::Turn:        return "Turn";
+        case BossAnim::Beckon:      return "Beckon";
+        case BossAnim::Cackle:      return "Cackle";
+        case BossAnim::Lunge:       return "Lunge";
+        case BossAnim::CrawlAttack: return "CrawlAttack";
+        case BossAnim::Run:         return "Run";
+        case BossAnim::Crawl:       return "Crawl";
+        case BossAnim::Rise:        return "Rise";
+        case BossAnim::IdleToCrawl: return "IdleToCrawl";
+        default:                    return "Idle";
+    }
+}
+
+inline bool isBossBarKind(Kind kind) { return kind == GHOST_LADY; }
 
 struct Def {
     const char* name;
@@ -77,6 +113,7 @@ inline const Def& def(Kind kind) {
         {"BANSHEE",    100.0f, 1.80f, 18.0f, 4.50f, 3.00f, 0.95f, 140, 0.68f, 0.68f, 0.82f, false},
         {"BEHEMOTH",   700.0f, 1.10f, 40.0f, 2.10f, 1.80f, 1.55f, 350, 0.32f, 0.18f, 0.16f, true},
         {"THROWER",    120.0f, 1.90f, 10.0f, 1.50f, 1.80f, 1.05f, 150, 0.48f, 0.38f, 0.28f, false},
+        {"GHOST LADY", 1600.0f, 2.10f, 32.0f, 2.40f, 2.40f, 1.45f, 500, 0.68f, 0.80f, 0.98f, true},
     };
     const int index = static_cast<int>(kind);
     return kDefs[(index >= 0 && index < KIND_COUNT) ? index : WALKER];
@@ -93,7 +130,7 @@ inline const char* modelStem(Kind kind) {
         "walker", "runner", "brute", "boss", "crawler", "spitter",
         "bloater", "stalker", "shielder", "howler", "wraith", "screamer",
         "juggernaut", "necromancer", "hound", "gas_ghoul", "banshee",
-        "behemoth", "thrower"
+        "behemoth", "thrower", "ghost_lady"
     };
     const int index = static_cast<int>(kind);
     return kStems[(index >= 0 && index < KIND_COUNT) ? index : 0];
@@ -253,6 +290,14 @@ inline character::Look look(Kind kind) {
             l.armScale = 1.15f;
             accent(1.0f, 0.68f, 0.28f);
             break;
+        case GHOST_LADY:
+            layers(Hair | Shroud | GlowEyes | Wisp);
+            l.hunchDeg = 4.0f;
+            l.torsoScaleX = 0.92f;
+            l.torsoScaleZ = 0.90f;
+            l.armScale = 1.02f;
+            accent(0.72f, 0.88f, 1.0f);
+            break;
         default:
             layers(ClothWrap);
             break;
@@ -313,16 +358,24 @@ struct WaveComposition {
     int banshees = 0;
     int behemoths = 0;
     int throwers = 0;
+    int ghostLadies = 0;
     int total() const {
         return walkers + runners + brutes + bosses + crawlers + spitters +
                bloaters + stalkers + shielders + howlers + wraiths +
                screamers + juggernauts + necromancers + hounds + gasGhouls +
-               banshees + behemoths + throwers;
+               banshees + behemoths + throwers + ghostLadies;
     }
 };
 
 inline WaveComposition composition(int wave) {
     const int w = std::max(1, wave);
+    // Wave 10 is the dedicated Ghost Lady boss encounter: she is the only
+    // enemy that spawns, with no accompanying horde.
+    if (w == 10) {
+        WaveComposition bossOnly;
+        bossOnly.ghostLadies = 1;
+        return bossOnly;
+    }
     WaveComposition c;
     const int budget = std::min(30, 4 + w * 2);
 
@@ -348,7 +401,7 @@ inline WaveComposition composition(int wave) {
                x.screamers + x.necromancers + x.hounds + x.gasGhouls +
                x.banshees + x.throwers +
                2 * x.brutes + 2 * x.juggernauts + 2 * x.behemoths +
-               3 * x.bosses;
+               3 * x.bosses + 5 * x.ghostLadies;
     };
 
     int remaining = budget - weightedCost(c);

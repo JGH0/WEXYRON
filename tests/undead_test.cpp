@@ -96,13 +96,18 @@ int main() {
     // ── Data table ──────────────────────────────────────────────────────────
     CHECK(undead::def(undead::WALKER).reward > 0);
     CHECK(undead::def(undead::BOSS).boss);
+    CHECK(undead::def(undead::GHOST_LADY).boss);
+    CHECK(undead::isBossBarKind(undead::GHOST_LADY));
     CHECK(undead::healthScale(5) > undead::healthScale(1));
     CHECK(undead::damageScale(5) > undead::damageScale(1));
     CHECK(undead::waveClearReward(5) > undead::waveClearReward(1));
     CHECK(undead::composition(1).bosses == 0);
     CHECK(undead::composition(3).brutes > 0);
     CHECK(undead::composition(5).bosses >= 1);
-    CHECK(undead::composition(10).total() > undead::composition(1).total());
+    CHECK(undead::composition(10).ghostLadies == 1);
+    CHECK(undead::composition(10).total() == 1);
+    CHECK(undead::composition(10).bosses == 0);
+    CHECK(undead::composition(15).total() > undead::composition(1).total());
 
     Game game(800, 600);
     game.init();
@@ -592,6 +597,103 @@ int main() {
     CHECK(!game.debugPlayerStuck());
     CHECK(std::abs(game.debugFeetY() - 0.60f) < 0.12f);
 
+    // ── Ghost Lady wave-10 boss: solo wave, boss bar, animation states ──────
+    if (!game.debugInstallMapForTest(makeFloorMap())) {
+        std::printf("FAIL: could not install boss test map\n");
+        return 1;
+    }
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadIntermissionForTest(1000.0f);
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetYawForTest(0.0f);
+    game.debugStepForTest(2, kDt);
+    game.debugSetUndeadWaveForTest(9);
+    game.debugSetUndeadIntermissionForTest(0.0f);
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugUndeadWaveForTest() == 10);
+    CHECK(game.debugUndeadWaveTotalForTest() == 1);
+    CHECK(undead::composition(10).ghostLadies == 1);
+    for (int i = 0; i < 90 && game.debugUndeadAliveForTest() == 0; ++i)
+        game.debugStepForTest(1, kDt);
+    CHECK(game.debugUndeadAliveForTest() == 1);
+    const int ghost = game.debugLastSpawnedEnemyForTest();
+    CHECK(ghost >= 0);
+    CHECK(game.debugEnemyKindForTest(ghost) == static_cast<int>(undead::GHOST_LADY));
+    CHECK(game.debugUndeadSpawnsRemainingForTest() == 0);
+    CHECK(!game.debugEnemyActiveForTest((ghost + 1) % 10));
+    CHECK(game.debugUndeadBossBarActiveForTest());
+    CHECK(game.debugUndeadBossKindForTest() == static_cast<int>(undead::GHOST_LADY));
+    CHECK(std::fabs(game.debugUndeadBossHealthFractionForTest() - 1.0f) < 0.01f);
+
+    // Put the boss in a deterministic open spot and drive the clip state
+    // machine. Mines only deal damage; Cackle is standing-only.
+    game.debugPlaceEnemyForTest(ghost, glm::vec3(12.0f, 0.0f, 0.0f));
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyBossActionForTest(ghost) != 0);
+    CHECK(game.debugEnemyBossAnimForTest(ghost) ==
+          static_cast<int>(undead::BossAnim::Beckon));
+
+    auto waitForBossAnim = [&](int index, undead::BossAnim wanted, int maxFrames) {
+        for (int i = 0; i < maxFrames; ++i) {
+            if (game.debugEnemyBossAnimForTest(index) == static_cast<int>(wanted))
+                return true;
+            game.debugStepForTest(1, kDt);
+        }
+        return game.debugEnemyBossAnimForTest(index) == static_cast<int>(wanted);
+    };
+    // Stepping on an AP mine only deals blast damage now: no Pratfall/GetUp
+    // or forced standing-up interaction.
+    const float healthBeforeMine = game.debugEnemyHealthForTest(ghost);
+    CHECK(game.debugPlaceApMineForTest(glm::vec3(12.0f, 0.0f, 0.0f)));
+    for (int i = 0; i < 100 &&
+                     game.debugEnemyHealthForTest(ghost) >= healthBeforeMine; ++i)
+        game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyHealthForTest(ghost) < healthBeforeMine);
+    CHECK(game.debugEnemyBossAnimForTest(ghost) ==
+          static_cast<int>(undead::BossAnim::Beckon));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::Catwalk, 360));
+
+    const float ghostMaxHealth = game.debugEnemyMaxHealthForTest(ghost);
+    const float ghostHealth = game.debugEnemyHealthForTest(ghost);
+    game.debugDamageEnemyForTest(ghost, ghostHealth - ghostMaxHealth * 0.60f);
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyBossPhaseForTest(ghost) == 1);
+    CHECK(game.debugEnemyBossAnimForTest(ghost) ==
+          static_cast<int>(undead::BossAnim::Cackle));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::IdleToCrawl, 280));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::Crawl, 300));
+
+    // Crawling melee uses the dedicated low CrawlAttack clip, not a Rise +
+    // standing Lunge.
+    game.debugPlaceEnemyForTest(ghost, glm::vec3(2.0f, 0.0f, 0.0f));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::CrawlAttack, 90));
+    for (int i = 0; i < 180 && game.debugEnemyBossActionForTest(ghost) != 0; ++i)
+        game.debugStepForTest(1, kDt);
+
+    game.debugPlaceEnemyForTest(ghost, glm::vec3(18.0f, 0.0f, 0.0f));
+    const float ghostHealth2 = game.debugEnemyHealthForTest(ghost);
+    game.debugDamageEnemyForTest(ghost, ghostHealth2 - ghostMaxHealth * 0.25f);
+    game.debugStepForTest(1, kDt);
+    CHECK(game.debugEnemyBossPhaseForTest(ghost) == 2);
+    // Enraging mid-crawl stands up first; Cackle plays only once standing.
+    CHECK(game.debugEnemyBossAnimForTest(ghost) ==
+          static_cast<int>(undead::BossAnim::Rise));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::Cackle, 300));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::Run, 420));
+
+    game.debugSetFeetForTest(glm::vec3(0.0f, 0.0f, 0.0f));
+    game.debugSetPlayerHealthForTest(100.0f);
+    game.debugPlaceEnemyForTest(ghost, glm::vec3(2.2f, 0.0f, 0.0f));
+    CHECK(waitForBossAnim(ghost, undead::BossAnim::Lunge, 90));
+    // Lunge is speed-up and skips its long wind-up: the hit must land within
+    // a few dozen frames instead of after more than a second.
+    for (int i = 0; i < 45; ++i) game.debugStepForTest(1, kDt);
+    CHECK(game.debugPlayerHealth() < 100.0f);
+    CHECK(game.debugUndeadBossHealthFractionForTest() > 0.0f);
+    game.render();   // boss model clip + boss bar render path
+    game.debugDamageEnemyForTest(ghost, 99999.0f);
+    CHECK(!game.debugUndeadBossBarActiveForTest());
+
     // ── Bespoke undead / boss glTF models ───────────────────────────────────
     for (int k = 0; k < undead::KIND_COUNT; ++k) {
         const std::string path = std::string("assets/models/undead_") +
@@ -603,6 +705,8 @@ int main() {
     }
     CHECK(std::string(undead::modelStem(undead::BOSS)) == "boss");
     CHECK(std::string(undead::modelStem(undead::HOUND)) == "hound");
+    CHECK(std::string(undead::modelStem(undead::GHOST_LADY)) == "ghost_lady");
+    CHECK(game.debugGhostLadyClipsReadyForTest());
     CHECK(sizeof(UndeadStatePacket) <= MAX_PACKET_SIZE);
     CHECK(sizeof(UndeadFxPacket) <= MAX_PACKET_SIZE);
 
@@ -625,7 +729,9 @@ int main() {
         "undead_crawler_leap", "undead_thrower_throw",
         "undead_necromancer_raise", "undead_spitter_spit",
         "undead_bloater_burst", "undead_stalker_dash",
-        "undead_behemoth_charge", "undead_shielder_clang"
+        "undead_behemoth_charge", "undead_shielder_clang",
+        "undead_ghost_lady_voice", "undead_ghost_lady_cackle",
+        "undead_ghost_lady_lunge"
     };
     for (const char* sound : kSoundFiles) {
         const std::string path = std::string("assets/audio/effects/") +

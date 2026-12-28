@@ -16,7 +16,7 @@
  *  - node hierarchies with matrix or translation/rotation/scale transforms
  *  - materials: base colour factor/texture, metallic/roughness,
  *    emissive factor/texture, alpha mode (OPAQUE/MASK/BLEND), double-sided
- *  - skins with inverse bind matrices (GPU linear-blend skinning, 32 bones)
+ *  - skins with inverse bind matrices (GPU linear-blend skinning, 192 bones)
  *  - animations with TRANSLATION/ROTATION/SCALE channels and LINEAR, STEP and
  *    CUBICSPLINE interpolation; two clips can be cross-faded per instance
  *
@@ -95,8 +95,9 @@ public:
     virtual ~GltfGpuData() = default;
 };
 
-/// Maximum skinning joints per mesh (shader bone palette size).
-constexpr int kGltfMaxBones = 32;
+/// Maximum skinning joints per model draw (shader bone palette size).
+/// 192 supports the detailed cloth/hair simulation boss rigs.
+constexpr int kGltfMaxBones = 192;
 
 /// One mesh node to draw for an instance: what the backend needs per node.
 struct GltfNodeDraw {

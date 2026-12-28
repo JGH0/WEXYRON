@@ -1851,12 +1851,12 @@ void Game::updatePlacedMines(float deltaTime) {
             if (d < kTriggerRadius) triggered = true;
         }
 
-        // Practice targets / bots.
-        if (!triggered) {
-            for (int j = 0; j < MAX_ENEMIES && !triggered; ++j) {
-                if (!enemies[j].active || !enemies[j].alive) continue;
-                glm::vec3 feet(enemies[j].x, enemies[j].y, enemies[j].z);
-                if (distanceToBody(mine.position, feet) < kTriggerRadius) triggered = true;
+        // Practice targets / bots / undead.
+        for (int j = 0; j < MAX_ENEMIES; ++j) {
+            if (!enemies[j].active || !enemies[j].alive) continue;
+            glm::vec3 feet(enemies[j].x, enemies[j].y, enemies[j].z);
+            if (distanceToBody(mine.position, feet) < kTriggerRadius) {
+                triggered = true;
             }
         }
 

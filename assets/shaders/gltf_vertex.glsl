@@ -13,7 +13,7 @@ layout(location = 5) in vec4 aWeights;
 
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
-uniform mat4 uBones[32];
+uniform mat4 uBones[192];
 uniform int uHasSkin;
 
 out vec3 vWorldPos;

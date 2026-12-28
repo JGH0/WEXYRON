@@ -888,6 +888,59 @@ def synth_undead_shielder_clang():
     return saturate(buf, 1.7)
 
 
+def synth_undead_ghost_lady_voice():
+    """Ethereal boss voice: breathy wail with a cold two-tone shimmer."""
+    dur = 2.1
+    n = int(RATE * dur)
+    x = np.linspace(0.0, 1.0, n)
+    f = 235.0 + 130.0 * np.sin(math.pi * x) ** 1.2
+    f *= 1.0 + 0.025 * np.sin(2.0 * math.pi * 5.2 * t(dur))
+    phase1 = 2.0 * math.pi * np.cumsum(f) / RATE
+    phase2 = 2.0 * math.pi * np.cumsum(f * 1.011) / RATE
+    voice = (np.sin(phase1) + 0.4 * np.sin(phase1 * 2.0) +
+             0.28 * np.sin(phase2) + 0.15 * np.sin(phase1 * 3.0))
+    breath = bandpass(noise(dur), 700.0, 4600.0) * 0.34
+    env = np.sin(math.pi * x) ** 0.60 * adsr(dur, 0.16, 0.4, 0.55, 0.55)
+    out = _echo((voice * 0.55 + breath) * env, 0.17, 0.36)
+    return saturate(out, 1.6)
+
+
+def synth_undead_ghost_lady_cackle():
+    """High, echoed cackle: a cascade of short descending ha-ha pulses."""
+    dur = 2.2
+    buf = np.zeros(int(RATE * dur))
+    for i in range(7):
+        at = 0.02 + i * 0.24
+        seg_d = 0.18 - i * 0.010
+        f0 = 520.0 - i * 24.0
+        f1 = 360.0 - i * 18.0
+        cackle = _growl(f0, f1, seg_d, wobble_hz=24.0, rasp=0.40,
+                        attack=0.008, release=0.10, curve=1.4)
+        cackle = _tremolo(cackle, 31.0, 0.28)
+        breath = bandpass(noise(seg_d), 1400.0, 5200.0) * exp_env(seg_d, 0.005, 0.06, 1.2)
+        place(buf, (cackle * 0.85 + breath * 0.25) * (0.95 - i * 0.08), at)
+    whisper = bandpass(noise(dur), 1100.0, 4800.0) * adsr(dur, 0.08, 0.4, 0.30, 0.6)
+    buf += whisper * 0.12
+    buf = _echo(buf, 0.13, 0.32)
+    return saturate(buf, 1.8)
+
+
+def synth_undead_ghost_lady_lunge():
+    """Boss lunge cue: rising shriek into a heavy two-handed swipe."""
+    dur = 0.85
+    buf = np.zeros(int(RATE * dur))
+    shriek = _growl(330.0, 760.0, 0.46, wobble_hz=13.0, rasp=0.45,
+                    attack=0.015, release=0.22, curve=1.6)
+    place(buf, shriek * 0.9, 0.0)
+    tt = t(0.62)
+    whoosh = bandpass(noise(0.62), 260.0, 3600.0)
+    whoosh *= np.sin(math.pi * np.clip(tt / 0.62, 0.0, 1.0)) ** 1.2
+    place(buf, whoosh * 0.72, 0.16)
+    place(buf, sine(sweep(120.0, 48.0, 0.5, 1.8), 0.5) *
+          exp_env(0.5, 0.0, 0.10, 1.4) * 0.75, 0.25)
+    return saturate(_echo(buf, 0.09, 0.20), 2.0)
+
+
 # ---------------------------------------------------------------------------
 # Undead unique voice/action synthesis, isolated from the legacy RNG stream so
 # existing generated effects and music remain byte-identical.
@@ -1232,6 +1285,9 @@ EFFECTS = {
     "undead_stalker_dash":     lambda: isolated_sound(5123, synth_undead_stalker_dash),
     "undead_behemoth_charge":  lambda: isolated_sound(5124, synth_undead_behemoth_charge),
     "undead_shielder_clang":   lambda: isolated_sound(5125, synth_undead_shielder_clang),
+    "undead_ghost_lady_voice": lambda: isolated_sound(5126, synth_undead_ghost_lady_voice),
+    "undead_ghost_lady_cackle":lambda: isolated_sound(5127, synth_undead_ghost_lady_cackle),
+    "undead_ghost_lady_lunge": lambda: isolated_sound(5128, synth_undead_ghost_lady_lunge),
 }
 
 

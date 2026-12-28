@@ -41,6 +41,9 @@ constexpr float kUndeadAttackVerticalReach = 1.0f;
 constexpr float kSupplyCrateIdleSeconds = 180.0f;
 constexpr float kSupplyCrateOpenFadeSeconds = 1.4f;
 constexpr float kSupplyCrateInteractRange = 2.6f;
+constexpr uint8_t kBossFlagHitApplied = 1u << 0;
+constexpr uint8_t kBossFlagIntroDone = 1u << 2;
+constexpr uint8_t kBossFlagPendingTransition = 1u << 3;
 
 bool undeadBoxBlocked(const Map& map, float x, float feetY, float z,
                       float half, float height) {
@@ -74,6 +77,7 @@ const char* Game::undeadVoiceSound(undead::Kind kind) const {
         case undead::BANSHEE:    return "undead_banshee_scream";
         case undead::BEHEMOTH:   return "undead_behemoth_roar";
         case undead::THROWER:    return "undead_thrower_growl";
+        case undead::GHOST_LADY: return "undead_ghost_lady_voice";
         default:                 return "undead_groan_1";
     }
 }
@@ -100,6 +104,7 @@ const char* Game::undeadAttackSound(undead::Kind kind) const {
         case undead::BLOATER:    return "undead_bloater_burst";
         case undead::STALKER:    return "undead_stalker_dash";
         case undead::RUNNER:     return "undead_runner_screech";
+        case undead::GHOST_LADY: return "undead_ghost_lady_lunge";
         default:                 return "undead_attack";
     }
 }
@@ -159,7 +164,7 @@ void Game::startUndeadWave() {
         plan.crawlers, plan.spitters, plan.bloaters, plan.stalkers,
         plan.shielders, plan.howlers, plan.wraiths, plan.screamers,
         plan.juggernauts, plan.necromancers, plan.hounds, plan.gasGhouls,
-        plan.banshees, plan.behemoths, plan.throwers
+        plan.banshees, plan.behemoths, plan.throwers, plan.ghostLadies
     };
     undeadIntroKinds_.clear();
     for (int k = 0; k < undead::KIND_COUNT; ++k) {
@@ -183,7 +188,10 @@ void Game::startUndeadWave() {
     std::cout << "[Undead] Wave " << undeadWave_ << " incoming: "
               << plan.total() << " undead (" << plan.walkers << " walkers, "
               << plan.runners << " runners, " << plan.brutes << " brutes, "
-              << plan.bosses << " boss(es))" << std::endl;
+              << plan.bosses << " boss(es), " << plan.ghostLadies
+              << " ghost lady)";
+    if (undeadWave_ == 10) std::cout << " - BOSS WAVE";
+    std::cout << std::endl;
     playUiSound("round_start");
 }
 
@@ -289,6 +297,17 @@ void Game::spawnUndead(undead::Kind kind, const glm::vec3& position) {
         enemies[i].airHitUsed = false;
         enemies[i].airVelocity = glm::vec3(0.0f);
         enemies[i].airTime = 0.0f;
+        enemies[i].bossAnim = undead::BossAnim::Idle;
+        enemies[i].bossAnimTime = 0.0f;
+        enemies[i].bossActionTimer = 0.0f;
+        enemies[i].bossActionDuration = 0.0f;
+        enemies[i].bossActionCooldown = 0.6f;
+        enemies[i].bossTurnCooldown = 0.0f;
+        enemies[i].bossPhase = 0;
+        enemies[i].bossMode = 0;
+        enemies[i].bossAction = 0;
+        enemies[i].bossPending = 0;
+        enemies[i].bossFlags = 0;
         if (kind == undead::THROWER) enemies[i].specialTimer = 0.45f;
         if (kind == undead::CRAWLER) enemies[i].specialTimer = 0.35f;
         if (kind == undead::NECROMANCER) enemies[i].specialTimer = 0.35f;
@@ -605,6 +624,8 @@ void Game::sendUndeadNetworkSnapshot() {
         out.revealBlinkTime = enemy.revealBlinkTime;
         out.burnTime = enemy.burnTime;
         out.burnDps = enemy.burnDps;
+        out.bossAnim = static_cast<uint8_t>(enemy.bossAnim);
+        out.bossAnimTime = enemy.bossAnimTime;
     }
     state.enemyCount = count;
     networkClient->sendUndeadState(state);
@@ -710,6 +731,11 @@ void Game::applyUndeadNetworkState(const UndeadStatePacket& packet) {
         enemy.deathTimer = enemy.alive ? 0.0f : 2.8f;
         enemy.burnTime = in.burnTime;
         enemy.burnDps = in.burnDps;
+        enemy.bossAnim = static_cast<int>(in.bossAnim) <
+                                 static_cast<int>(undead::BossAnim::Count)
+                             ? static_cast<undead::BossAnim>(in.bossAnim)
+                             : undead::BossAnim::Idle;
+        enemy.bossAnimTime = in.bossAnimTime;
         if (preservedKind[in.slot] == static_cast<int>(enemy.undeadKind) &&
             preservedBurnTime[in.slot] > enemy.burnTime) {
             enemy.burnTime = preservedBurnTime[in.slot];
@@ -1527,6 +1553,271 @@ void Game::tryNecromancerRaise(Enemy& necromancer) {
                     glm::vec3(revived.x, revived.y + 0.8f, revived.z), 0.78f);
 }
 
+float Game::undeadBossClipDuration(undead::BossAnim anim) const {
+    const auto& model = undeadModels_[undead::GHOST_LADY];
+    if (model && model->isLoaded()) {
+        const int clip = model->findAnimation(undead::bossAnimName(anim));
+        if (clip >= 0) {
+            return std::max(0.10f, model->animationDuration(clip));
+        }
+    }
+    // Fallback durations matching the bundled Ghost Lady GLB clips.
+    switch (anim) {
+        case undead::BossAnim::Idle:        return 6.0f;
+        case undead::BossAnim::Catwalk:     return 1.233f;
+        case undead::BossAnim::Turn:        return 2.8f;
+        case undead::BossAnim::Beckon:      return 4.0f;
+        case undead::BossAnim::Cackle:      return 3.4f;
+        case undead::BossAnim::Lunge:       return 3.067f;
+        case undead::BossAnim::CrawlAttack: return 0.9f;
+        case undead::BossAnim::Run:         return 0.4f;
+        case undead::BossAnim::Crawl:       return 2.0f;
+        case undead::BossAnim::Rise:        return 3.8f;
+        case undead::BossAnim::IdleToCrawl: return 3.8f;
+        default:                            return 1.0f;
+    }
+}
+
+float Game::undeadBossClipSpeed(undead::BossAnim anim) const {
+    // Attack clips are played faster so the boss commits to a strike quickly
+    // instead of spending several seconds winding up.
+    switch (anim) {
+        case undead::BossAnim::Lunge:       return 1.55f;
+        case undead::BossAnim::CrawlAttack: return 1.15f;
+        default:                            return 1.0f;
+    }
+}
+
+void Game::startUndeadBossAction(Enemy& enemy, undead::BossAnim anim) {
+    const float fullDuration = undeadBossClipDuration(anim);
+    // The Lunge clip spends its first ~0.7 s just winding up; skip that so
+    // the attack starts almost immediately.
+    float startOffset = 0.0f;
+    if (anim == undead::BossAnim::Lunge)
+        startOffset = std::min(0.70f, std::max(0.0f, fullDuration - 0.10f));
+    const float speed = std::max(0.1f, undeadBossClipSpeed(anim));
+    const float duration = std::max(0.10f, (fullDuration - startOffset) / speed);
+    enemy.bossAnim = anim;
+    enemy.bossAnimTime = startOffset;
+    enemy.bossActionTimer = duration;
+    enemy.bossActionDuration = duration;
+    enemy.bossAction = static_cast<uint8_t>(anim) + 1u;
+    enemy.bossFlags &= static_cast<uint8_t>(~kBossFlagHitApplied);
+    enemy.anim.shoot = 1.0f;
+    const glm::vec3 voicePos(enemy.x, enemy.y + 1.25f, enemy.z);
+    switch (anim) {
+        case undead::BossAnim::Cackle:
+            playSoundEffect("undead_ghost_lady_cackle", voicePos, 0.94f,
+                            0.95f + random01() * 0.10f);
+            break;
+        case undead::BossAnim::Lunge:
+        case undead::BossAnim::CrawlAttack:
+            playSoundEffect("undead_ghost_lady_lunge", voicePos, 0.96f,
+                            0.94f + random01() * 0.10f);
+            break;
+        case undead::BossAnim::Beckon:
+            playSoundEffect("undead_ghost_lady_voice", voicePos, 0.84f,
+                            0.94f + random01() * 0.10f);
+            break;
+        default:
+            break;
+    }
+}
+
+void Game::updateGhostLadyBoss(Enemy& enemy, float deltaTime, bool canHunt,
+                               float dist, const glm::vec3& targetPos,
+                               float damageMult, bool& locked, bool& holdYaw,
+                               float& speedMult) {
+    const undead::Kind kind = undead::GHOST_LADY;
+    const undead::Def& def = undead::def(kind);
+    if (enemy.bossActionCooldown > 0.0f) enemy.bossActionCooldown -= deltaTime;
+    if (enemy.bossTurnCooldown > 0.0f) enemy.bossTurnCooldown -= deltaTime;
+
+    const float healthFrac =
+        enemy.maxHealth > 0.0f ? enemy.health / enemy.maxHealth : 1.0f;
+    const uint8_t phase = healthFrac <= 0.33f ? 2 : (healthFrac <= 0.66f ? 1 : 0);
+    if (phase > enemy.bossPhase) {
+        enemy.bossPhase = phase;
+        enemy.bossFlags |= kBossFlagPendingTransition;
+    }
+
+    const float activeSpeed =
+        enemy.bossAction != 0
+            ? undeadBossClipSpeed(static_cast<undead::BossAnim>(
+                  static_cast<int>(enemy.bossAction) - 1))
+            : 1.0f;
+    enemy.bossAnimTime += deltaTime * activeSpeed;
+
+    auto setLoop = [&](undead::BossAnim loopAnim) {
+        if (enemy.bossAnim != loopAnim) {
+            enemy.bossAnim = loopAnim;
+            enemy.bossAnimTime = 0.0f;
+        }
+    };
+    auto currentAction = [&]() -> undead::BossAnim {
+        if (enemy.bossAction == 0) return undead::BossAnim::Idle;
+        const int index = static_cast<int>(enemy.bossAction) - 1;
+        if (index < 0 || index >= static_cast<int>(undead::BossAnim::Count))
+            return undead::BossAnim::Idle;
+        return static_cast<undead::BossAnim>(index);
+    };
+
+    if (enemy.bossAction != 0) {
+        const undead::BossAnim action = currentAction();
+        locked = true;
+        holdYaw = true;
+
+        if ((action == undead::BossAnim::Lunge ||
+             action == undead::BossAnim::CrawlAttack) &&
+            (enemy.bossFlags & kBossFlagHitApplied) == 0u) {
+            const float hitFraction =
+                action == undead::BossAnim::Lunge ? 0.26f : 0.38f;
+            const float hitTime = enemy.bossActionDuration * hitFraction;
+            const float elapsed = enemy.bossActionDuration - enemy.bossActionTimer;
+            if (elapsed >= hitTime) {
+                enemy.bossFlags |= kBossFlagHitApplied;
+                const glm::vec3 feet(enemy.x, enemy.y, enemy.z);
+                const float reach = def.attackRange +
+                    (action == undead::BossAnim::CrawlAttack ? 1.3f : 1.1f);
+                if (canHunt && undeadTargetAlive_ &&
+                    horizontalDistance(feet, targetPos) <= reach &&
+                    std::abs(enemy.y - targetPos.y) <= 2.6f) {
+                    damageUndeadHuntTarget(
+                        def.damage * undead::damageScale(undeadWave_) *
+                            damageMult *
+                            (action == undead::BossAnim::CrawlAttack ? 0.95f
+                                                                      : 1.15f),
+                        feet, true);
+                }
+            }
+        }
+
+        enemy.bossActionTimer -= deltaTime;
+        if (enemy.bossActionTimer <= 0.0f) {
+            enemy.bossActionTimer = 0.0f;
+            enemy.bossAction = 0;
+            enemy.bossActionDuration = 0.0f;
+            switch (action) {
+                case undead::BossAnim::Turn:
+                    enemy.yaw = std::fmod(enemy.yaw + 180.0f, 360.0f);
+                    if (enemy.yaw < 0.0f) enemy.yaw += 360.0f;
+                    enemy.bossTurnCooldown = 5.0f;
+                    break;
+                case undead::BossAnim::Lunge:
+                    enemy.bossActionCooldown = 0.8f;
+                    if (enemy.bossPhase == 1 && enemy.bossMode == 0) {
+                        enemy.bossPending =
+                            static_cast<uint8_t>(undead::BossAnim::IdleToCrawl) + 1u;
+                    }
+                    break;
+                case undead::BossAnim::CrawlAttack:
+                    enemy.bossActionCooldown = 0.70f;
+                    break;
+                case undead::BossAnim::IdleToCrawl:
+                    enemy.bossMode = 1;
+                    setLoop(undead::BossAnim::Crawl);
+                    break;
+                case undead::BossAnim::Rise:
+                    enemy.bossMode = 0;
+                    break;
+                case undead::BossAnim::Cackle:
+                    if (enemy.bossPhase == 1 && enemy.bossMode == 0) {
+                        enemy.bossPending =
+                            static_cast<uint8_t>(undead::BossAnim::IdleToCrawl) + 1u;
+                    } else if (enemy.bossPhase == 2 && enemy.bossMode == 1) {
+                        enemy.bossPending =
+                            static_cast<uint8_t>(undead::BossAnim::Rise) + 1u;
+                    }
+                    break;
+                default:
+                    break;
+            }
+            if (enemy.bossPending != 0) {
+                const int pendingIndex = static_cast<int>(enemy.bossPending) - 1;
+                enemy.bossPending = 0;
+                if (pendingIndex >= 0 &&
+                    pendingIndex < static_cast<int>(undead::BossAnim::Count)) {
+                    startUndeadBossAction(
+                        enemy, static_cast<undead::BossAnim>(pendingIndex));
+                    return;
+                }
+            }
+        }
+        return;
+    }
+
+    if (!canHunt) {
+        setLoop(undead::BossAnim::Idle);
+        locked = true;
+        return;
+    }
+
+    if ((enemy.bossFlags & kBossFlagIntroDone) == 0u) {
+        enemy.bossFlags |= kBossFlagIntroDone;
+        startUndeadBossAction(enemy, undead::BossAnim::Beckon);
+        return;
+    }
+    // Cackle is a standing clip: when the enrage phase begins while she is
+    // still crawling, stand up first and leave the transition pending so the
+    // cackle plays only after Rise finishes.
+    if (enemy.bossMode == 0 &&
+        (enemy.bossFlags & kBossFlagPendingTransition) != 0u) {
+        enemy.bossFlags &= static_cast<uint8_t>(~kBossFlagPendingTransition);
+        startUndeadBossAction(enemy, undead::BossAnim::Cackle);
+        return;
+    }
+    if (enemy.bossPhase == 1 && enemy.bossMode == 0) {
+        startUndeadBossAction(enemy, undead::BossAnim::IdleToCrawl);
+        return;
+    }
+    if (enemy.bossPhase == 2 && enemy.bossMode == 1) {
+        startUndeadBossAction(enemy, undead::BossAnim::Rise);
+        return;
+    }
+
+    if (enemy.bossMode == 1) {
+        if (dist <= def.attackRange + 0.75f &&
+            enemy.bossActionCooldown <= 0.0f) {
+            startUndeadBossAction(enemy, undead::BossAnim::CrawlAttack);
+            return;
+        }
+        setLoop(undead::BossAnim::Crawl);
+        speedMult *= 1.02f;
+        return;
+    }
+
+    if (dist <= def.attackRange + 0.5f) {
+        if (enemy.bossActionCooldown <= 0.0f) {
+            startUndeadBossAction(enemy, undead::BossAnim::Lunge);
+        } else {
+            // Catch her breath in the Idle clip between lunges.
+            setLoop(undead::BossAnim::Idle);
+            locked = true;
+        }
+        return;
+    }
+
+    if (enemy.bossTurnCooldown <= 0.0f && dist > 0.1f) {
+        const float desiredYaw =
+            glm::degrees(std::atan2(targetPos.z - enemy.z, targetPos.x - enemy.x));
+        float diff = desiredYaw - enemy.yaw;
+        while (diff > 180.0f) diff -= 360.0f;
+        while (diff < -180.0f) diff += 360.0f;
+        if (std::abs(diff) > 120.0f) {
+            startUndeadBossAction(enemy, undead::BossAnim::Turn);
+            return;
+        }
+    }
+
+    if (enemy.bossPhase == 2) {
+        setLoop(undead::BossAnim::Run);
+        speedMult *= 1.65f;
+    } else {
+        setLoop(undead::BossAnim::Catwalk);
+        speedMult *= 0.80f;
+    }
+}
+
 void Game::updateUndeadEffects(float deltaTime) {
     // Ranged enemy projectiles.
     for (int i = 0; i < MAX_ENEMY_PROJECTILES; ++i) {
@@ -1608,8 +1899,15 @@ void Game::renderUndeadEffects() {
 }
 
 void Game::updateUndeadEnemies(float deltaTime) {
-    // Co-op peers mirror host snapshots instead of running a second AI.
-    if (!undeadIsHost()) return;
+    // Co-op peers mirror host snapshots instead of running a second AI; keep
+    // the synced boss clip clock moving between snapshots.
+    if (!undeadIsHost()) {
+        for (int i = 0; i < MAX_ENEMIES; ++i) {
+            if (enemies[i].active && enemies[i].undeadKind == undead::GHOST_LADY)
+                enemies[i].bossAnimTime += deltaTime;
+        }
+        return;
+    }
     ensureUndeadNavigation();
     // Spread A* work: at most two route searches per frame even when many
     // enemies need a fresh path at the same moment.
@@ -1669,6 +1967,14 @@ void Game::updateUndeadEnemies(float deltaTime) {
         const bool enraged = undeadEnragedByHowler(enemy);
         float speedMult = enraged ? 1.30f : 1.0f;
         const float damageMult = enraged ? 1.25f : 1.0f;
+
+        bool ghostBossLocked = false;
+        bool ghostBossHoldYaw = false;
+        if (kind == undead::GHOST_LADY) {
+            updateGhostLadyBoss(enemy, deltaTime, canHunt, dist, targetPos,
+                                damageMult, ghostBossLocked, ghostBossHoldYaw,
+                                speedMult);
+        }
 
         // ── Ballistic leap / thrown body flight ────────────────────────────
         if (enemy.airborne) {
@@ -1910,8 +2216,9 @@ void Game::updateUndeadEnemies(float deltaTime) {
         if (canHunt && !launchedLeap) {
             const float verticalGap = std::abs(enemy.y - targetPos.y);
             const bool sameFloor = verticalGap <= kUndeadAttackVerticalReach;
-            bool skipMelee = undead::rangedAttacker(kind);
-            bool skipMovement = false;
+            bool skipMelee = undead::rangedAttacker(kind) ||
+                             kind == undead::GHOST_LADY;
+            bool skipMovement = ghostBossLocked;
 
             // Ranged specials: Spitter spits acid, Banshee screams.
             if (kind == undead::SPITTER) {
@@ -1987,7 +2294,8 @@ void Game::updateUndeadEnemies(float deltaTime) {
             }
 
             if (!skipMelee || !skipMovement) {
-                const bool inMelee = !undead::rangedAttacker(kind) &&
+                const bool inMelee = kind != undead::GHOST_LADY &&
+                                     !undead::rangedAttacker(kind) &&
                                      dist <= def.attackRange && sameFloor;
                 if (kind == undead::BLOATER && inMelee) {
                     if (enemy.attackCooldown <= 0.0f) {
@@ -2233,7 +2541,7 @@ void Game::updateUndeadEnemies(float deltaTime) {
 
         if (!enemy.active || !enemy.alive) continue;
 
-        if (canHunt) {
+        if (canHunt && !(kind == undead::GHOST_LADY && ghostBossHoldYaw)) {
             // Face / aim at the hunt target from the updated position.
             glm::vec3 aim = targetPos - glm::vec3(enemy.x, enemy.y, enemy.z);
             aim.y = 0.0f;

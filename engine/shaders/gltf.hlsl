@@ -2,7 +2,7 @@
 // HLSL port of assets/shaders/gltf_vertex.glsl + gltf_fragment.glsl: keep the
 // colour maths in sync, the OpenGL backend still uses the GLSL version.
 //
-// Unskinned meshes and GPU linear-blend skinning with up to 32 bones; cheap
+// Unskinned meshes and GPU linear-blend skinning with up to 192 bones; cheap
 // metallic/roughness shading with one directional light plus ambient. Writes
 // colour + motion vector (the previous model matrix, camera and bone palette
 // give where the vertex was last frame).
@@ -17,8 +17,8 @@ cbuffer DrawBlock : register(b0)
     float4x4 uViewProjection;    // GL-style clip space (z in [-w, w])
     float4x4 uPrevModel;
     float4x4 uPrevViewProjection;
-    float4x4 uBones[32];
-    float4x4 uPrevBones[32];
+    float4x4 uBones[192];
+    float4x4 uPrevBones[192];
     float4   uBaseColorFactor;
     float4   uEmissiveFactor;    // xyz
     float4   uTint;              // xyz
@@ -61,7 +61,7 @@ struct VSOutput
     float4 prevClip : TEXCOORD5;
 };
 
-float4x4 skinMatrix(float4x4 bones[32], uint4 joints, float4 weights)
+float4x4 skinMatrix(float4x4 bones[192], uint4 joints, float4 weights)
 {
     return bones[joints.x] * weights.x + bones[joints.y] * weights.y +
            bones[joints.z] * weights.z + bones[joints.w] * weights.w;

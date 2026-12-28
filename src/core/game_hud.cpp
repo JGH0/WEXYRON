@@ -101,6 +101,8 @@ const char* undeadShortDescription(undead::Kind kind) {
             return "Mid-tier boss with a charging attack.";
         case undead::THROWER:
             return "Grabs small undead and hurls them at you.";
+        case undead::GHOST_LADY:
+            return "Wave 10 boss. Crawls, cackles, pratfalls and lunges with both hands.";
         default:
             return "";
     }
@@ -153,11 +155,14 @@ void drawUndeadPortrait(Renderer& renderer, float cx, float cy,
         return;
     }
 
-    if (kind == undead::WRAITH || kind == undead::BANSHEE) {
+    if (kind == undead::WRAITH || kind == undead::BANSHEE ||
+        kind == undead::GHOST_LADY) {
         // Pale spectral halo behind the body.
         const glm::vec3 halo = kind == undead::WRAITH
                                    ? glm::vec3(0.16f, 0.28f, 0.34f)
-                                   : glm::vec3(0.27f, 0.24f, 0.36f);
+                                   : (kind == undead::GHOST_LADY
+                                          ? glm::vec3(0.22f, 0.34f, 0.46f)
+                                          : glm::vec3(0.27f, 0.24f, 0.36f));
         q(0.0f, torsoY - 2.0f, w * 1.35f, totalH * 0.85f, halo);
     }
 
@@ -234,6 +239,12 @@ void drawUndeadPortrait(Renderer& renderer, float cx, float cy,
                                    : glm::vec3(0.42f, 0.82f, 0.25f));
         q(-eyeX, eyeY, 2.0f, 2.0f, accent);
         q(eyeX, eyeY, 2.0f, 2.0f, accent);
+    } else if (kind == undead::GHOST_LADY) {
+        // Long dark hair and pale glowing eyes.
+        q(-w * 0.38f, headY + headH * 0.15f, w * 0.16f, headH * 1.55f, dark);
+        q(w * 0.38f, headY + headH * 0.15f, w * 0.16f, headH * 1.55f, dark);
+        q(-eyeX, eyeY, 2.4f, 2.4f, glm::vec3(0.78f, 0.96f, 1.0f));
+        q(eyeX, eyeY, 2.4f, 2.4f, glm::vec3(0.78f, 0.96f, 1.0f));
     } else if (kind == undead::SPITTER) {
         q(0.0f, headY + headH * 0.32f, w * 0.34f, headH * 0.28f,
           glm::vec3(0.55f, 0.95f, 0.20f));
@@ -429,7 +440,29 @@ void Game::renderEnemies() {
                 undeadModelAnimKind_[i] = static_cast<int>(kind);
             }
             instance.clearNodeOverrides();
-            instance.setPose(-1, 0.0f, 0.0f);
+            const bool ghostBoss = kind == undead::GHOST_LADY;
+            if (ghostBoss) {
+                const undead::BossAnim bossAnim = enemies[i].bossAnim;
+                const int clip = undeadModels_[kind]->findAnimation(
+                    undead::bossAnimName(bossAnim));
+                if (clip >= 0) {
+                    float t = std::max(0.0f, enemies[i].bossAnimTime);
+                    const float dur = undeadModels_[kind]->animationDuration(clip);
+                    const bool loops =
+                        bossAnim == undead::BossAnim::Idle ||
+                        bossAnim == undead::BossAnim::Catwalk ||
+                        bossAnim == undead::BossAnim::Run ||
+                        bossAnim == undead::BossAnim::Crawl;
+                    if (dur > 0.001f) {
+                        t = loops ? std::fmod(t, dur) : std::min(t, dur);
+                    }
+                    instance.setPose(clip, t, 1.0f);
+                } else {
+                    instance.setPose(-1, 0.0f, 0.0f);
+                }
+            } else {
+                instance.setPose(-1, 0.0f, 0.0f);
+            }
             instance.update();
 
             glm::mat4 model = enemyRoot;
@@ -439,7 +472,7 @@ void Game::renderEnemies() {
                 model = glm::rotate(model, glm::radians(-82.0f * fall),
                                     glm::vec3(1.0f, 0.0f, 0.0f));
                 model[3].y += 0.10f * fall * enemyDef.scale;
-            } else {
+            } else if (!ghostBoss) {
                 const float speed = std::sqrt(enemies[i].anim.vx *
                                                   enemies[i].anim.vx +
                                               enemies[i].anim.vz *
@@ -802,6 +835,73 @@ void Game::renderBombSites() {
 // ---------------------------------------------------------------------------
 // Always-on gameplay HUD
 // ---------------------------------------------------------------------------
+const Game::Enemy* Game::activeUndeadBoss() const {
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (enemies[i].active && enemies[i].alive &&
+            undead::isBossBarKind(enemies[i].undeadKind)) {
+            return &enemies[i];
+        }
+    }
+    return nullptr;
+}
+
+void Game::renderUndeadBossBar() {
+    const Game::Enemy* boss = activeUndeadBoss();
+    if (!boss) return;
+
+    UIHelpers::setProjection(renderer, window);
+    const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
+    auto panel = [&](float cx, float cy, float w, float h, const glm::vec3& color) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(cx, cy, 0.0f));
+        m = glm::scale(m, glm::vec3(w, h, 1.0f));
+        renderer.drawColoredQuad(m, color);
+    };
+
+    const float barW = 400.0f, barH = 54.0f;
+    const float x = b.centerX() - barW * 0.5f;
+    const float y = b.top + 10.0f;
+    const glm::vec3 panelColor(0.055f, 0.045f, 0.080f);
+    const glm::vec3 edgeColor(0.62f, 0.72f, 0.96f);
+    const float pct = glm::clamp(
+        boss->maxHealth > 0.0f ? boss->health / boss->maxHealth : 0.0f,
+        0.0f, 1.0f);
+
+    panel(b.centerX(), y + barH * 0.5f, barW, barH, panelColor);
+    panel(b.centerX(), y + 1.0f, barW, 2.0f, edgeColor);
+    panel(b.centerX(), y + barH - 1.0f, barW, 2.0f, edgeColor * 0.55f);
+
+    renderer.drawTextColored("GHOST LADY", x + 14.0f, y + 7.0f, 0.36f,
+                             glm::vec3(0.86f, 0.94f, 1.0f));
+    const std::string healthText =
+        std::to_string(static_cast<int>(std::ceil(std::max(0.0f, boss->health)))) +
+        " / " + std::to_string(static_cast<int>(std::ceil(boss->maxHealth)));
+    renderer.drawTextColored(healthText,
+                             x + barW - 14.0f -
+                                 renderer.getTextWidth(healthText, 0.30f),
+                             y + 10.0f, 0.30f, glm::vec3(0.86f, 0.90f, 0.98f));
+
+    const float trackX = x + 14.0f;
+    const float trackY = y + 29.0f;
+    const float trackW = barW - 28.0f;
+    const float trackH = 13.0f;
+    panel(trackX + trackW * 0.5f, trackY + trackH * 0.5f, trackW, trackH,
+          glm::vec3(0.10f, 0.11f, 0.15f));
+    const glm::vec3 fillColor = glm::mix(
+        glm::vec3(0.92f, 0.22f, 0.26f), glm::vec3(0.62f, 0.78f, 1.0f),
+        glm::clamp(pct / 0.66f, 0.0f, 1.0f));
+    if (pct > 0.0f) {
+        const float fillW = (trackW - 3.0f) * pct;
+        panel(trackX + 1.5f + fillW * 0.5f,
+              trackY + 1.5f + (trackH - 3.0f) * 0.5f,
+              fillW, trackH - 3.0f, fillColor);
+    }
+    // Phase thresholds (66% crawl, 33% enrage).
+    panel(trackX + trackW * 0.66f, trackY + trackH * 0.5f, 2.0f, trackH,
+          glm::vec3(0.06f, 0.06f, 0.08f));
+    panel(trackX + trackW * 0.33f, trackY + trackH * 0.5f, 2.0f, trackH,
+          glm::vec3(0.06f, 0.06f, 0.08f));
+}
+
 void Game::renderGameHUD() {
     if (!window) return;
 
@@ -1059,10 +1159,12 @@ void Game::renderGameHUD() {
 
     // ── Round details (top-centre) ──────────────────────────────────────────
     const bool undeadMode = isUndeadMode();
+    const bool bossBarActive = undeadMode && activeUndeadBoss() != nullptr;
     const bool roundBased = (currentGameMode == BOMB_DEFUSAL) || undeadMode;
+    if (bossBarActive) renderUndeadBossBar();
     const float roundW = 270.0f, roundH = 72.0f;
     const float roundX = (left + right) * 0.5f - roundW * 0.5f;
-    const float roundY = top + 12.0f;
+    const float roundY = top + (bossBarActive ? 76.0f : 12.0f);
     panel(roundX + roundW * 0.5f, roundY + roundH * 0.5f, roundW, roundH, kPanel);
     panel(roundX + roundW * 0.5f, roundY + 1.0f, roundW, 2.0f,
           roundBased ? kGold * 0.8f : glm::vec3(0.35f, 0.55f, 0.85f));
@@ -1229,7 +1331,7 @@ void Game::renderUndeadWaveIntro() {
     const glm::vec3 kGold(1.0f, 0.82f, 0.30f);
 
     const float x = b.left + 14.0f;
-    const float y = b.top + 12.0f;
+    const float y = b.top + (activeUndeadBoss() ? 76.0f : 12.0f);
     const float panelW = 236.0f;
     const float portraitW = 46.0f;
     const float pad = 8.0f;

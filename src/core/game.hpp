@@ -590,6 +590,46 @@ public:
         return index >= 0 && index < MAX_ENEMIES && enemies[index].active &&
                enemies[index].thrownAirborne;
     }
+    int debugEnemyBossAnimForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return -1;
+        return static_cast<int>(enemies[index].bossAnim);
+    }
+    float debugEnemyBossAnimTimeForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
+        return enemies[index].bossAnimTime;
+    }
+    int debugEnemyBossPhaseForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return -1;
+        return static_cast<int>(enemies[index].bossPhase);
+    }
+    int debugEnemyBossActionForTest(int index) const {
+        if (index < 0 || index >= MAX_ENEMIES) return 0;
+        return static_cast<int>(enemies[index].bossAction);
+    }
+    bool debugUndeadBossBarActiveForTest() const {
+        return activeUndeadBoss() != nullptr;
+    }
+    int debugUndeadBossKindForTest() const {
+        const Enemy* boss = activeUndeadBoss();
+        return boss ? static_cast<int>(boss->undeadKind) : -1;
+    }
+    float debugUndeadBossHealthFractionForTest() const {
+        const Enemy* boss = activeUndeadBoss();
+        if (!boss || boss->maxHealth <= 0.0f) return 0.0f;
+        return boss->health / boss->maxHealth;
+    }
+    bool debugPlaceApMineForTest(const glm::vec3& nearPos) {
+        return placeApMine(nearPos);
+    }
+    bool debugGhostLadyClipsReadyForTest() const {
+        const auto& model = undeadModels_[undead::GHOST_LADY];
+        if (!model || !model->isLoaded()) return false;
+        for (int i = 0; i < static_cast<int>(undead::BossAnim::Count); ++i) {
+            if (model->findAnimation(undead::bossAnimName(
+                    static_cast<undead::BossAnim>(i))) < 0) return false;
+        }
+        return true;
+    }
     float debugEnemyBurnForTest(int index) const {
         if (index < 0 || index >= MAX_ENEMIES) return 0.0f;
         return enemies[index].burnTime;
@@ -674,6 +714,7 @@ public:
         applyEnemyDamage(enemies[index], damage);
     }
     void debugStartUndeadWaveForTest() { startUndeadWave(); }
+    void debugSetUndeadWaveForTest(int wave) { undeadWave_ = std::max(0, wave); }
     void debugSetUndeadIntermissionForTest(float seconds) {
         undeadIntermission_ = seconds;
     }
@@ -1581,6 +1622,18 @@ private:
         bool airHitUsed = false;     ///< one contact hit per leap / throw
         glm::vec3 airVelocity{0.0f};
         float airTime = 0.0f;
+        // Ghost Lady wave-10 boss state / glTF animation playback.
+        undead::BossAnim bossAnim = undead::BossAnim::Idle;
+        float bossAnimTime = 0.0f;
+        float bossActionTimer = 0.0f;
+        float bossActionDuration = 0.0f;
+        float bossActionCooldown = 0.0f;
+        float bossTurnCooldown = 0.0f;
+        uint8_t bossPhase = 0;       ///< 0 full health, 1 crawl phase, 2 enraged
+        uint8_t bossMode = 0;        ///< 0 standing, 1 crawling
+        uint8_t bossAction = 0;      ///< active one-shot clip + 1, 0 = none
+        uint8_t bossPending = 0;     ///< queued one-shot clip + 1
+        uint8_t bossFlags = 0;       ///< hit applied / intro / pratfall / transition
     };
 
     /// One node of the undead navigation grid. Nodes exist per walkable
@@ -3066,6 +3119,17 @@ private:
     enum UndeadDamageSource { UNDEAD_DMG_BULLET = 0, UNDEAD_DMG_FIRE,
                               UNDEAD_DMG_EXPLOSION, UNDEAD_DMG_MELEE,
                               UNDEAD_DMG_OTHER };
+    /// Ghost Lady boss: clip durations, state/action updates and boss bar.
+    float undeadBossClipDuration(undead::BossAnim anim) const;
+    float undeadBossClipSpeed(undead::BossAnim anim) const;
+    void startUndeadBossAction(Enemy& enemy, undead::BossAnim anim);
+    void updateGhostLadyBoss(Enemy& enemy, float deltaTime, bool canHunt,
+                             float dist, const glm::vec3& targetPos,
+                             float damageMult, bool& locked, bool& holdYaw,
+                             float& speedMult);
+    const Enemy* activeUndeadBoss() const;
+    void renderUndeadBossBar();
+
     /// Type-specific incoming damage rules (Shielder front shield, Wraith
     /// resistance). `incomingDir` is the shot/attack travel direction.
     float undeadIncomingDamageScale(const Enemy& enemy, UndeadDamageSource source,

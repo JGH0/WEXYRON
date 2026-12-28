@@ -445,6 +445,9 @@ struct UndeadEnemyNetState {
     float death = 0.0f, shoot = 0.0f, damage = 0.0f;
     float fuseTimer = 0.0f, forcedRevealTimer = 0.0f, revealBlinkTime = -1.0f;
     float burnTime = 0.0f, burnDps = 0.0f;
+    float bossAnimTime = 0.0f; ///< Ghost Lady clip playback time
+    uint8_t bossAnim = 0;      ///< undead::BossAnim clip id
+    uint8_t bossPad[3] = {};
 };
 
 struct UndeadStatePacket {
