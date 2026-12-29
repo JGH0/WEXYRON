@@ -432,6 +432,7 @@ int main(int argc, char* argv[]) {
         player->matchFormat = input.matchFormat;
         player->stance = input.stance <= 2 ? input.stance : 0;
         player->weaponId = input.weaponId < weapon_defs::kWeaponCount ? input.weaponId : 0;
+        player->pilotingDrone = input.pilotingDrone != 0;
 
         // A client that joins a running bomb round did not see the round-start
         // reset; send the authoritative starting economy once so it drops the
@@ -793,6 +794,7 @@ int main(int argc, char* argv[]) {
             state.ammo[i] = player->ammo[i];
             state.upgrades[i] = player->upgrades[i];
         }
+        state.roleItems = player->roleItems;
         state.economic = player->gameMode == 2 ? 1 : 0;
         state.buyAllowed = buyPhaseOpen(*player) ? 1 : 0;
         server.sendToPlayer(player->id, &state, sizeof(state));
@@ -832,6 +834,7 @@ int main(int argc, char* argv[]) {
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
                 for (uint16_t& mask : player->upgrades) mask = 0;
+                player->roleItems = 0;
             } else if (player->diedThisRound) {
                 // Died last round: next round starts with only the pistol and
                 // knife. Money and the loss bonus persist.
@@ -853,6 +856,7 @@ int main(int argc, char* argv[]) {
                         weapon_defs::defaultAmmoForWeapon(i));
                 }
                 for (uint16_t& mask : player->upgrades) mask = 0;
+                player->roleItems = 0;
             }
             // A survivor keeps the current loadout (primary, grenades, armor,
             // kit); only the next round consumes the death flag.
@@ -901,6 +905,7 @@ int main(int argc, char* argv[]) {
         const bool isUpgrade = !isSell && (request.item & 0x40u) != 0;
         const economy::Item item =
             static_cast<economy::Item>(request.item & 0x3fu);
+        const int roleId = static_cast<int>(player->role);
 
         auto ownsWeapon = [&](int weapon) {
             switch (weapon) {
@@ -925,7 +930,7 @@ int main(int argc, char* argv[]) {
             if (!ownsWeapon(weapon)) return;
             if ((player->upgrades[weapon] & upgrade) != 0) return;
             if (weapon_defs::upgradeConflicts(player->upgrades[weapon], upgrade)) return;
-            const int cost = economic ? weapon_defs::upgradePrice(upgrade) : 0;
+            const int cost = economic ? roles::upgradePriceFor(roleId, upgrade) : 0;
             if (economic && player->money < cost) return;
             player->upgrades[weapon] |= upgrade;
             if (economic) {
@@ -948,9 +953,9 @@ int main(int argc, char* argv[]) {
             if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return;
             if (!weapon_defs::ammoAllowedForWeapon(weapon, ammoType)) return;
             if (!ownsWeapon(weapon)) return;
-            if (!weapon_defs::ammoAllowedInMode(ammoType, player->gameMode)) return;
+            if (!roles::allowsAmmoInMode(roleId, ammoType, player->gameMode)) return;
             if (economic && player->ammo[weapon] == ammoType) return;
-            const int cost = economic ? economy::price(item) : 0;
+            const int cost = economic ? roles::priceFor(roleId, item) : 0;
             if (economic && (cost < 0 || player->money < cost)) return;
             player->ammo[weapon] = static_cast<uint8_t>(ammoType);
             if (economic) {
@@ -969,52 +974,52 @@ int main(int argc, char* argv[]) {
             switch (item) {
                 case economy::ITEM_KEVLAR:
                     if (player->armor <= 0) return;
-                    refund = economy::price(item); player->armor = 0; break;
+                    refund = roles::priceFor(roleId, item); player->armor = 0; break;
                 case economy::ITEM_DEFUSE_KIT:
                     if (!player->defuseKit) return;
-                    refund = economy::price(item); player->defuseKit = false; break;
+                    refund = roles::priceFor(roleId, item); player->defuseKit = false; break;
                 case economy::ITEM_PRIMARY_SHOTGUN:
                     if (player->primary != 1) return;
-                    refund = economy::price(item); player->primary = 0; break;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_PRIMARY_SNIPER:
                     if (player->primary != 2) return;
-                    refund = economy::price(item); player->primary = 0; break;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_PRIMARY_RPG:
                     if (player->primary != 3) return;
-                    refund = economy::price(item); player->primary = 0; break;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_PRIMARY_GATLING:
                     if (player->primary != 4) return;
-                    refund = economy::price(item); player->primary = 0; break;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_PRIMARY_FLAMETHROWER:
                     if (player->primary != 5) return;
-                    refund = economy::price(item); player->primary = 0; break;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_SIDEARM_PRO_PISTOL:
                     if (player->sidearm != 1) return;
-                    refund = economy::price(item); player->sidearm = 0; break;
+                    refund = roles::priceFor(roleId, item); player->sidearm = 0; break;
                 case economy::ITEM_MELEE_AXE:
                     if (player->melee != economy::MELEE_AXE) return;
-                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                    refund = roles::priceFor(roleId, item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_MELEE_MACE:
                     if (player->melee != economy::MELEE_MACE) return;
-                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                    refund = roles::priceFor(roleId, item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_MELEE_LUNGE:
                     if (player->melee != economy::MELEE_LUNGE) return;
-                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                    refund = roles::priceFor(roleId, item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_MELEE_SHIELD:
                     if (player->melee != economy::MELEE_SHIELD) return;
-                    refund = economy::price(item); player->melee = economy::MELEE_KNIFE; break;
+                    refund = roles::priceFor(roleId, item); player->melee = economy::MELEE_KNIFE; break;
                 case economy::ITEM_HE_GRENADE:
                     if (!player->hasHEGrenade) return;
-                    refund = economy::price(item); player->hasHEGrenade = false; break;
+                    refund = roles::priceFor(roleId, item); player->hasHEGrenade = false; break;
                 case economy::ITEM_FLASHBANG:
                     if (!player->hasFlashbang) return;
-                    refund = economy::price(item); player->hasFlashbang = false; break;
+                    refund = roles::priceFor(roleId, item); player->hasFlashbang = false; break;
                 case economy::ITEM_GRENADE_AP_MINE:
                     if (!player->hasAPMine) return;
-                    refund = economy::price(item); player->hasAPMine = false; break;
+                    refund = roles::priceFor(roleId, item); player->hasAPMine = false; break;
                 case economy::ITEM_SMOKE_GRENADE:
                     if (!player->hasSmokeGrenade) return;
-                    refund = economy::price(item); player->hasSmokeGrenade = false; break;
+                    refund = roles::priceFor(roleId, item); player->hasSmokeGrenade = false; break;
                 default:
                     return;
             }
@@ -1033,8 +1038,47 @@ int main(int argc, char* argv[]) {
                                             player->gameMode)) {
             return;
         }
-        const int cost = economic ? economy::price(item) : 0;
+        const int cost = economic ? roles::priceFor(roleId, item) : 0;
         if (economic && (cost < 0 || player->money < cost)) return;
+
+        // Class-shop options: only the matching role may buy them, once per
+        // item. Instant upgrades are mirrored into the authoritative loadout.
+        if (roles::isRoleItem(item)) {
+            if (!roles::valid(roleId) ||
+                !roles::isRoleShopItem(roleId, item)) return;
+            const uint16_t bit = roles::roleItemMask(item);
+            if ((player->roleItems & bit) != 0) return;
+            switch (item) {
+                case economy::ITEM_ROLE_THERMAL_SCOPE:
+                    player->upgrades[2] = static_cast<uint16_t>(
+                        player->upgrades[2] | weapon_defs::UPG_THERMAL_SCOPE);
+                    break;
+                case economy::ITEM_ROLE_DRUM_MAGS:
+                    for (int w : {0, 9, 2}) {
+                        player->upgrades[w] = static_cast<uint16_t>(
+                            (player->upgrades[w] & ~weapon_defs::UPG_EXTENDED_MAG) |
+                            weapon_defs::UPG_DRUM_MAG);
+                    }
+                    break;
+                case economy::ITEM_ROLE_APHE_ROUNDS:
+                    player->ammo[2] = static_cast<uint8_t>(ammo::APHE);
+                    break;
+                case economy::ITEM_ROLE_JUGGERNAUT_ARMOR:
+                    player->armor = 100;
+                    break;
+                default:
+                    break;
+            }
+            player->roleItems = static_cast<uint16_t>(player->roleItems | bit);
+            if (economic) {
+                player->money = static_cast<uint16_t>(std::max(0, player->money - cost));
+            }
+            if (sendEconomy) sendEconomy(player);
+            std::cout << "[Economy] Player " << player->id
+                      << " bought class item " << static_cast<int>(item)
+                      << " ($" << player->money << " left)" << std::endl;
+            return;
+        }
 
         switch (item) {
             case economy::ITEM_KEVLAR:
@@ -1169,6 +1213,7 @@ int main(int argc, char* argv[]) {
                 if (other->role == role) return;   // teammate already holds it
             }
         }
+        if (player->role != static_cast<uint8_t>(role)) player->roleItems = 0;
         player->role = static_cast<uint8_t>(role);
         RoleStatePacket state{};
         state.header.magic = PACKET_MAGIC;

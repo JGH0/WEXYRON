@@ -98,6 +98,9 @@ protected:
     /// Full length of the swap in progress (seconds). Stored so a mid-swap
     /// upgrade cannot make the progress jump; 0 when not reloading.
     float reloadTotal = 0.0f;
+    /// Role passives: Marksman reloads faster; Assaulter carries more reserve.
+    float reloadSpeedScale_ = 1.0f;
+    float reserveCapacityScale_ = 1.0f;
 
 public:
     Weapon(WeaponType type, float cooldown, int ammo, bool infiniteAmmo = false);
@@ -137,11 +140,18 @@ public:
     /// slower than the standard box. The pump shotgun reloads one shell at a
     /// time, so its value is the time to insert a single shell.
     float reloadDuration() const {
-        if (type == PUMP_SHOTGUN) return 0.55f;
+        if (type == PUMP_SHOTGUN) return 0.55f * reloadSpeedScale_;
         float seconds = reloadSeconds();
         if (hasUpgrade(weapon_defs::UPG_DRUM_MAG)) seconds *= 1.35f;
         else if (hasUpgrade(weapon_defs::UPG_EXTENDED_MAG)) seconds *= 1.15f;
-        return seconds;
+        return seconds * reloadSpeedScale_;
+    }
+    void setReloadSpeedScale(float scale) {
+        reloadSpeedScale_ = std::max(0.1f, scale);
+    }
+    void setReserveCapacityScale(float scale) {
+        reserveCapacityScale_ = std::max(0.1f, scale);
+        if (reserveAmmo > reserveCapacity()) reserveAmmo = reserveCapacity();
     }
     /// Swap progress in 0..1 (0 when not reloading). Drives the HUD bar and
     /// the magazine animation in the viewmodel.
@@ -166,7 +176,10 @@ public:
     }
     /// Rounds carried outside the magazine (0 for non-firearms).
     int reserveCapacity() const {
-        return magazine > 0 ? magazine * 3 : 0;
+        return magazine > 0
+                   ? static_cast<int>(static_cast<float>(magazine * 3) *
+                                      reserveCapacityScale_)
+                   : 0;
     }
     bool hasUpgrade(uint16_t upgrade) const { return (upgrades & upgrade) != 0; }
     void setUpgrades(uint16_t mask) {

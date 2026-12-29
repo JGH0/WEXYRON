@@ -773,6 +773,11 @@ void Bot::respawn(const glm::vec3& spawn, float yaw, const BotMap& map) {
     teleport(spawn, yaw, 0.0f, map);
 }
 
+void Bot::applyEmp(float seconds) {
+    if (!alive_ || seconds <= 0.0f) return;
+    blindTimer_ = std::max(blindTimer_, seconds);
+}
+
 void Bot::applyFlash(const glm::vec3& origin, const BotMap& map) {
     if (!alive_) return;
     const glm::vec3 eye = position_ + glm::vec3(0.0f, kEyeHeight, 0.0f);

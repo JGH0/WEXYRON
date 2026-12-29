@@ -235,7 +235,7 @@ Page buildControlsPage(const std::vector<settings::SettingDef>& defs,
 
 Page buildAgentAbilitiesPage(const std::vector<settings::SettingDef>& defs,
                              std::function<void()> onChanged) {
-    Page page("AGENT ABILITIES", "SIGNATURE ABILITY OF EACH CLASS");
+    Page page("AGENT ABILITIES", "PRIMARY ABILITY OF EACH CLASS");
     appendBindingRows(page, defs, onChanged, settings::kAgentAbilityGroup);
     return page;
 }

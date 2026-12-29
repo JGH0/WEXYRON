@@ -18,6 +18,7 @@
 #include <cstdint>
 #include "ammo.hpp"
 #include "economy.hpp"
+#include "weapon_defs.hpp"
 
 namespace roles {
 
@@ -116,6 +117,102 @@ inline int grenadeTypeLimit(Role role) {
 /// that team holds it. `taken` is indexed by role id.
 inline bool canPick(Role role, const bool taken[COUNT]) {
     return valid(static_cast<int>(role)) && !taken[static_cast<int>(role)];
+}
+
+// ── Role-specific shop options ─────────────────────────────────────────────
+
+/// One row of the class shop. The item belongs to exactly one role, so the
+/// client buy menu and the dedicated server validate from the same table.
+struct ShopEntry {
+    int role;
+    economy::Item item;
+};
+
+inline constexpr ShopEntry kRoleShop[] = {
+    {RADIO_OPERATOR,  economy::ITEM_ROLE_STRONG_AIRSTRIKE},
+    {SNIPER,          economy::ITEM_ROLE_THERMAL_SCOPE},
+    {ASSAULTER,       economy::ITEM_ROLE_DRUM_MAGS},
+    {JUGGERNAUT,      economy::ITEM_ROLE_JUGGERNAUT_ARMOR},
+    {ENGINEER,        economy::ITEM_ROLE_MOUNTED_50CAL},
+    {MEDIC,           economy::ITEM_ROLE_MEDKIT_UPGRADE},
+    {MEDIC,           economy::ITEM_ROLE_REVIVE_STIM},
+    {RECON,           economy::ITEM_ROLE_TARGET_DESIGNATOR},
+    {BREACHER,        economy::ITEM_ROLE_BREACH_CHARGES},
+    {BREACHER,        economy::ITEM_ROLE_SHAPED_CHARGE},
+    {DRONE_OPERATOR,  economy::ITEM_ROLE_KAMIKAZE_DRONE},
+    {DRONE_OPERATOR,  economy::ITEM_ROLE_EMP_DRONE},
+    {GRENADIER,       economy::ITEM_ROLE_GRENADE_LAUNCHER},
+    {SABOTEUR,        economy::ITEM_ROLE_EXTRA_TRAPS},
+    {SABOTEUR,        economy::ITEM_ROLE_DECOY},
+    {MARKSMAN,        economy::ITEM_ROLE_APHE_ROUNDS},
+};
+
+inline constexpr int kRoleShopCount =
+    static_cast<int>(sizeof(kRoleShop) / sizeof(kRoleShop[0]));
+
+/// True when `item` is a role-specific shop item (regardless of role).
+inline bool isRoleItem(economy::Item item) {
+    for (const ShopEntry& entry : kRoleShop) {
+        if (entry.item == item) return true;
+    }
+    return false;
+}
+
+/// True when `item` is sold in `role`'s class column.
+inline bool isRoleShopItem(int role, economy::Item item) {
+    for (const ShopEntry& entry : kRoleShop) {
+        if (entry.role == role && entry.item == item) return true;
+    }
+    return false;
+}
+
+/// Stable bit position for the per-player owned-role-items mask (server +
+/// client). Returns -1 for a non-role item.
+inline int roleItemBit(economy::Item item) {
+    int bit = 0;
+    for (const ShopEntry& entry : kRoleShop) {
+        if (entry.item == item) return bit;
+        ++bit;
+    }
+    return -1;
+}
+
+inline uint16_t roleItemMask(economy::Item item) {
+    const int bit = roleItemBit(item);
+    return bit >= 0 ? static_cast<uint16_t>(1u << bit) : 0u;
+}
+
+/// Role-specific price adjustments. Shared by client and server so a
+/// discounted class item can never be bought for the wrong price online.
+inline int priceFor(int role, economy::Item item) {
+    if (role == JUGGERNAUT) {
+        if (item == economy::ITEM_KEVLAR) return 350;
+        if (item == economy::ITEM_PRIMARY_GATLING) return 4500;
+    }
+    if (role == GRENADIER) {
+        if (item == economy::ITEM_SMOKE_GRENADE) return 150;
+        if (item == economy::ITEM_FLASHBANG) return 100;
+    }
+    if (role == MARKSMAN && item == economy::ITEM_AMMO_APHE) return 600;
+    return economy::price(item);
+}
+
+/// Role-specific attachment prices (Assaulter magazine discount).
+inline int upgradePriceFor(int role, uint16_t upgrade) {
+    if (role == ASSAULTER) {
+        if (upgrade == weapon_defs::UPG_EXTENDED_MAG) return 200;
+        if (upgrade == weapon_defs::UPG_DRUM_MAG) return 400;
+    }
+    if (role == SNIPER && upgrade == weapon_defs::UPG_THERMAL_SCOPE) {
+        return 800;
+    }
+    return weapon_defs::upgradePrice(upgrade);
+}
+
+/// Marksman is the only class allowed to load APHE outside Bomb Defusal.
+inline bool allowsAmmoInMode(int role, int ammoType, int gameMode) {
+    if (ammoType == ammo::APHE && role == MARKSMAN) return true;
+    return weapon_defs::ammoAllowedInMode(ammoType, gameMode);
 }
 
 } // namespace roles

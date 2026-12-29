@@ -330,6 +330,23 @@ def synth_flame_jet(duration=0.28):
     return saturate(out, 1.4)
 
 
+def synth_drone_hum():
+    """Short seamless-ish multirotor hum: low motor throb + blade whine."""
+    duration = 0.5
+    x = t(duration)
+    # All frequencies are multiples of 2 Hz so the loop point stays in phase.
+    throb = 0.42 * np.sin(2.0 * np.pi * 92.0 * x)
+    throb += 0.20 * np.sin(2.0 * np.pi * 184.0 * x + 0.6)
+    throb += 0.20 * np.sin(2.0 * np.pi * 276.0 * x + 1.4)
+    # Rotor blade whine with a slow wobble and a little air noise.
+    wobble = 0.5 + 0.5 * np.sin(2.0 * np.pi * 12.0 * x)
+    whine = 0.16 * np.sin(2.0 * np.pi * (560.0 + 8.0 * wobble) * x)
+    whine += 0.08 * np.sin(2.0 * np.pi * 840.0 * x + 0.5)
+    noise_air = 0.05 * bandpass(noise(duration), 900.0, 3500.0)
+    env = 0.72 + 0.28 * np.sin(2.0 * np.pi * 8.0 * x)
+    return (throb + whine + noise_air) * env
+
+
 def synth_bomb_explosion_echo():
     # Deeper blast with several decaying reflections: every player on the map
     # hears the same round-ending detonation.
@@ -1322,6 +1339,8 @@ EFFECTS = {
     "undead_ghost_lady_lunge": lambda: isolated_sound(5128, synth_undead_ghost_lady_lunge),
     "undead_phil_voice":       lambda: isolated_sound(5130, synth_undead_phil_voice),
     "undead_phil_attack":      lambda: isolated_sound(5131, synth_undead_phil_attack),
+    # FPV drone rotor hum (looped by repeated short positional plays).
+    "drone_hum":               lambda: isolated_sound(5200, synth_drone_hum),
 }
 
 

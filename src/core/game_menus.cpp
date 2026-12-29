@@ -90,6 +90,29 @@ const char* undeadShopItemDescription(economy::Item item) {
     }
 }
 
+/// Short label of one role-shop tile.
+const char* roleShopItemLabel(economy::Item item) {
+    switch (item) {
+        case economy::ITEM_ROLE_STRONG_AIRSTRIKE: return "HEAVY AIRSTRIKE";
+        case economy::ITEM_ROLE_THERMAL_SCOPE:    return "THERMAL SCOPE";
+        case economy::ITEM_ROLE_DRUM_MAGS:        return "DRUM MAGS";
+        case economy::ITEM_ROLE_JUGGERNAUT_ARMOR: return "HEAVY ARMOR";
+        case economy::ITEM_ROLE_MOUNTED_50CAL:    return "MOUNTED 50CAL";
+        case economy::ITEM_ROLE_MEDKIT_UPGRADE:   return "MEDKIT MK2";
+        case economy::ITEM_ROLE_REVIVE_STIM:      return "REVIVE STIM";
+        case economy::ITEM_ROLE_TARGET_DESIGNATOR:return "TARGET DESIGNATOR";
+        case economy::ITEM_ROLE_BREACH_CHARGES:   return "EXTRA CHARGES";
+        case economy::ITEM_ROLE_SHAPED_CHARGE:    return "SHAPED CHARGE";
+        case economy::ITEM_ROLE_KAMIKAZE_DRONE:   return "KAMIKAZE DRONE";
+        case economy::ITEM_ROLE_EMP_DRONE:        return "EMP DRONE";
+        case economy::ITEM_ROLE_GRENADE_LAUNCHER: return "GRENADE LAUNCHER";
+        case economy::ITEM_ROLE_EXTRA_TRAPS:      return "EXTRA TRAPS";
+        case economy::ITEM_ROLE_DECOY:            return "DECOY";
+        case economy::ITEM_ROLE_APHE_ROUNDS:      return "APHE ROUNDS";
+        default:                                  return "CLASS ITEM";
+    }
+}
+
 std::string undeadDropPayloadLabel(int payload, int item, int upgrade,
                                    int weapon) {
     if (payload == 0) {   // PAYLOAD_ITEM
@@ -314,6 +337,9 @@ void Game::buildBuyMenuEntries() {
     const bool economic = isPaidMode();
     const bool buyOpen = canOpenBuyMenu();
     const bool undeadShop = isUndeadMode();
+    const bool roleShop = roleSelectionEnabled() && roles::valid(localRole_) &&
+                          !undeadShop;
+    const int roleId = roleShop ? static_cast<int>(localRole_) : 0;
     buyEntries_.clear();
 
     auto pendingOrderFor = [&](economy::Item item) {
@@ -334,7 +360,7 @@ void Game::buildBuyMenuEntries() {
         entry.owned = owned;
         entry.column = column;
         entry.row = row;
-        const int cost = economy::price(item);
+        const int cost = roles::priceFor(roleId, item);
         if (!economic) {
             entry.value = owned ? "EQUIPPED" : (cost > 0 ? "FREE" : "ALWAYS");
             entry.available = true;
@@ -348,8 +374,14 @@ void Game::buildBuyMenuEntries() {
             entry.value = "$" + std::to_string(cost);
             entry.available = buyOpen && money_ >= cost;
         }
-        if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
-                                            static_cast<int>(currentGameMode))) {
+        if (roles::isRoleItem(item)) {
+            if (!roleShop || !roles::isRoleShopItem(roleId, item)) {
+                entry.value = "LOCKED";
+                entry.available = false;
+            }
+        } else if (!weapon_defs::itemAllowedInMode(
+                       static_cast<int>(item),
+                       static_cast<int>(currentGameMode))) {
             entry.value = "LOCKED";
             entry.available = false;
         }
@@ -382,13 +414,24 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_GRENADE_AP_MINE, "AP MINE", 4, 2, hasAPMine_);
     add(economy::ITEM_SMOKE_GRENADE, "SMOKE", 4, 3, hasSmokeGrenade_);
 
-    // Layout on the virtual canvas: five category columns, all on screen.
+    // Class shop column: the role-specific options from roles.hpp.
+    if (roleShop) {
+        int row = 0;
+        for (const roles::ShopEntry& entry : roles::kRoleShop) {
+            if (entry.role != roleId) continue;
+            add(entry.item, roleShopItemLabel(entry.item), 5, row++,
+                hasRoleItem(entry.item));
+        }
+    }
+
+    // Layout on the virtual canvas: five category columns, plus the class
+    // column while a role is active.
     // Ammunition lives in the right-click weapon panel, where each weapon
     // offers its own list (rifle rounds vs. RPG warheads). The Undead supply
     // shop reserves a right-hand dispatch manifest column.
     const UIHelpers::UIBounds b = UIHelpers::getBounds(window);
     const float margin = 26.0f;
-    const int columns = 5;
+    const int columns = roleShop ? 6 : 5;
     const float gapX = 12.0f;
     const float sidebarW = undeadShop ? 224.0f : 0.0f;
     const float sidebarGap = undeadShop ? 12.0f : 0.0f;
@@ -437,8 +480,10 @@ void Game::moveBuySelection(int deltaColumn, int deltaRow) {
     }
 
     if (deltaColumn != 0) {
+        const int columns = (roleSelectionEnabled() && roles::valid(localRole_) &&
+                             !isUndeadMode()) ? 6 : 5;
         int searchColumn = current.column + deltaColumn;
-        while (searchColumn >= 0 && searchColumn <= 4) {
+        while (searchColumn >= 0 && searchColumn < columns) {
             int best = -1;
             int bestDistance = 1 << 30;
             for (size_t i = 0; i < buyEntries_.size(); ++i) {
@@ -725,7 +770,9 @@ void Game::renderBuyMenu() {
                          b.width() - 52.0f, 0.30f);
 
     const float margin = 26.0f;
-    const int columns = 5;
+    const bool roleShop = roleSelectionEnabled() && roles::valid(localRole_) &&
+                          !undeadShop;
+    const int columns = roleShop ? 6 : 5;
     const float gapX = 12.0f;
     const float sidebarW = undeadShop ? 224.0f : 0.0f;
     const float sidebarGap = undeadShop ? 12.0f : 0.0f;
@@ -733,8 +780,8 @@ void Game::renderBuyMenu() {
                         (columns - 1) * gapX) / columns;
     const float gridTop = b.top + 104.0f;
 
-    static const char* const kHeaders[5] = {"GEAR", "PRIMARY", "SIDEARM",
-                                            "MELEE", "GRENADES"};
+    static const char* const kHeaders[6] = {"GEAR", "PRIMARY", "SIDEARM",
+                                            "MELEE", "GRENADES", "CLASS"};
     for (int c = 0; c < columns; ++c) {
         const float x = b.left + margin + static_cast<float>(c) * (colW + gapX);
         // No solid column panel: the tile frames around the model windows leave
@@ -829,7 +876,8 @@ void Game::renderBuyMenu() {
             if (drop.delivered) {
                 status = "DELIVERED";
             } else if (drop.landed) {
-                status = "CRATE DOWN - PRESS E";
+                status = "CRATE DOWN - PRESS " +
+                         settings::keyName(keyBindings.pickup);
                 progress = 1.0f;
             } else {
                 const float altitude = std::max(0.0f, drop.position.y - playerPos.y);
@@ -943,6 +991,8 @@ void Game::buildUpgradeEntries() {
     const bool economic = isPaidMode();
     const bool undeadShop = isUndeadMode();
     const bool buyOpen = canOpenBuyMenu();
+    const int roleId = (roleSelectionEnabled() && roles::valid(localRole_))
+                           ? static_cast<int>(localRole_) : 0;
     auto pendingUpgrade = [&](uint8_t bit) {
         if (!undeadShop) return false;
         for (const SupplyDrop& drop : supplyDrops) {
@@ -1010,7 +1060,7 @@ void Game::buildUpgradeEntries() {
         entry.upgrade = bit;
         entry.label = weapon_defs::upgradeName(bit);
         entry.owned = (owned & bit) != 0;
-        const int cost = weapon_defs::upgradePrice(bit);
+        const int cost = roles::upgradePriceFor(roleId, bit);
         if (entry.owned) {
             entry.value = "OWNED";
             entry.available = false;
@@ -1068,7 +1118,7 @@ void Game::buildUpgradeEntries() {
             entry.label = ammo::name(entry.ammoType);
             if (warheads) entry.label += " WARHEAD";
             entry.owned = weaponAmmo(upgradeWeapon_) == entry.ammoType;
-            const int cost = economy::price(entry.ammoItem);
+            const int cost = roles::priceFor(roleId, entry.ammoItem);
             if (entry.owned) {
                 entry.value = "LOADED";
                 entry.available = false;
@@ -1078,8 +1128,8 @@ void Game::buildUpgradeEntries() {
             } else if (!hasWeapon) {
                 entry.value = "BUY WEAPON FIRST";
                 entry.available = false;
-            } else if (!weapon_defs::ammoAllowedInMode(
-                           type, static_cast<int>(currentGameMode))) {
+            } else if (!roles::allowsAmmoInMode(
+                           roleId, type, static_cast<int>(currentGameMode))) {
                 entry.value = "LOCKED";
                 entry.available = false;
             } else if (!economic) {
@@ -1687,6 +1737,7 @@ void Game::resetBindingsToDefaults() {
     gameSettings_.bindInspect  = defaults.bindInspect;
     gameSettings_.bindBuy      = defaults.bindBuy;
     gameSettings_.bindRole     = defaults.bindRole;
+    gameSettings_.bindSecondaryAbility = defaults.bindSecondaryAbility;
     gameSettings_.bindConsole  = defaults.bindConsole;
     gameSettings_.bindDrop     = defaults.bindDrop;
     gameSettings_.bindPickup   = defaults.bindPickup;
@@ -2433,6 +2484,7 @@ void Game::applySettings() {
     keyBindings.inspect  = gameSettings_.bindInspect;
     keyBindings.buy      = gameSettings_.bindBuy;
     keyBindings.role     = gameSettings_.bindRole;
+    keyBindings.secondaryAbility = gameSettings_.bindSecondaryAbility;
     keyBindings.console  = gameSettings_.bindConsole;
     keyBindings.use      = gameSettings_.bindUse;
     keyBindings.drop     = gameSettings_.bindDrop;

@@ -734,6 +734,12 @@ void Game::renderScopeOverlay() {
                                  cy - radius + 52.0f, 0.34f,
                                  glm::vec3(1.0f, 1.0f, 1.0f));
     }
+    if (periscopeActive()) {
+        renderer.drawTextColored("PERISCOPE",
+                                 cx - renderer.getTextWidth("PERISCOPE", 0.34f) * 0.5f,
+                                 cy + radius - 66.0f, 0.34f,
+                                 glm::vec3(1.0f, 0.82f, 0.30f));
+    }
 }
 
 void Game::renderDamageEffect() {
@@ -1047,10 +1053,31 @@ void Game::renderGameHUD() {
                                  bottom - 22.0f, hintScale, kGold);
     }
 
+    // Class signature ability readout (key + name + cooldown / charges).
+    {
+        std::string abilityText;
+        glm::vec3 abilityColor(1.0f);
+        if (roleAbilityHudText(abilityText, abilityColor)) {
+            const float scale = 0.28f;
+            const float w = renderer.getTextWidth(abilityText, scale);
+            renderer.drawTextColored(abilityText,
+                                     (left + right) * 0.5f - w * 0.5f,
+                                     bottom - 62.0f, scale, abilityColor);
+        }
+        if (roleSecondaryHudText(abilityText, abilityColor)) {
+            const float scale = 0.25f;
+            const float w = renderer.getTextWidth(abilityText, scale);
+            renderer.drawTextColored(abilityText,
+                                     (left + right) * 0.5f - w * 0.5f,
+                                     bottom - 82.0f, scale, abilityColor);
+        }
+    }
+
     // Nearby supply crate / dropped ammo prompt (E). Kept above the buy
     // prompt row so both can be visible while the shop window is open.
     if (hasNearbySupplyCrate()) {
-        const std::string crateHint = "E  OPEN SUPPLY CRATE";
+        const std::string crateHint =
+            settings::keyName(keyBindings.pickup) + "  OPEN SUPPLY CRATE";
         const float cw = renderer.getTextWidth(crateHint, 0.30f);
         renderer.drawTextColored(crateHint, (left + right) * 0.5f - cw * 0.5f,
                                  bottom - 44.0f, 0.30f, kGold);
@@ -1066,7 +1093,8 @@ void Game::renderGameHUD() {
         }
     }
     if (nearAmmoPickup) {
-        const std::string pickupHint = "E  PICK UP AMMO";
+        const std::string pickupHint =
+            settings::keyName(keyBindings.pickup) + "  PICK UP AMMO";
         const float pw = renderer.getTextWidth(pickupHint, 0.30f);
         const float hintY = hasNearbySupplyCrate() ? bottom - 64.0f : bottom - 44.0f;
         renderer.drawTextColored(pickupHint, (left + right) * 0.5f - pw * 0.5f,
@@ -2437,14 +2465,18 @@ void Game::renderBombDefusalHUD() {
         if (nearbySite >= 0 && playerTeam == attackingTeam) {
             char promptStr[48];
             char siteLabel = bombSites[nearbySite].label;
-            snprintf(promptStr, sizeof(promptStr), "[E] Plant Bomb at Site %c", siteLabel);
+            snprintf(promptStr, sizeof(promptStr), "[%s] Plant Bomb at Site %c",
+                     settings::keyName(keyBindings.use).c_str(), siteLabel);
             renderer.drawTextCentered(promptStr, (left + right) * 0.5f, (top + bottom) * 0.5f + 40.0f, 0.7f);
         }
     }
     
     if (bomb.planted && !bomb.defused && bomb.active && !isDefusing && !isDead) {
         if (isNearBomb() && playerTeam != bomb.plantingTeam) {
-            renderer.drawTextCentered("[E] Defuse Bomb", (left + right) * 0.5f, (top + bottom) * 0.5f + 40.0f, 0.7f);
+            const std::string defusePrompt =
+                "[" + settings::keyName(keyBindings.use) + "] Defuse Bomb";
+            renderer.drawTextCentered(defusePrompt, (left + right) * 0.5f,
+                                      (top + bottom) * 0.5f + 40.0f, 0.7f);
         }
     }
     

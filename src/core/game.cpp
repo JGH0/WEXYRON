@@ -677,6 +677,7 @@ void Game::initModels() {
         playerFootRNode_ = playerModel_->findNode("foot_r");
         playerHandRNode_ = playerModel_->findNode("hand_r");
         for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) remoteModelAnims[i].init(playerModel_.get());
+        localPlayerBodyAnim_.init(playerModel_.get());
         for (int i = 0; i < MAX_ENEMIES; ++i) enemyModelAnims[i].init(playerModel_.get());
         std::cout << "[models] player.glb (" << playerModel_->animationCount()
                   << " clips)" << std::endl;
@@ -913,6 +914,11 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
     if (currentMap) delete currentMap;
     currentMap = loaded.release();
     if (!currentMap) return;
+
+    // Old-map class gadgets/walls are gone with the map; do not try to delete
+    // their blocks from the freshly installed map.
+    for (AbilityGadget& gadget : abilityGadgets_) gadget = AbilityGadget{};
+    for (DynamicWall& wall : dynamicWalls_) wall = DynamicWall{};
 
     stopLocalBots();
     undeadNav_.reset();   // map geometry changed: rebuild lazily for Undead
@@ -1335,6 +1341,14 @@ void Game::resetGame() {
     shieldBlockFlash_ = 0.0f;
     refillAllAmmo();
     resetRoundLoadout();
+    // Fresh life / round: clear deployables, timed buffs and per-round use
+    // counters while keeping the class-shop items already purchased. Then
+    // re-apply the role's weapon passives (free Assaulter mags / Marksman
+    // reload) in case the round reset cleared/created weapons.
+    resetRoleAbilityState(false);
+    if (roleSelectionEnabled() && roles::valid(localRole_)) {
+        applyRolePassiveWeapons(false);
+    }
 
     // Effects
     flashEffectTime = 0.0f;
@@ -1724,6 +1738,7 @@ void Game::applyWeaponUpgrades() {
 
 void Game::clearWeaponUpgrades() {
     for (uint16_t& mask : weaponUpgrades_) mask = weapon_defs::UPG_NONE;
+    for (uint16_t& mask : roleGrantedUpgrades_) mask = 0;
     shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
     shieldWindowBroken_ = false;
     applyWeaponUpgrades();
@@ -1794,6 +1809,7 @@ void Game::resetRoundLoadout() {
             lastSidearm_ = PISTOL;
             resetWeaponAmmo();
             clearWeaponUpgrades();
+            roleItems_ = 0;
         } else if (firstEconomyRound_) {
             // Only the very first round of a fresh match hands out the free
             // grenades. A survivor keeps whatever gear they bought.
@@ -1897,6 +1913,8 @@ void Game::resetEconomyForMatch() {
         hasHEGrenade_ = false;
         hasFlashbang_ = false;
     }
+    // A new match resets class-shop ownership and ability state as well.
+    clearRoleItemsForNewMatch();
     refreshWeaponInfiniteAmmo();
 }
 
@@ -1927,18 +1945,37 @@ void Game::awardRoundMoney(int winner) {
 
 bool Game::applyBuyItem(economy::Item item, bool free) {
     if (item == economy::ITEM_NONE) return false;
+    const bool roleActive = roleSelectionEnabled() && roles::valid(localRole_);
+    const int roleId = roleActive ? static_cast<int>(localRole_) : 0;
+    const int ammoType = weapon_defs::itemAmmoType(static_cast<int>(item));
     // Mode restrictions are shared with the buy menu and the server: a row
     // that is locked in the menu must not be applied through another path.
-    if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
-                                        static_cast<int>(currentGameMode))) {
+    if (ammoType >= 0) {
+        if (!roles::allowsAmmoInMode(roleId, ammoType,
+                                     static_cast<int>(currentGameMode))) {
+            return false;
+        }
+    } else if (!weapon_defs::itemAllowedInMode(static_cast<int>(item),
+                                               static_cast<int>(currentGameMode))) {
         return false;
     }
+    if (roles::isRoleItem(item)) {
+        if (!roleActive || !roles::isRoleShopItem(roleId, item)) return false;
+    }
+    const int itemCost = roles::priceFor(roleId, item);
     if (!free) {
         // Online economic purchases are only applied from the server's
         // authoritative EconomyStatePacket (see buyItem).
         if (!isPaidMode() || !canOpenBuyMenu()) return false;
-        const int cost = economy::price(item);
-        if (money_ < cost) return false;
+        if (money_ < itemCost) return false;
+    }
+
+    if (roles::isRoleItem(item)) {
+        if (!applyRoleShopItem(item, free)) return false;
+        if (!free) money_ = std::max(0, money_ - itemCost);
+        playUiSound("pickup");
+        if (gameState == BUY_MENU) buildBuyMenuEntries();
+        return true;
     }
 
     const bool economic = isPaidMode() && !free;
@@ -2064,7 +2101,8 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             return false;
     }
 
-    if (!free) money_ = std::max(0, money_ - economy::price(item));
+    if (!free) money_ = std::max(0, money_ - itemCost);
+    applyRolePassiveWeapons(false);
     playUiSound("pickup");
     return true;
 }
@@ -2076,17 +2114,34 @@ bool Game::applyWeaponUpgrade(WeaponType weapon, uint16_t upgrade, bool free) {
     if ((weapon_defs::upgradeMaskForWeapon(id) & upgrade) == 0) return false;
     if (!weaponOwned(weapon)) return false;
     if ((weaponUpgradeMask(weapon) & upgrade) != 0) return false;
-    if (weapon_defs::upgradeConflicts(weaponUpgradeMask(weapon), upgrade)) {
-        return false;
+    const uint16_t ownedMask = weaponUpgradeMask(weapon);
+    if (weapon_defs::upgradeConflicts(ownedMask, upgrade)) {
+        // A free Assaulter extended magazine must not block buying a drum.
+        const bool onlyFreeExtended =
+            upgrade == weapon_defs::UPG_DRUM_MAG &&
+            (ownedMask & ~weapon_defs::UPG_EXTENDED_MAG) == 0 &&
+            (roleGrantedUpgrades_[id] & weapon_defs::UPG_EXTENDED_MAG) != 0;
+        if (!onlyFreeExtended) return false;
     }
 
     if (!free) {
         if (!isPaidMode() || !canOpenBuyMenu()) return false;
-        const int cost = weapon_defs::upgradePrice(upgrade);
+        const int roleId = (roleSelectionEnabled() && roles::valid(localRole_))
+                               ? static_cast<int>(localRole_) : 0;
+        const int cost = roles::upgradePriceFor(roleId, upgrade);
         if (money_ < cost) return false;
         money_ -= cost;
     }
-    setWeaponUpgrade(weapon, upgrade, true);
+    if (upgrade == weapon_defs::UPG_DRUM_MAG) {
+        weaponUpgrades_[id] = static_cast<uint16_t>(
+            (weaponUpgrades_[id] & ~weapon_defs::UPG_EXTENDED_MAG) |
+            weapon_defs::UPG_DRUM_MAG);
+        applyWeaponUpgrades();
+    } else {
+        setWeaponUpgrade(weapon, upgrade, true);
+    }
+    roleGrantedUpgrades_[id] = static_cast<uint16_t>(
+        roleGrantedUpgrades_[id] & ~weapon_defs::UPG_EXTENDED_MAG);
     if (weapon == SHIELD && upgrade == weapon_defs::UPG_SHIELD_WINDOW) {
         shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
         shieldWindowBroken_ = false;
@@ -2101,15 +2156,17 @@ bool Game::applyAmmoPurchase(WeaponType weapon, economy::Item item, bool free) {
     const int weaponId = static_cast<int>(weapon);
     if (!weaponOwned(weapon)) return false;
     if (!weapon_defs::ammoAllowedForWeapon(weaponId, type)) return false;
-    if (!weapon_defs::ammoAllowedInMode(type,
-                                        static_cast<int>(currentGameMode))) {
+    const int roleId = (roleSelectionEnabled() && roles::valid(localRole_))
+                           ? static_cast<int>(localRole_) : 0;
+    if (!roles::allowsAmmoInMode(roleId, type,
+                                 static_cast<int>(currentGameMode))) {
         return false;
     }
     if (!free && isPaidMode() && weaponAmmo(weapon) == type) return false;
 
     if (!free) {
         if (!isPaidMode() || !canOpenBuyMenu()) return false;
-        const int cost = economy::price(item);
+        const int cost = roles::priceFor(roleId, item);
         if (money_ < cost) return false;
         money_ -= cost;
     }
@@ -2241,68 +2298,70 @@ bool Game::applySellItem(economy::Item item, bool free) {
     if (item == economy::ITEM_NONE) return false;
 
     const bool economic = isPaidMode() && !free;
+    const int roleId = (roleSelectionEnabled() && roles::valid(localRole_))
+                           ? static_cast<int>(localRole_) : 0;
     int refund = 0;
     switch (item) {
         case economy::ITEM_KEVLAR:
             if (armor_ <= 0) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             armor_ = 0;
             break;
         case economy::ITEM_DEFUSE_KIT:
             if (!defuseKit_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             defuseKit_ = false;
             break;
         case economy::ITEM_PRIMARY_SHOTGUN:
             if (!hasPrimaryShotgun_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasPrimaryShotgun_ = false;
             break;
         case economy::ITEM_PRIMARY_SNIPER:
             if (!hasPrimarySniper_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasPrimarySniper_ = false;
             break;
         case economy::ITEM_PRIMARY_RPG:
             if (!hasPrimaryRpg_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasPrimaryRpg_ = false;
             break;
         case economy::ITEM_PRIMARY_GATLING:
             if (!hasPrimaryGatling_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasPrimaryGatling_ = false;
             break;
         case economy::ITEM_PRIMARY_FLAMETHROWER:
             if (!hasPrimaryFlamethrower_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasPrimaryFlamethrower_ = false;
             break;
         case economy::ITEM_SIDEARM_PRO_PISTOL:
             if (!hasProPistol_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasProPistol_ = false;
             if (lastSidearm_ == PRO_PISTOL) lastSidearm_ = PISTOL;
             break;
         case economy::ITEM_MELEE_AXE:
             if (meleeWeapon_ != BATTLE_AXE) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             meleeWeapon_ = KNIFE;
             break;
         case economy::ITEM_MELEE_MACE:
             if (meleeWeapon_ != MACE) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             meleeWeapon_ = KNIFE;
             break;
         case economy::ITEM_MELEE_LUNGE:
             if (meleeWeapon_ != LUNGE_MINE) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             meleeWeapon_ = KNIFE;
             if (lungeMine) lungeMine->setAmmo(1);
             break;
         case economy::ITEM_MELEE_SHIELD:
             if (meleeWeapon_ != SHIELD) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             meleeWeapon_ = KNIFE;
             if (currentWeapon == SHIELD) {
                 currentWeapon = KNIFE;
@@ -2311,28 +2370,28 @@ bool Game::applySellItem(economy::Item item, bool free) {
             break;
         case economy::ITEM_HE_GRENADE:
             if (!hasHEGrenade_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasHEGrenade_ = false;
             if (grenade) grenade->setAmmo(0);
             grenadeCount = 0;
             break;
         case economy::ITEM_FLASHBANG:
             if (!hasFlashbang_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasFlashbang_ = false;
             if (flashbang) flashbang->setAmmo(0);
             flashbangCount = 0;
             break;
         case economy::ITEM_GRENADE_AP_MINE:
             if (!hasAPMine_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasAPMine_ = false;
             if (apMine) apMine->setAmmo(0);
             apMineCount = 0;
             break;
         case economy::ITEM_SMOKE_GRENADE:
             if (!hasSmokeGrenade_) return false;
-            refund = economy::price(item);
+            refund = roles::priceFor(roleId, item);
             hasSmokeGrenade_ = false;
             if (smokeGrenade) smokeGrenade->setAmmo(0);
             smokeGrenadeCount = 0;
@@ -2434,7 +2493,7 @@ void Game::mouseCallback(GLFWwindow* window, double xpos, double ypos) {
     // Player look is always active; the editor only looks while the right
     // mouse button is held, so its panels stay clickable. The console frees
     // the mouse for its input line and never turns the camera.
-    if (!game->consoleOpen_ &&
+    if (!game->consoleOpen_ && !game->droneRemoteOpen_ &&
         (game->gameState == PLAYING ||
          (game->gameState == MAP_EDITOR && game->editorLookActive_))) {
         game->camera.ProcessMouseMovement(xoffset, yoffset);

@@ -149,6 +149,7 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                     remotePlayers[i].weaponId = packet.weaponId < weapon_defs::kWeaponCount
                                                     ? packet.weaponId
                                                     : 0;
+                    remotePlayers[i].pilotingDrone = packet.pilotingDrone != 0;
                     remotePlayers[i].stateSequence = packet.header.sequence;
                     // A health drop caused by anyone's shot flinches the body.
                     if (!isNew && packet.health < oldHealth - 0.5f) {
@@ -275,6 +276,14 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         applyRemoteVehicleDamage(packet);
     };
 
+    networkClient->onDroneState = [this](const DroneStatePacket& packet) {
+        applyRemoteDroneState(packet);
+    };
+
+    networkClient->onDroneDamage = [this](const DroneDamagePacket& packet) {
+        applyRemoteDroneDamage(packet);
+    };
+
     networkClient->onLobbyState = [this](const LobbyStatePacket& packet) {
         handleLobbyState(packet);
     };
@@ -397,6 +406,9 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                                  : ammo::FMJ;
             weaponUpgrades_[i] = packet.upgrades[i];
         }
+        // Class-shop ownership is authoritative online as well.
+        roleItems_ = packet.roleItems;
+        if (roles::valid(localRole_)) roleItemsRole_ = static_cast<int>(localRole_);
         applyWeaponAmmo();
         applyWeaponUpgrades();
         if (!weaponOwned(currentWeapon)) equipFallbackSidearm();

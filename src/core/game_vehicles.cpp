@@ -1381,6 +1381,56 @@ int Game::nearestDeployedRifle(float maxDistance) const {
     return best;
 }
 
+bool Game::deployStationaryRifle() {
+    if (activeVehicle_ >= 0 || activeDeployedRifle_ >= 0) return false;
+    int slot = -1;
+    for (int i = 0; i < kMaxDeployedRifles; ++i) {
+        if (!deployedRifles_[i].active) { slot = i; break; }
+    }
+    if (slot < 0) return false;
+
+    const float yaw = glm::radians(camera.Yaw);
+    const glm::vec3 fwd(std::cos(yaw), 0.0f, std::sin(yaw));
+    const glm::vec3 right(-std::sin(yaw), 0.0f, std::cos(yaw));
+    const glm::vec3 offsets[] = {
+        fwd * 1.65f, right * 1.45f, -right * 1.45f, -fwd * 1.55f,
+        fwd * 1.1f + right * 1.2f, fwd * 1.1f - right * 1.2f
+    };
+    for (const glm::vec3& off : offsets) {
+        glm::vec3 candidate = playerPos + off;
+        candidate.y = playerPos.y;
+        float floorY = candidate.y;
+        if (currentMap) {
+            if (!currentMap->getFloorBelow(candidate + glm::vec3(0.0f, 1.0f, 0.0f),
+                                           0.35f, 6.0f, floorY)) {
+                continue;
+            }
+            candidate.y = floorY;
+        }
+        const glm::vec3 mn(candidate.x - 0.35f, candidate.y + 0.05f,
+                           candidate.z - 0.35f);
+        const glm::vec3 mx(candidate.x + 0.35f, candidate.y + 1.05f,
+                           candidate.z + 0.35f);
+        if (currentMap && currentMap->boxOverlapsBlock(mn, mx)) continue;
+        if (bodyBoxOverlapsVehicle(mn, mx)) continue;
+
+        DeployedRifle& rifle = deployedRifles_[slot];
+        rifle = DeployedRifle{};
+        rifle.active = true;
+        rifle.groundPos = candidate;
+        rifle.yaw = vehicles::wrapDegrees(camera.Yaw);
+        rifle.pitch = 0.0f;
+        vehicleToast_ = "MOUNTED 50CAL PLACED - " +
+                        settings::keyName(keyBindings.pickup) + " TO USE";
+        vehicleToastTimer_ = 2.0f;
+        playUiSound("ui_select");
+        return true;
+    }
+    vehicleToast_ = "NO SPACE TO PLACE MOUNTED 50CAL";
+    vehicleToastTimer_ = 1.6f;
+    return false;
+}
+
 bool Game::deployRifleFromVehicle(int vehicleIndex) {
     if (vehicleIndex < 0 || vehicleIndex >= vehicleCount_) return false;
     if (activeVehicle_ >= 0 || activeDeployedRifle_ >= 0) return false;
@@ -1427,7 +1477,8 @@ bool Game::deployRifleFromVehicle(int vehicleIndex) {
         rifle.yaw = vehicles::wrapDegrees(camera.Yaw);
         rifle.pitch = 0.0f;
         v.rifleAttached = false;
-        vehicleToast_ = "M20 RIFLE DEPLOYED - E TO USE";
+        vehicleToast_ = "M20 RIFLE DEPLOYED - " +
+                        settings::keyName(keyBindings.pickup) + " TO USE";
         vehicleToastTimer_ = 2.0f;
         playUiSound("ui_select");
         std::cout << "[vehicles] detached M20 rifle from " << vehicles::spec(v.type).id
@@ -1464,7 +1515,8 @@ bool Game::enterDeployedRifle(int index) {
     for (bool& held : vehicleAmmoKeyHeld_) held = false;
     pendingWeaponScroll_ = 0;
     vehicleInteractPressed_ = true;
-    vehicleToast_ = "USING M20 RIFLE - E TO LEAVE";
+    vehicleToast_ = "USING M20 RIFLE - " +
+                    settings::keyName(keyBindings.pickup) + " TO LEAVE";
     vehicleToastTimer_ = 1.8f;
     renderer.markCameraCut();
     return true;
@@ -2695,7 +2747,9 @@ void Game::renderVehicleHUD() {
                   (w - 20.0f) * cooldownPct, 5.0f,
                   cooldownPct >= 1.0f ? kGreen : kGold);
         }
-        renderer.drawTextFit("MOUSE AIM  LMB FIRE  E LEAVE RIFLE",
+        renderer.drawTextFit("MOUSE AIM  LMB FIRE  " +
+                                 settings::keyName(keyBindings.pickup) +
+                                 " LEAVE RIFLE",
                              x + 10.0f, y + 58.0f, w - 20.0f, 0.23f);
         if (vehicleToastTimer_ > 0.0f && !vehicleToast_.empty()) {
             const float scale = 0.32f;
@@ -2794,25 +2848,26 @@ void Game::renderVehicleHUD() {
         }
         renderer.drawTextColored(infoBuf, x + 10.0f, y + 37.0f, 0.23f, infoColor);
 
+        const std::string exitKey = settings::keyName(keyBindings.pickup) + " EXIT";
         std::string controls;
         if (role == vehicles::SEAT_DRIVER) {
             if (sp.driverCanFireGun && !sp.hasTurretNode) {
                 controls = v.rifleAttached
-                    ? "W/S THROTTLE  A/D STEER TO AIM  SPACE BRAKE  LMB FIRE  Q SEAT  E EXIT"
-                    : "W/S THROTTLE  A/D STEER  SPACE BRAKE  Q SEAT  E EXIT";
+                    ? "W/S THROTTLE  A/D STEER TO AIM  SPACE BRAKE  LMB FIRE  Q SEAT  " + exitKey
+                    : "W/S THROTTLE  A/D STEER  SPACE BRAKE  Q SEAT  " + exitKey;
             } else if (sp.driverCanFireGun) {
-                controls = "W/S THROTTLE  A/D STEER  MOUSE AIM  LMB FIRE  Q SEAT  E EXIT";
+                controls = "W/S THROTTLE  A/D STEER  MOUSE AIM  LMB FIRE  Q SEAT  " + exitKey;
             } else {
-                controls = "W/S THROTTLE  A/D STEER  SPACE BRAKE  Q SEAT  E EXIT";
+                controls = "W/S THROTTLE  A/D STEER  SPACE BRAKE  Q SEAT  " + exitKey;
             }
         } else if (role == vehicles::SEAT_GUNNER) {
-            controls = "MOUSE AIM  LMB FIRE  Q SWITCH SEAT  E EXIT";
+            controls = "MOUSE AIM  LMB FIRE  Q SWITCH SEAT  " + exitKey;
         } else if (role == vehicles::SEAT_COMMANDER) {
             controls = v.cupolaOpen
-                ? "MOUSE AIM  LMB MG  C CLOSE CUPOLA  Q SEAT  E EXIT"
-                : "MOUSE LOOK  C OPEN CUPOLA  Q SWITCH SEAT  E EXIT";
+                ? "MOUSE AIM  LMB MG  C CLOSE CUPOLA  Q SEAT  " + exitKey
+                : "MOUSE LOOK  C OPEN CUPOLA  Q SWITCH SEAT  " + exitKey;
         } else {
-            controls = "MOUSE AIM  LMB FIRE  [2] PISTOL [4/5] GRENADE  SCROLL  R RELOAD  Q SEAT  E EXIT";
+            controls = "MOUSE AIM  LMB FIRE  [2] PISTOL [4/5] GRENADE  SCROLL  R RELOAD  Q SEAT  " + exitKey;
         }
         renderer.drawTextFit(controls, x + 10.0f, y + 54.0f, w - 20.0f, 0.23f);
         if (vehicles::isFSeries(v.type)) {
@@ -2881,7 +2936,8 @@ void Game::renderVehicleHUD() {
         const int nearRifle = nearestDeployedRifle(2.4f);
         const int near = nearestVehicleIndex(2.6f);
         if (nearRifle >= 0) {
-            const std::string hint = "E  USE M20 RIFLE";
+            const std::string hint =
+                settings::keyName(keyBindings.pickup) + "  USE M20 RIFLE";
             const float scale = 0.30f;
             const float tw = renderer.getTextWidth(hint, scale);
             renderer.drawTextColored(hint, (left + right) * 0.5f - tw * 0.5f,
@@ -2889,7 +2945,8 @@ void Game::renderVehicleHUD() {
         } else if (near >= 0) {
             const vehicles::Vehicle& v = vehicleList_[near];
             const vehicles::Spec& sp = vehicles::spec(v.type);
-            std::string hint = std::string("E  ENTER ") + sp.displayName;
+            std::string hint = settings::keyName(keyBindings.pickup) +
+                               "  ENTER " + sp.displayName;
             if (vehicles::isFSeries(v.type) &&
                 vehicles::nextVariation(v.type) != v.type) hint += "    F  UPGRADE";
             if (v.type == vehicles::VESPA_150_TAP && v.rifleAttached)

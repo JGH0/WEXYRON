@@ -189,6 +189,9 @@ void Game::update(float deltaTime) {
         // Placed anti-personnel mines: arm delay + proximity trigger.
         updatePlacedMines(deltaTime);
 
+        // Class abilities: timers, deployables, buildable walls.
+        updateRoleAbilities(deltaTime);
+
         // Dropped weapons / ammo boxes: age them out and let them rest.
         updateDroppedWeapons(deltaTime);
         updateDroppedAmmo(deltaTime);
@@ -281,14 +284,15 @@ void Game::update(float deltaTime) {
 
         // Send eye-level position for projectile spawning (playerPos + eye height)
         const glm::vec3 eyePos = playerPos + glm::vec3(0.0f, currentEyeHeight(), 0.0f);
-        networkClient->sendPlayerInput(moveX, moveZ, camera.Yaw, camera.Pitch, jump, shoot,
+        const float bodyYaw = pilotingDrone() ? preDroneYaw_ : camera.Yaw;
+        networkClient->sendPlayerInput(moveX, moveZ, bodyYaw, camera.Pitch, jump, shoot,
                                        static_cast<uint8_t>(currentWeapon),
                                        eyePos.x, eyePos.y, eyePos.z,
                                        alive,
                                        static_cast<uint8_t>(currentGameMode),
                                        static_cast<uint8_t>(matchFormat_),
                                        static_cast<uint8_t>(stance_),
-                                       matchMenu);
+                                       matchMenu, pilotingDrone());
     }
 
     // Vehicle snapshots (and a final unoccupied snapshot after leaving) keep
@@ -463,6 +467,15 @@ void Game::render() {
         // Placed AP mines lying on the ground.
         renderPlacedMines();
 
+        // Class gadgets (airstrike markers, stations, sensors, drones, decoys)
+        // and the Grenadier's grenade arc.
+        renderRoleGadgets();
+
+        // The local player's body stays in the world while piloting an FPV
+        // drone, holding the handheld remote (so the drone camera can look
+        // back and see the pilot).
+        renderLocalPilotBody();
+
         // Dropped weapons / ammo boxes lying on the ground.
         renderDroppedWeapons();
         renderDroppedAmmo();
@@ -507,7 +520,8 @@ void Game::render() {
             // is hidden while looking through the scope. In thermal mode that
             // pass is reused for the white X-ray enemy silhouettes.
             if (!spectatorMode && !isDead && !sniperScoped_ &&
-                activeVehicle_ < 0 && activeDeployedRifle_ < 0)
+                activeVehicle_ < 0 && activeDeployedRifle_ < 0 &&
+                !pilotingDrone() && !droneRemoteOpen_)
                 renderWeaponViewmodel();
             if (thermalScope) renderThermalEnemies(view, projection);
             // Stationary-undead reveal blips (white thermal-style silhouettes
@@ -515,9 +529,10 @@ void Game::render() {
             // scope masks stay on top.
             renderUndeadReveals(view, projection);
 
-            // Render crosshair, or the scope overlay while aiming the sniper.
+            // Render crosshair, or the scope overlay while aiming the sniper
+            // / scouting through the Sniper periscope.
             if (!spectatorMode) {
-                if (sniperScoped_) {
+                if (sniperScoped_ || periscopeActive()) {
                     renderScopeOverlay();
                 } else if (activeVehicle_ >= 0 && vehicleGunSightActive()) {
                     renderVehicleGunSight();
@@ -535,6 +550,12 @@ void Game::render() {
 
             // Always-on gameplay HUD (health, weapon/ammo, round, K/D)
             renderGameHUD();
+
+            // FPV drone camera overlay (battery, payload controls, health).
+            renderDroneHud();
+
+            // Handheld drone remote selector.
+            if (droneRemoteOpen_) renderDroneRemote();
 
             // Free-play vehicle prompt / seat status.
             renderVehicleHUD();

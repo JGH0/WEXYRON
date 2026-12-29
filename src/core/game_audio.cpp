@@ -118,6 +118,7 @@ const MixEntry kMix[] = {
     {"gatling_fire",      0.75f},
     {"rpg_launch",        0.95f},
     {"ap_mine_place",     0.65f},
+    {"drone_hum",         0.55f},
 };
 
 } // namespace

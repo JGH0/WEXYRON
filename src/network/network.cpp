@@ -349,7 +349,7 @@ void NetworkClient::disconnect() {
 void NetworkClient::sendPlayerInput(float moveX, float moveZ, float yaw, float pitch,
                                      bool jump, bool shoot, uint8_t weaponId, float posX, float posY, float posZ,
                                      bool alive, uint8_t gameMode, uint8_t matchFormat,
-                                     uint8_t stance, bool inMenu) {
+                                     uint8_t stance, bool inMenu, bool pilotingDrone) {
     if (!connected) return;
 
     PlayerInputPacket packet;
@@ -375,6 +375,7 @@ void NetworkClient::sendPlayerInput(float moveX, float moveZ, float yaw, float p
     packet.matchFormat = matchFormat;
     packet.stance = stance;
     packet.inMenu = inMenu ? 1 : 0;
+    packet.pilotingDrone = pilotingDrone ? 1 : 0;
 
     sendPacket(&packet, sizeof(packet));
 }
@@ -660,6 +661,31 @@ void NetworkClient::sendVehicleDamage(const VehicleDamagePacket& damageIn) {
     sendPacket(&packet, sizeof(packet));
 }
 
+void NetworkClient::sendDroneState(const DroneStatePacket& stateIn) {
+    if (!connected) return;
+    DroneStatePacket packet = stateIn;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_DRONE_STATE;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    packet.ownerId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendDroneDamage(const DroneDamagePacket& damageIn) {
+    if (!connected) return;
+    DroneDamagePacket packet = damageIn;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_DRONE_DAMAGE;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
 void NetworkClient::update() {
     if ((!connected && !connecting) || socketFd == SOCKET_INVALID) return;
 
@@ -848,6 +874,18 @@ void NetworkClient::update() {
             case PACKET_VEHICLE_DAMAGE:
                 if (connected && received >= sizeof(VehicleDamagePacket) && onVehicleDamage) {
                     onVehicleDamage(*(VehicleDamagePacket*)buffer);
+                }
+                break;
+
+            case PACKET_DRONE_STATE:
+                if (connected && received >= sizeof(DroneStatePacket) && onDroneState) {
+                    onDroneState(*(DroneStatePacket*)buffer);
+                }
+                break;
+
+            case PACKET_DRONE_DAMAGE:
+                if (connected && received >= sizeof(DroneDamagePacket) && onDroneDamage) {
+                    onDroneDamage(*(DroneDamagePacket*)buffer);
                 }
                 break;
 
@@ -1515,6 +1553,54 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             break;
         }
 
+        case PACKET_DRONE_STATE: {
+            if (size < sizeof(DroneStatePacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            DroneStatePacket state{};
+            std::memcpy(&state, data, sizeof(state));
+            state.header.magic = PACKET_MAGIC;
+            state.header.type = PACKET_DRONE_STATE;
+            state.header.clientId = sender->id;
+            state.ownerId = sender->id;
+            if (state.kind < 3 || state.kind > 5) break;   // drone gadget kinds
+            const auto finite = [](float v) { return std::isfinite(v); };
+            if (!finite(state.posX) || !finite(state.posY) || !finite(state.posZ) ||
+                !finite(state.yaw) || !finite(state.pitch) ||
+                !finite(state.health) || !finite(state.maxHealth) ||
+                !finite(state.timer)) {
+                break;
+            }
+            state.posX = std::clamp(state.posX, -2000.0f, 2000.0f);
+            state.posY = std::clamp(state.posY, -500.0f, 500.0f);
+            state.posZ = std::clamp(state.posZ, -2000.0f, 2000.0f);
+            state.yaw = std::clamp(state.yaw, -720.0f, 720.0f);
+            state.pitch = std::clamp(state.pitch, -90.0f, 90.0f);
+            state.maxHealth = std::clamp(state.maxHealth, 1.0f, 500.0f);
+            state.health = std::clamp(state.health, 0.0f, state.maxHealth);
+            state.timer = std::clamp(state.timer, 0.0f, 120.0f);
+            broadcastToMap(sender->mapName, &state, sizeof(state), sender->id);
+            break;
+        }
+
+        case PACKET_DRONE_DAMAGE: {
+            if (size < sizeof(DroneDamagePacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            DroneDamagePacket damage{};
+            std::memcpy(&damage, data, sizeof(damage));
+            damage.header.magic = PACKET_MAGIC;
+            damage.header.type = PACKET_DRONE_DAMAGE;
+            damage.header.clientId = sender->id;
+            if (damage.ownerId == 0 || damage.ownerId == sender->id) break;
+            if (!std::isfinite(damage.damage) || damage.damage <= 0.0f) break;
+            if (damage.ammoType >= ammo::COUNT) break;
+            if (damage.projectileType > 9) break;
+            damage.damage = std::min(damage.damage, 500.0f);
+            broadcastToMap(sender->mapName, &damage, sizeof(damage), sender->id);
+            break;
+        }
+
         case PACKET_MAP_CHANGE: {
             if (size < sizeof(MapChangePacket)) return;
 
@@ -1602,6 +1688,8 @@ void NetworkServer::broadcastPlayerState(uint32_t playerId, const glm::vec3& pos
                        stateIt->second.weaponId < weapon_defs::kWeaponCount)
                           ? stateIt->second.weaponId
                           : 0;
+    packet.pilotingDrone = (stateIt != players.end() &&
+                            stateIt->second.pilotingDrone) ? 1 : 0;
     if (stateIt != players.end()) {
         packet.header.sequence = ++stateIt->second.stateSequence;
     }
@@ -1753,6 +1841,8 @@ void NetworkServer::broadcastPlayerStateToMap(uint32_t playerId, const std::stri
                        stateIt->second.weaponId < weapon_defs::kWeaponCount)
                           ? stateIt->second.weaponId
                           : 0;
+    packet.pilotingDrone = (stateIt != players.end() &&
+                            stateIt->second.pilotingDrone) ? 1 : 0;
     if (stateIt != players.end()) {
         packet.header.sequence = ++stateIt->second.stateSequence;
     }

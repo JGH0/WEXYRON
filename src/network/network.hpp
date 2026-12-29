@@ -75,7 +75,9 @@ enum PacketType : uint8_t {
     PACKET_UNDEAD_ACTION = 32,     // Peer -> server -> host: damage / event
     PACKET_UNDEAD_FX = 33,         // Host -> server -> peers: enemy projectiles / hazards
     PACKET_VEHICLE_STATE = 34,     // Driver/client -> server -> peers: vehicle snapshot
-    PACKET_VEHICLE_DAMAGE = 35     // Shooter -> server -> peers: hit applied to a vehicle
+    PACKET_VEHICLE_DAMAGE = 35,    // Shooter -> server -> peers: hit applied to a vehicle
+    PACKET_DRONE_STATE = 36,       // Owner -> server -> peers: FPV drone snapshot
+    PACKET_DRONE_DAMAGE = 37       // Shooter -> server -> peers: hit on an FPV drone
 };
 
 /// Undead co-op action kinds.
@@ -180,6 +182,8 @@ struct PlayerInputPacket {
     /// player in the match (and its body on the map) but must not auto-respawn
     /// it until the client returns to the round.
     uint8_t inMenu;
+    /// The client is piloting an FPV drone (body stands holding the remote).
+    uint8_t pilotingDrone;
 };
 
 // Player state from server
@@ -194,6 +198,7 @@ struct PlayerStatePacket {
     uint8_t team;                  ///< 0 = Team A, 1 = Team B
     uint8_t stance;                ///< 0 standing, 1 crouching, 2 prone
     uint8_t weaponId;              ///< held weapon (0 pistol ... 4 flashbang, 5 knife)
+    uint8_t pilotingDrone = 0;     ///< body is holding the FPV drone remote
 };
 
 /// A hit one client scored on another player (client -> server -> victim and
@@ -319,6 +324,8 @@ struct EconomyStatePacket {
     uint8_t ammo[16];
     /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
     uint16_t upgrades[16];
+    /// Bought class-shop items (roles::roleItemMask bits).
+    uint16_t roleItems;
 };
 
 /// Client tells the server a one-use melee weapon was spent, so the
@@ -542,6 +549,35 @@ struct VehicleStatePacket {
     uint32_t occupantId = 0;
 };
 
+// ── FPV drone sync ──────────────────────────────────────────────────────────
+enum DroneNetFlags : uint8_t {
+    DRONE_NET_ACTIVE = 1u << 0,
+    DRONE_NET_DETONATED = 1u << 1
+};
+
+/// Owner's authoritative snapshot of one active FPV drone (20 Hz).
+struct DroneStatePacket {
+    PacketHeader header;
+    uint32_t ownerId = 0;
+    uint8_t kind = 0;      ///< Game::AbilityGadget::Kind
+    uint8_t flags = 0;     ///< DroneNetFlags
+    uint8_t pad[2] = {};
+    float posX = 0.0f, posY = 0.0f, posZ = 0.0f;
+    float yaw = 0.0f, pitch = 0.0f;
+    float health = 0.0f, maxHealth = 1.0f;
+    float timer = 0.0f;
+};
+
+/// A shooter reports a bullet/blast hit on another player's drone.
+struct DroneDamagePacket {
+    PacketHeader header;
+    uint32_t ownerId = 0;  ///< drone owner; server broadcast targets it
+    float damage = 0.0f;
+    uint8_t ammoType = 0;
+    uint8_t projectileType = 0;
+    uint8_t pad[2] = {};
+};
+
 /// One projectile's armour/module damage on a vehicle, broadcast by the
 /// shooter's client so every copy of that vehicle applies the same result.
 struct VehicleDamagePacket {
@@ -596,7 +632,7 @@ public:
     double secondsSinceLastReceive() const;
     
     // Send player input to server
-    void sendPlayerInput(float moveX, float moveZ, float yaw, float pitch, bool jump, bool shoot, uint8_t weaponId, float posX, float posY, float posZ, bool alive = true, uint8_t gameMode = 0, uint8_t matchFormat = 0, uint8_t stance = 0, bool inMenu = false);
+    void sendPlayerInput(float moveX, float moveZ, float yaw, float pitch, bool jump, bool shoot, uint8_t weaponId, float posX, float posY, float posZ, bool alive = true, uint8_t gameMode = 0, uint8_t matchFormat = 0, uint8_t stance = 0, bool inMenu = false, bool pilotingDrone = false);
     
     // Receive packets from server - call every frame
     void update();
@@ -631,6 +667,8 @@ public:
     /// Synchronized map vehicle state / vehicle damage event from another client.
     std::function<void(const VehicleStatePacket&)> onVehicleState;
     std::function<void(const VehicleDamagePacket&)> onVehicleDamage;
+    std::function<void(const DroneStatePacket&)> onDroneState;
+    std::function<void(const DroneDamagePacket&)> onDroneDamage;
 
     // Send map change request to server
     void sendMapChange(const std::string& mapName);
@@ -679,6 +717,10 @@ public:
     /// Vehicle sync: snapshot of the vehicle this client is operating / hit.
     void sendVehicleState(const VehicleStatePacket& state);
     void sendVehicleDamage(const VehicleDamagePacket& damage);
+
+    /// FPV drone sync: owner snapshot / shooter hit report.
+    void sendDroneState(const DroneStatePacket& state);
+    void sendDroneDamage(const DroneDamagePacket& damage);
 
     // Send a keepalive PING (update() does this on its own every second)
     void sendPing();
@@ -759,6 +801,7 @@ struct ServerPlayer {
     uint8_t matchFormat = 0; ///< last match format the client reported
     uint8_t stance = 0;   ///< 0 standing, 1 crouching, 2 prone
     uint8_t weaponId = 0; ///< held weapon reported by the client / bot
+    bool pilotingDrone = false; ///< body holds the FPV drone remote
     uint32_t stateSequence = 0; ///< monotonic PlayerState sequence
     bool isBot = false;   ///< server-controlled player (no socket / timeout)
     /// Server-authoritative economy (bomb defusal). Updated by kills, round
@@ -795,6 +838,8 @@ struct ServerPlayer {
     bool inMenu = false;
     /// Accepted PvP class role (roles::Role; 0 = none).
     uint8_t role = 0;
+    /// Bought class-shop items (roles::roleItemMask bits).
+    uint16_t roleItems = 0;
 
     // Pre-match lobby (separate from the map the player is currently in).
     char playerName[LOBBY_NAME_LENGTH] = {};

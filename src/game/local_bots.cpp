@@ -113,6 +113,76 @@ void LocalBotHost::registerKill(int team) {
     ++teamKills_[index];
 }
 
+int LocalBotHost::healBotsInRadius(const glm::vec3& position, float radius,
+                                   float amount, int team) {
+    // Deathmatch bots are all hostile; a heal station cannot patch them up.
+    if (!map_ || radius <= 0.0f || amount <= 0.0f || config_.gameMode < 1)
+        return 0;
+    int healed = 0;
+    for (const auto& runtime : bots_) {
+        if (!runtime || runtime->dead || (runtime->team & 1) != (team & 1))
+            continue;
+        const glm::vec3 feet = runtime->ai->position();
+        const float dx = feet.x - position.x;
+        const float dz = feet.z - position.z;
+        if (dx * dx + dz * dz > radius * radius) continue;
+        if (runtime->health >= 100.0f) continue;
+        runtime->health = std::min(100.0f, runtime->health + amount);
+        ++healed;
+    }
+    return healed;
+}
+
+int LocalBotHost::applyEmpInRadius(const glm::vec3& position, float radius,
+                                   float seconds, int friendlyTeam) {
+    if (!map_ || radius <= 0.0f || seconds <= 0.0f) return 0;
+    int stunned = 0;
+    for (const auto& runtime : bots_) {
+        if (!runtime || runtime->dead) continue;
+        if (config_.gameMode >= 1 && friendlyTeam >= 0 &&
+            (runtime->team & 1) == (friendlyTeam & 1)) {
+            continue;
+        }
+        const glm::vec3 feet = runtime->ai->position();
+        const float dx = feet.x - position.x;
+        const float dy = feet.y - position.y;
+        const float dz = feet.z - position.z;
+        if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
+        runtime->ai->applyEmp(seconds);
+        ++stunned;
+    }
+    return stunned;
+}
+
+int LocalBotHost::blindedCount() const {
+    int count = 0;
+    for (const auto& runtime : bots_) {
+        if (runtime && !runtime->dead && runtime->ai->blinded()) ++count;
+    }
+    return count;
+}
+
+int LocalBotHost::reviveBotsInRadius(const glm::vec3& position, float radius,
+                                     int team, float health) {
+    if (!map_ || radius <= 0.0f || config_.gameMode < 1) return 0;
+    int revived = 0;
+    for (const auto& runtime : bots_) {
+        if (!runtime || !runtime->dead) continue;
+        if ((runtime->team & 1) != (team & 1)) continue;
+        const glm::vec3 feet = runtime->ai->position();
+        const float dx = feet.x - position.x;
+        const float dz = feet.z - position.z;
+        if (dx * dx + dz * dz > radius * radius) continue;
+        const glm::vec3 at = feet;
+        runtime->ai->respawn(at, runtime->ai->yaw(), *map_);
+        runtime->dead = false;
+        runtime->health = std::min(100.0f, std::max(1.0f, health));
+        runtime->shooting = false;
+        ++revived;
+    }
+    return revived;
+}
+
 void LocalBotHost::update(float deltaTime, const glm::vec3& playerFeet, int playerTeam,
                           bool playerAlive, bool playerArmored,
                           const PlayerDamageFn& damagePlayer,
@@ -259,6 +329,10 @@ void LocalBotHost::explode(const glm::vec3& position, float radius, float damage
     for (const auto& runtimePtr : bots_) {
         Runtime& bot = *runtimePtr;
         if (bot.dead) continue;
+        if (config_.gameMode >= 1 && !config_.friendlyFire &&
+            bot.team == static_cast<uint8_t>(playerTeam & 1)) {
+            continue;
+        }
         const float distance = bots::distanceToBody(position, bot.ai->position());
         if (distance >= radius) continue;
 

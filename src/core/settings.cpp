@@ -375,7 +375,7 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
             return Value{ValueType::Key, false, g.bindAgentAbility[index]};
         };
         const std::string help =
-            std::string("Signature ability of ") + roleDef.name;
+            std::string("Primary signature ability of ") + roleDef.name;
         push(key.c_str(), roleDef.ability, kAgentAbilityGroup, help.c_str(),
              a.getFrom(s), a);
     };
@@ -458,6 +458,9 @@ std::vector<SettingDef> makeGameSettingDefs(GameSettings& s) {
     addKey("bind_role", "CHANGE ROLE", "COMBAT",
            "Open the class picker mid-round (non-round modes, or the buy phase)",
            &GameSettings::bindRole);
+    addKey("bind_secondary_ability", "SECONDARY ABILITY", "COMBAT",
+           "Use the class's secondary active ability (e.g. Medic Revive Stim, Engineer 50cal)",
+           &GameSettings::bindSecondaryAbility);
     addKey("bind_weapon1", "WEAPON 1 (PRIMARY)", "COMBAT",
            "Select / cycle the primary weapon", &GameSettings::bindWeapon1);
     addKey("bind_weapon2", "WEAPON 2 (SIDEARM)", "COMBAT",

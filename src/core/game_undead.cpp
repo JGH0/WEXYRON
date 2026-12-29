@@ -354,6 +354,11 @@ void Game::applyEnemyDamage(Enemy& enemy, float damage) {
     }
     enemy.health -= damage;
     enemy.anim.damage = 1.0f;
+    // Recon passive: enemies the class damages are marked for the team.
+    if (roleSelectionEnabled() && localRole_ == roles::RECON) {
+        enemy.forcedRevealTimer = std::max(enemy.forcedRevealTimer, 3.0f);
+        if (enemy.revealBlinkTime < 0.0f) enemy.revealBlinkTime = 0.0f;
+    }
     if (enemy.health <= 0.0f) {
         killEnemy(enemy);
     } else if (enemy.undeadKind == undead::PHIL_THE_STICK &&

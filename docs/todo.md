@@ -66,7 +66,24 @@ Role based modes:
   bomb defusal the switch is allowed during the buy phase. Each class has a
   signature-ability entry on its own SETTINGS > CONTROLS > AGENT ABILITIES tab
   (scout drone, airstrike, ...), ready for the abilities below.
-  The role-specific abilities and shop options below are still to do.
+  Status: the signature abilities and role-shop baseline are implemented —
+  every class has a rebindable primary ability key in SETTINGS > CONTROLS >
+  AGENT ABILITIES plus a global rebindable SECONDARY ABILITY key (Q default)
+  for classes with a second active ability, and a CLASS column in the buy menu
+  with role-specific shop items and discounts (server-validated and synced in
+  EconomyStatePacket). The Drone Operator's primary key (E default) opens a
+  handheld drone remote selector for Scout / Kamikaze / EMP FPV drones; the
+  standard vehicle/pickup/use interact key is now F default.
+  Implemented: airstrike + heavy airstrike, periscope, breach rush, bulwark,
+  buildable walls + mounted emplacement, heal station / medkit upgrade /
+  revive stim, motion sensor + recon marking + target designator, breach and
+  shaped charges, steered FPV scout / kamikaze / EMP drones (network-synced,
+  destructible by gunfire, audible rotor hum), grenade aim arc + launcher,
+  trip mines + decoys + extra traps, steady aim + APHE rounds, and the
+  Assaulter magazine / reserve, Engineer defuse kit, Juggernaut discounts
+  and Marksman reload passives. Remaining polish: richer gadget visuals,
+  enemy-team trap interaction (EMP/disarm), downed-teammate revive flow and
+  co-op network replication of local gadgets.
   Potencial Roles:
     Radio operator:
       Has a radio and can call a air strike and call for supply grates

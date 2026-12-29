@@ -286,7 +286,12 @@ int Game::roleGrenadeTypeLimit() const {
 
 float Game::roleMovementScale() const {
     if (!roleSelectionEnabled() || !roles::valid(localRole_)) return 1.0f;
-    return roles::def(localRole_).movementScale;
+    float scale = roles::def(localRole_).movementScale;
+    // Assaulter BREACH RUSH is a short mobility burst.
+    if (localRole_ == roles::ASSAULTER && abilityBuffTime_ > 0.0f) {
+        scale *= 1.45f;
+    }
+    return scale;
 }
 
 float Game::roleTracerRevealScale() const {
@@ -297,6 +302,13 @@ float Game::roleTracerRevealScale() const {
 void Game::applyRoleLoadout() {
     if (!roleSelectionEnabled() || !roles::valid(localRole_)) return;
     const roles::Def& d = roles::def(localRole_);
+
+    // A different class starts with a fresh class-shop inventory; staying on
+    // the same class keeps purchased items across rounds.
+    if (roleItemsRole_ != static_cast<int>(localRole_)) {
+        roleItems_ = 0;
+        roleItemsRole_ = static_cast<int>(localRole_);
+    }
 
     // Health: max health bonus and a full bar at the start of the round.
     playerMaxHealth = 100.0f + static_cast<float>(d.maxHealthBonus);
@@ -325,11 +337,20 @@ void Game::applyRoleLoadout() {
             if (weaponOwned(weapon)) setWeaponAmmo(weapon, type);
         }
     }
+
+    // Class weapon passives (Assaulter extended mags / extra reserve,
+    // Marksman faster reload). A fresh role loadout refills the larger mags.
+    applyRolePassiveWeapons(true);
 }
 
 void Game::applyRoleSwitchLoadout() {
     if (!roleSelectionEnabled() || !roles::valid(localRole_)) return;
     const roles::Def& d = roles::def(localRole_);
+
+    if (roleItemsRole_ != static_cast<int>(localRole_)) {
+        roleItems_ = 0;
+        roleItemsRole_ = static_cast<int>(localRole_);
+    }
 
     // Health limits follow the new class, but the switch never heals or grants
     // armour/money/gear: only the round start (applyRoleLoadout) hands those
@@ -347,6 +368,7 @@ void Game::applyRoleSwitchLoadout() {
             if (weaponOwned(weapon)) setWeaponAmmo(weapon, type);
         }
     }
+    applyRolePassiveWeapons(false);
 }
 
 void Game::classSelectCardRect(int role, float& x, float& y, float& w,

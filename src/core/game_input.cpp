@@ -133,27 +133,32 @@ void Game::processInput(float deltaTime) {
     }
 
     if (gameState == PLAYING) {
-        // A playtest is still the editor: F5 or ESC drops back into it instead
-        // of opening the match menu.
-        if (editorPlaytesting_) {
-            syncEditorKeyEdges();
-            if (editorKeyPressed(GLFW_KEY_F5) ||
-                editorKeyPressed(GLFW_KEY_ESCAPE)) {
-                editorStopPlaytest();
-                return;
+        if (droneRemoteOpen_) {
+            // The handheld drone remote is a modal selector over the match.
+            processDroneRemoteInput();
+        } else {
+            // A playtest is still the editor: F5 or ESC drops back into it instead
+            // of opening the match menu.
+            if (editorPlaytesting_) {
+                syncEditorKeyEdges();
+                if (editorKeyPressed(GLFW_KEY_F5) ||
+                    editorKeyPressed(GLFW_KEY_ESCAPE)) {
+                    editorStopPlaytest();
+                    return;
+                }
             }
+            // ESC opens the menu (unless the player bound another key to it).
+            if (bindingDown(keyBindings.menu) && !inp.escapePressed) {
+                inp.escapePressed = true;
+                inp.resetNavKeys();
+                openMainMenu();
+                gameState = MENU;
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            } else if (!bindingDown(keyBindings.menu)) {
+                inp.escapePressed = false;
+            }
+            processGameInput(deltaTime);
         }
-        // ESC opens the menu (unless the player bound another key to it).
-        if (bindingDown(keyBindings.menu) && !inp.escapePressed) {
-            inp.escapePressed = true;
-            inp.resetNavKeys();
-            openMainMenu();
-            gameState = MENU;
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        } else if (!bindingDown(keyBindings.menu)) {
-            inp.escapePressed = false;
-        }
-        processGameInput(deltaTime);
     } else if (gameState == BUY_MENU) {
         processBuyMenuInput(deltaTime);
     } else if (gameState == CLASS_SELECT) {
@@ -194,7 +199,7 @@ void Game::processInput(float deltaTime) {
     // transitioned to PLAYING (mouse click, keyboard ENTER, etc.), the
     // cursor must be hidden. Lightweight per-frame path: no look reset
     // (that happens once on entry via capturePlayCursor(true)).
-    if (gameState == PLAYING) {
+    if (gameState == PLAYING && !droneRemoteOpen_) {
         capturePlayCursor(false);
     } else if (gameState == MAP_EDITOR) {
         // The editor keeps a visible pointer for its panels; only the
@@ -457,6 +462,14 @@ void Game::processGameInput(float deltaTime) {
         return;
     }
 
+    // FPV drone piloting owns the input while the camera is on the drone; the
+    // player's body stays planted and defenceless (no shooting / movement).
+    if (processDroneInput(deltaTime)) {
+        playerVelocity.x = 0.0f;
+        playerVelocity.z = 0.0f;
+        return;
+    }
+
     // Mouse wheel weapon switch (queued by scrollCallback). One notch per
     // frame; scrolling no longer changes the camera FOV.
     if (pendingWeaponScroll_ != 0) {
@@ -495,6 +508,52 @@ void Game::processGameInput(float deltaTime) {
         }
     } else {
         inp.gameplayRolePressed = false;
+    }
+
+    // Class signature ability (rebindable per class on AGENT ABILITIES).
+    if (roleSelectionEnabled() && roles::valid(localRole_)) {
+        const int abilityKey = keyBindings.agentAbility[localRole_];
+        const bool abilityDown = abilityKey >= 0 &&
+            (settings::isMouseBinding(abilityKey)
+                 ? bindingDown(abilityKey)
+                 : debugKeyDownForTest(abilityKey));
+        if (abilityDown) {
+            if (!inp.gameplayAbilityPressed) {
+                inp.gameplayAbilityPressed = true;
+                if (!roundIntermission && !isPlanting && !isDefusing &&
+                    !isRoundFrozen()) {
+                    activateRoleAbility();
+                }
+            }
+        } else {
+            inp.gameplayAbilityPressed = false;
+        }
+    } else {
+        inp.gameplayAbilityPressed = false;
+    }
+
+    // Secondary class ability (global key, Q by default). Roles without a
+    // second active ability ignore it.
+    if (roleSelectionEnabled() && roles::valid(localRole_) &&
+        roleHasSecondaryAbility()) {
+        const int secondaryKey = keyBindings.secondaryAbility;
+        const bool secondaryDown = secondaryKey >= 0 &&
+            (settings::isMouseBinding(secondaryKey)
+                 ? bindingDown(secondaryKey)
+                 : debugKeyDownForTest(secondaryKey));
+        if (secondaryDown) {
+            if (!inp.gameplaySecondaryPressed) {
+                inp.gameplaySecondaryPressed = true;
+                if (!roundIntermission && !isPlanting && !isDefusing &&
+                    !isRoundFrozen()) {
+                    activateSecondaryAbility();
+                }
+            }
+        } else {
+            inp.gameplaySecondaryPressed = false;
+        }
+    } else {
+        inp.gameplaySecondaryPressed = false;
     }
 
     // Unstuck (U by default, rebindable) - move player to a safe centre spot.
@@ -709,7 +768,7 @@ void Game::processGameInput(float deltaTime) {
     const bool shootTriggered = shootDown && (!semiAuto || !inp.gameplayShootPressed);
     inp.gameplayShootPressed = shootDown;
     if (shootTriggered && !roundIntermission && !bombInteraction && !roundFrozen &&
-        !buyPhaseBlocksShooting) {
+        !buyPhaseBlocksShooting && !periscopeActive()) {
         shoot();
     }
 

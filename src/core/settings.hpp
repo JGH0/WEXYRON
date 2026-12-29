@@ -152,6 +152,9 @@ struct GameSettings {
     int bindInspect = 73;           ///< GLFW_KEY_I (weapon inspect animation)
     int bindBuy = 66;               ///< GLFW_KEY_B (buy menu)
     int bindRole = 80;              ///< GLFW_KEY_P (change role)
+    /// Global secondary active-ability key (roles that have a second active
+    /// ability, e.g. Medic heal station / revive stim).
+    int bindSecondaryAbility = 81;  ///< GLFW_KEY_Q
     int bindConsole = 84;           ///< GLFW_KEY_T (in-game console / chat)
     int bindWeapon1 = 49;           ///< GLFW_KEY_1 (primary)
     int bindWeapon2 = 50;           ///< GLFW_KEY_2 (shotgun)
@@ -159,9 +162,9 @@ struct GameSettings {
     int bindWeapon4 = 52;           ///< GLFW_KEY_4 (grenade)
     int bindWeapon5 = 53;           ///< GLFW_KEY_5 (flashbang)
     int bindGrenade = -1;           ///< unbound: grenades live on slots 4/5
-    int bindUse = 69;               ///< GLFW_KEY_E (plant / defuse)
+    int bindUse = 70;               ///< GLFW_KEY_F (plant / defuse / use)
     int bindDrop = 71;              ///< GLFW_KEY_G (drop the held weapon as a physics prop)
-    int bindPickup = 69;            ///< GLFW_KEY_E (pick up a dropped weapon)
+    int bindPickup = 70;            ///< GLFW_KEY_F (enter vehicles / pick up)
     int bindUnstuck = 85;           ///< GLFW_KEY_U
     int bindMenu = 256;             ///< GLFW_KEY_ESCAPE
 
@@ -171,14 +174,14 @@ struct GameSettings {
     int bindAgentAbility[roles::COUNT] = {
         -1,  // NONE
         81,  // RADIO OPERATOR  Q - AIRSTRIKE
-        70,  // SNIPER          F - PERISCOPE
+        81,  // SNIPER          Q - PERISCOPE (F is vehicle interact)
         86,  // ASSAULTER       V - BREACH RUSH
         88,  // JUGGERNAUT      X - BULWARK
         90,  // ENGINEER        Z - BUILD WALL
         72,  // MEDIC           H - HEAL STATION
         89,  // RECON           Y - MOTION SENSOR
         74,  // BREACHER        J - BREACH CHARGE
-        75,  // DRONE OPERATOR  K - SCOUT DRONE
+        69,  // DRONE OPERATOR  E - DRONE REMOTE
         76,  // GRENADIER       L - AIM ARC
         78,  // SABOTEUR        N - TRIP MINE
         77,  // MARKSMAN        M - STEADY AIM

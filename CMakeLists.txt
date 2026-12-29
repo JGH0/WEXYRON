@@ -149,6 +149,7 @@ set(CORE_SOURCES
     src/core/game_hud.cpp
     src/core/game_menus.cpp
     src/core/game_roles.cpp
+    src/core/game_abilities.cpp
     src/core/game_server.cpp
     src/core/game_server_menu.cpp
     src/core/game_audio.cpp

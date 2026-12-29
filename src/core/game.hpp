@@ -483,6 +483,13 @@ public:
     /// Economy state (tests / HUD).
     int debugMoneyForTest() const { return money_; }
     int debugArmorForTest() const { return armor_; }
+    void debugSetMoneyForTest(int money) { money_ = std::max(0, money); }
+    void debugSetArmorForTest(int armor) { armor_ = std::max(0, armor); }
+    int debugRoleAbilityUsesLeftForTest() const { return roleAbilityUsesLeft(); }
+    float debugEnemyForcedRevealForTest(int index) const {
+        return (index >= 0 && index < MAX_ENEMIES)
+                   ? enemies[index].forcedRevealTimer : 0.0f;
+    }
     bool debugHasDefuseKitForTest() const { return defuseKit_; }
     int debugAmmoTypeForTest() const {
         return static_cast<int>(weaponAmmo(currentWeapon));
@@ -501,6 +508,7 @@ public:
     }
     float debugLoadoutWeightForTest() const { return loadoutWeight(); }
     float debugMovementScaleForTest() const { return loadoutMovementScale(); }
+    float debugRoleMovementScaleForTest() const { return roleMovementScale(); }
     float debugJumpScaleForTest() const { return loadoutJumpScale(); }
     uint8_t debugWeaponUpgradeMaskForTest(int weapon) const {
         if (weapon < 0 || weapon >= weapon_defs::kWeaponCount) return 0;
@@ -915,7 +923,10 @@ public:
     }
     bool debugRoleAllowedForTest(int role) const { return roleAllowed(role); }
     bool debugCanChangeRoleForTest() const { return canChangeRoleNow(); }
-    void debugOpenClassSelectForTest() { openClassSelect(); }
+    void debugOpenClassSelectForTest() {
+        roleSelectShownForMatch_ = true;
+        openClassSelect();
+    }
     void debugOpenRoleSwitchForTest() { openClassSelectForSwitch(); }
     /// Pick a role for the local player (same path as ENTER in the menu).
     bool debugClassSelectPickForTest(int role) {
@@ -935,6 +946,109 @@ public:
     int debugTeamMemberCountForTest(int team) const;
     /// Number of players on `team` with a valid class.
     int debugTeamAssignedRolesForTest(int team) const;
+    // ── Role ability / class shop test hooks ────────────────────────────────
+    void debugSetLocalRoleForTest(int role) {
+        localRole_ = static_cast<roles::Role>(role);
+        applyRoleLoadout();
+    }
+    bool debugActivateRoleAbilityForTest() { return activateRoleAbility(); }
+    int debugAgentAbilityKeyForTest(int role) const {
+        return (role >= 0 && role < roles::COUNT) ? keyBindings.agentAbility[role] : -1;
+    }
+    void debugResetRoleAbilityStateForTest() { resetRoleAbilityState(false); }
+    void debugClearWeaponUpgradesForTest() { clearWeaponUpgrades(); }
+    void debugSetAbilityCooldownForTest(float seconds) { abilityCooldown_ = seconds; }
+    int debugPlacedMineCountForTest() const {
+        int n = 0;
+        for (const PlacedMine& mine : placedMines)
+            if (mine.active) ++n;
+        return n;
+    }
+    int debugEnemyActionCountForTest() const { return activeEnemies; }
+    void debugSetAbilityBuffForTest(float seconds) { abilityBuffTime_ = seconds; }
+    float debugAbilityCooldownForTest() const { return abilityCooldown_; }
+    float debugAbilityBuffTimeForTest() const { return abilityBuffTime_; }
+    float debugPeriscopeTimeForTest() const { return periscopeTime_; }
+    bool debugPeriscopeActiveForTest() const { return periscopeActive(); }
+    bool debugHasRoleItemForTest(int item) const {
+        return hasRoleItem(static_cast<economy::Item>(item));
+    }
+    int debugRoleItemsMaskForTest() const { return roleItems_; }
+    void debugSetRoleItemsMaskForTest(int mask) {
+        roleItems_ = static_cast<uint16_t>(mask);
+    }
+    int debugAbilityGadgetCountForTest(int kind = -1) const {
+        int n = 0;
+        for (const AbilityGadget& g : abilityGadgets_) {
+            if (g.active && (kind < 0 || static_cast<int>(g.kind) == kind)) ++n;
+        }
+        return n;
+    }
+    /// Position of the first active gadget of `kind` (false when none).
+    bool debugAbilityGadgetPositionForTest(int kind, glm::vec3& out) const {
+        for (const AbilityGadget& g : abilityGadgets_) {
+            if (g.active && (kind < 0 || static_cast<int>(g.kind) == kind)) {
+                out = g.position;
+                return true;
+            }
+        }
+        return false;
+    }
+    glm::vec3 debugAbilityAimPointForTest(float distance) const {
+        return abilityAimPoint(distance);
+    }
+    int debugLocalBotBlindedCountForTest() const;
+    bool debugPilotingDroneForTest() const { return pilotingDrone(); }
+    int debugLocalDroneIndexForTest() const { return localDroneIndex_; }
+    bool debugDroneRemoteOpenForTest() const { return droneRemoteOpen_; }
+    void debugOpenDroneRemoteForTest() {
+        openDroneRemote();
+    }
+    void debugSetDroneRemoteSelectionForTest(int index) {
+        droneRemoteSelection_ = std::max(0, std::min(2, index));
+    }
+    int debugDroneRemoteSelectionForTest() const {
+        return droneRemoteSelection_;
+    }
+    bool debugLaunchSelectedDroneForTest();
+    bool debugActivateSecondaryAbilityForTest() { return activateSecondaryAbility(); }
+    bool debugSecondaryAbilityHudTextForTest() const {
+        std::string text;
+        glm::vec3 color(1.0f);
+        return roleSecondaryHudText(text, color);
+    }
+    int debugSecondaryAbilityKeyForTest() const {
+        return keyBindings.secondaryAbility;
+    }
+    float debugDroneHealthForTest(int kind = -1) const {
+        for (const AbilityGadget& g : abilityGadgets_) {
+            if (!g.active) continue;
+            if (g.kind != AbilityGadget::SCOUT_DRONE &&
+                g.kind != AbilityGadget::KAMIKAZE_DRONE &&
+                g.kind != AbilityGadget::EMP_DRONE) continue;
+            if (kind < 0 || static_cast<int>(g.kind) == kind) return g.health;
+        }
+        return 0.0f;
+    }
+    void debugApplyRemoteDroneStateForTest(const DroneStatePacket& p) {
+        applyRemoteDroneState(p);
+    }
+    void debugApplyRemoteDroneDamageForTest(const DroneDamagePacket& p) {
+        applyRemoteDroneDamage(p);
+    }
+    bool debugHasSoundForTest(const std::string& name) const {
+        return audio.hasSound(name);
+    }
+    int debugDynamicWallCountForTest() const {
+        int n = 0;
+        for (const DynamicWall& w : dynamicWalls_) if (w.active) ++n;
+        return n;
+    }
+    bool debugRoleAbilityHudTextForTest() const {
+        std::string text;
+        glm::vec3 color(1.0f);
+        return roleAbilityHudText(text, color);
+    }
     /// Force the sniper scope on/off for screenshots and tests (bypasses RMB).
     void debugSetScopedForTest(bool scoped) {
         debugScopeOverride_ = true;
@@ -1364,6 +1478,8 @@ private:
         bool gameplayInspectPressed = false;
         bool gameplayBuyPressed = false;
         bool gameplayRolePressed = false;
+        bool gameplayAbilityPressed = false; // primary class ability edge
+        bool gameplaySecondaryPressed = false; // secondary class ability edge
         bool gameplayShootPressed = false; // shot-trigger edge (semi-automatic)
         bool gameplayReloadPressed = false; // R manual-reload edge
         bool gameplayDropPressed = false;  // weapon-drop trigger edge
@@ -1407,6 +1523,8 @@ private:
             gameplayInspectPressed = false;
             gameplayBuyPressed = false;
             gameplayRolePressed = false;
+            gameplayAbilityPressed = false;
+            gameplaySecondaryPressed = false;
             gameplayShootPressed = false;
             gameplayReloadPressed = false;
             gameplayDropPressed = false;
@@ -1446,6 +1564,7 @@ private:
         int inspect;      ///< play the weapon inspect animation
         int buy;          ///< open the buy menu
         int role;         ///< open the class picker (mid-round switch)
+        int secondaryAbility; ///< global secondary active-ability key
         int console;      ///< open the in-game console / chat
         int use;          ///< plant / defuse
         int drop;         ///< drop the held weapon (physics prop)
@@ -1828,6 +1947,9 @@ private:
         float armTimer = 0.0f;   ///< > 0: still arming, will not trigger yet
         bool active = false;
         uint32_t owner = 0;
+        bool abilityTrip = false; ///< Saboteur trip mine (role ability)
+        float blastDamage = 65.0f;
+        float blastRadius = 4.0f;
     };
     static const int MAX_PLACED_MINES = 16;
     PlacedMine placedMines[MAX_PLACED_MINES];
@@ -2175,6 +2297,7 @@ private:
         uint8_t team = 0; ///< server-assigned team (0 = Team A, 1 = Team B)
         uint8_t stance = 0; ///< 0 standing, 1 crouching, 2 prone
         uint8_t weaponId = 0; ///< held weapon (WeaponType index), from the server
+        bool pilotingDrone = false; ///< body holds the FPV drone remote
         uint32_t stateSequence = 0; ///< newest applied PlayerState sequence
         humanoid::Anim anim; ///< walk / air / flinch / shooting animation
     };
@@ -2198,6 +2321,8 @@ private:
     std::unique_ptr<GltfModel> bombModel_;
     std::unique_ptr<GltfModel> weaponModels_[weapon_defs::kWeaponCount];  ///< indexed by WeaponType
     GltfInstance remoteModelAnims[MAX_REMOTE_PLAYERS];
+    GltfInstance localPlayerBodyAnim_;
+    humanoid::Anim localPlayerBodyAnimState_;
     GltfInstance enemyModelAnims[MAX_ENEMIES];
     GltfInstance undeadModelAnims_[MAX_ENEMIES];
     int undeadModelAnimKind_[MAX_ENEMIES] = {};
@@ -2305,6 +2430,7 @@ private:
     GltfInstance deployedRifleInstances_[kMaxDeployedRifles];
     int nearestDeployedRifle(float maxDistance) const;
     bool deployRifleFromVehicle(int vehicleIndex);
+    bool deployStationaryRifleAt(const glm::vec3& base, float yaw);
     bool enterDeployedRifle(int index);
     void exitDeployedRifle();
     bool processDeployedRifleInput(float deltaTime);
@@ -2887,6 +3013,161 @@ private:
     float roleTracerRevealScale() const;
     /// Handle an authoritative / relayed role pick from the server.
     void applyRemoteRolePick(uint32_t playerId, int role);
+
+    // ── Class signature abilities + role shop ──────────────────────────────
+    struct AbilityGadget {
+        enum Kind : uint8_t {
+            AIRSTRIKE = 0,
+            HEAL_STATION,
+            MOTION_SENSOR,
+            SCOUT_DRONE,
+            KAMIKAZE_DRONE,
+            EMP_DRONE,
+            BREACH_CHARGE,
+            DECOY
+        };
+        bool active = false;
+        Kind kind = AIRSTRIKE;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float timer = 0.0f;      ///< fuse / remaining lifetime
+        float interval = 0.0f;   ///< pulse / multi-blast spacing
+        float radius = 0.0f;
+        float strength = 0.0f;
+        float phase = 0.0f;      ///< animation / collision phase
+        float yaw = 0.0f;        ///< drone FPV heading
+        float pitch = 0.0f;      ///< drone FPV pitch
+        float health = 0.0f;
+        float maxHealth = 0.0f;
+        float eventTimer = 0.0f; ///< collision / network staleness timer
+        float humTimer = 0.0f;   ///< next positional rotor hum tick
+        uint32_t owner = 0;
+        uint8_t team = 0;
+        bool remote = false;     ///< replicated from another player
+        int blasts = 0;          ///< remaining air-strike impacts
+        bool strong = false;
+        bool shaped = false;
+    };
+    static constexpr int MAX_ABILITY_GADGETS = 24;
+    AbilityGadget abilityGadgets_[MAX_ABILITY_GADGETS];
+
+    struct DynamicWall {
+        bool active = false;
+        glm::vec3 position{0.0f};
+        glm::vec3 scale{0.0f};
+        float rotation = 0.0f;
+        float health = 0.0f;
+        float lifetime = 0.0f;
+    };
+    static constexpr int MAX_DYNAMIC_WALLS = 8;
+    DynamicWall dynamicWalls_[MAX_DYNAMIC_WALLS];
+
+    /// Bitset of purchased role-shop items (roles::roleItemMask).
+    uint16_t roleItems_ = 0;
+    /// Upgrades granted temporarily by the current class passive (e.g. the
+    /// Assaulter's free extended magazines) so switching class can remove them.
+    uint16_t roleGrantedUpgrades_[weapon_defs::kWeaponCount] = {};
+    int roleItemsRole_ = 0;      ///< role the purchased items belong to
+    float abilityCooldown_ = 0.0f;
+    float abilityBuffTime_ = 0.0f;   ///< generic timed buff (rush/bulwark/steady)
+    float periscopeTime_ = 0.0f;
+    float grenadeLauncherCooldown_ = 0.0f;
+    bool grenadeAimArc_ = true;
+    int strongAirstrikeUsed_ = 0;
+    int engineer50calUsed_ = 0;
+    int reviveStimUsed_ = 0;
+    int reconDesignatorUsed_ = 0;
+    int breachChargesUsed_ = 0;
+    int saboteurTrapsUsed_ = 0;
+    int saboteurDecoysUsed_ = 0;
+    int kamikazeUsed_ = 0;
+    int empUsed_ = 0;
+    /// FPV drone piloting state (local player's drone + camera).
+    int localDroneIndex_ = -1;
+    int pilotedGadget_ = -1;
+    float preDroneYaw_ = 0.0f;
+    float preDronePitch_ = 0.0f;
+    float droneNetSendTimer_ = 0.0f;
+    int lastSpawnedGadget_ = -1;
+    // Drone Operator remote selector overlay.
+    bool droneRemoteOpen_ = false;
+    int droneRemoteSelection_ = 0;
+    bool droneRemoteUpHeld_ = false;
+    bool droneRemoteDownHeld_ = false;
+    bool droneRemoteLeftHeld_ = false;
+    bool droneRemoteRightHeld_ = false;
+    bool droneRemoteConfirmHeld_ = false;
+    bool droneRemoteCancelHeld_ = false;
+
+    bool roleAbilityAvailable() const;
+    /// Reset per-life/per-round ability state (gadgets, walls, cooldowns).
+    /// `clearPurchases` also clears role-shop ownership (new match).
+    void resetRoleAbilityState(bool clearPurchases);
+    void updateRoleAbilities(float deltaTime);
+    void updateRoleGadgets(float deltaTime);
+    bool activateRoleAbility();
+    void renderRoleGadgets();
+    void renderRoleAimArc();
+    bool roleAbilityHudText(std::string& text, glm::vec3& color) const;
+    bool periscopeActive() const;
+    bool roleSteadyAimActive() const;
+    bool pilotingDrone() const;
+    bool roleAbilityKeyDown() const;
+    bool processDroneInput(float deltaTime);
+    void enterDronePilot(int gadgetIndex);
+    void exitDronePilot();
+    void detonateDrone(int gadgetIndex, bool fromImpact);
+    void destroyDrone(int gadgetIndex, bool explode);
+    void damageDrone(int gadgetIndex, float damage, uint32_t attackerId);
+    void spawnDroneBangFx(const glm::vec3& position, int kind, bool empPulse);
+    bool checkProjectileDroneCollision(Projectile& projectile, const glm::vec3& from);
+    void sendDroneStateForGadget(const AbilityGadget& gadget, bool active,
+                                 bool detonated);
+    void sendLocalDroneNetworkState();
+    void applyRemoteDroneState(const DroneStatePacket& packet);
+    void applyRemoteDroneDamage(const DroneDamagePacket& packet);
+    void renderDroneHud();
+    void openDroneRemote();
+    void closeDroneRemote();
+    void processDroneRemoteInput();
+    void renderDroneRemote();
+    bool launchRoleDroneKind(int kind);
+    bool droneOptionAvailable(int option) const;
+    void debugDroneRemoteRowRect(int index, float& x, float& y, float& w,
+                                 float& h) const;
+    bool roleHasSecondaryAbility() const;
+    bool activateSecondaryAbility();
+    bool roleSecondaryHudText(std::string& text, glm::vec3& color) const;
+    void renderLocalPilotBody();
+    void renderActorDroneRemote(const glm::mat4& actorRoot,
+                                GltfInstance& actorPose, float yaw, float pitch,
+                                const glm::vec3& tint, bool viewmodelPass = false);
+    float roleIncomingDamageScale() const;
+    float roleExplosiveSelfDamageScale() const;
+    int roleAbilityUsesLeft() const;
+
+    bool hasRoleItem(economy::Item item) const {
+        return (roleItems_ & roles::roleItemMask(item)) != 0;
+    }
+    void grantRoleItem(economy::Item item) {
+        roleItems_ = static_cast<uint16_t>(roleItems_ | roles::roleItemMask(item));
+    }
+    bool applyRoleShopItem(economy::Item item, bool free);
+    void applyRolePassiveWeapons(bool refill);
+    bool applyRoleShopUpgrade(economy::Item item);
+    void clearRoleItemsForNewMatch();
+
+    /// Build the aimed ground target (or camera hit point) for placement.
+    glm::vec3 abilityAimPoint(float maxDistance) const;
+    void spawnAbilityBlast(const glm::vec3& position, float radius,
+                           float damage, float selfScale, bool shaped = false);
+    bool spawnAbilityGadget(const AbilityGadget& gadget);
+    bool placeDynamicWall(const glm::vec3& position, float yaw);
+    void removeDynamicWall(int index);
+    void clearDynamicWalls();
+    void markReconTarget(const glm::vec3& position);
+    bool deployStationaryRifle();
+    void healLocalPlayer(float amount);
     /// Open / close the buy screen.
     bool canOpenBuyMenu() const;
     void openBuyMenu();

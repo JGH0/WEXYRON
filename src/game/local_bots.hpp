@@ -85,6 +85,22 @@ public:
     void explode(const glm::vec3& position, float radius, float damage,
                  int playerTeam);
 
+    /// Heal living bots of `team` within `radius` (Medic station).
+    int healBotsInRadius(const glm::vec3& position, float radius,
+                         float amount, int team);
+
+    /// EMP pulse: disable enemy bots within `radius` for `seconds`.
+    /// Team modes skip the caller's own team; deathmatch hits everyone.
+    int applyEmpInRadius(const glm::vec3& position, float radius, float seconds,
+                         int friendlyTeam = -1);
+
+    /// Number of currently blinded / EMP-stunned bots.
+    int blindedCount() const;
+
+    /// Revive dead friendly bots within `radius` (Medic revive stim / station).
+    int reviveBotsInRadius(const glm::vec3& position, float radius, int team,
+                           float health = 60.0f);
+
     /// Count a local-player death (team deathmatch scoring).
     void recordPlayerDeath(int playerTeam);
 

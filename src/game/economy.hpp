@@ -50,7 +50,25 @@ enum Item : uint8_t {
     /// Buy-menu item id appended for the flamethrower (network protocol).
     ITEM_PRIMARY_FLAMETHROWER = 31, ///< fuel-stream flamethrower in the primary slot
     /// Riot shield in the melee slot (network protocol).
-    ITEM_MELEE_SHIELD = 32
+    ITEM_MELEE_SHIELD = 32,
+    // ── Role-specific shop options (network protocol: append-only) ─────────
+    ITEM_ROLE_STRONG_AIRSTRIKE = 33, ///< Radio Operator: stronger next airstrike
+    ITEM_ROLE_THERMAL_SCOPE = 34,    ///< Sniper: thermal scope for the sniper rifle
+    ITEM_ROLE_DRUM_MAGS = 35,        ///< Assaulter: drum magazines for pistols/rifles
+    ITEM_ROLE_MOUNTED_50CAL = 36,    ///< Engineer: one deployable mounted gun per round
+    ITEM_ROLE_MEDKIT_UPGRADE = 37,   ///< Medic: stronger healing station / medkit
+    ITEM_ROLE_REVIVE_STIM = 38,      ///< Medic: one self-revive per round
+    ITEM_ROLE_TARGET_DESIGNATOR = 39,///< Recon: precision strike charges
+    ITEM_ROLE_BREACH_CHARGES = 40,   ///< Breacher: extra breach charges
+    ITEM_ROLE_SHAPED_CHARGE = 41,    ///< Breacher: larger, wall-breaking charge
+    ITEM_ROLE_KAMIKAZE_DRONE = 42,   ///< Drone Operator: one explosive drone per round
+    ITEM_ROLE_EMP_DRONE = 43,        ///< Drone Operator: one EMP drone per round
+    ITEM_ROLE_GRENADE_LAUNCHER = 44, ///< Grenadier: under-barrel grenade launcher ability
+    ITEM_ROLE_EXTRA_TRAPS = 45,      ///< Saboteur: extra trip mines
+    ITEM_ROLE_DECOY = 46,            ///< Saboteur: distraction decoys
+    ITEM_ROLE_APHE_ROUNDS = 47,      ///< Marksman: load premium APHE rounds
+    ITEM_ROLE_JUGGERNAUT_ARMOR = 48, ///< Juggernaut: unique heavy armour
+    ITEM_ROLE_COUNT = 49
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -121,6 +139,23 @@ inline int price(Item item) {
         case ITEM_SMOKE_GRENADE:   return 300;
         case ITEM_PRIMARY_FLAMETHROWER: return 3500;
         case ITEM_MELEE_SHIELD:    return 1200;
+        // Role-specific shop options (before role-specific discounts).
+        case ITEM_ROLE_STRONG_AIRSTRIKE: return 700;
+        case ITEM_ROLE_THERMAL_SCOPE:    return 800;
+        case ITEM_ROLE_DRUM_MAGS:        return 600;
+        case ITEM_ROLE_MOUNTED_50CAL:    return 1200;
+        case ITEM_ROLE_MEDKIT_UPGRADE:   return 500;
+        case ITEM_ROLE_REVIVE_STIM:      return 800;
+        case ITEM_ROLE_TARGET_DESIGNATOR:return 700;
+        case ITEM_ROLE_BREACH_CHARGES:   return 400;
+        case ITEM_ROLE_SHAPED_CHARGE:    return 700;
+        case ITEM_ROLE_KAMIKAZE_DRONE:   return 500;
+        case ITEM_ROLE_EMP_DRONE:        return 600;
+        case ITEM_ROLE_GRENADE_LAUNCHER: return 1400;
+        case ITEM_ROLE_EXTRA_TRAPS:      return 400;
+        case ITEM_ROLE_DECOY:            return 300;
+        case ITEM_ROLE_APHE_ROUNDS:      return 600;
+        case ITEM_ROLE_JUGGERNAUT_ARMOR: return 450;
         default:                   return 0;
     }
 }

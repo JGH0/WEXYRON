@@ -226,6 +226,10 @@ public:
     /// sight and is close enough (same rules as the client flash effect).
     void applyFlash(const glm::vec3& origin, const BotMap& map);
 
+    /// EMP pulse: disable the bot's weapon control for `seconds` (reuses the
+    /// blinded state: no aiming or shooting, only disoriented movement).
+    void applyEmp(float seconds);
+
     /// Stop all AI activity (no movement, aiming, shooting or throwables) and
     /// settle vertically onto the floor. Used while no human is on the server.
     void idle(float dt, const BotMap* map);

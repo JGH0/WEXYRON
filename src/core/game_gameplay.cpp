@@ -545,6 +545,7 @@ void Game::applyPlayerDamage(float damage, ammo::Type ammoType) {
     // Online the server owns armor too (health arrives in PlayerState), so
     // only the offline damage path applies the local vest.
     if (!isConnectedToServer()) absorbArmor(damage, ammoType);
+    damage *= roleIncomingDamageScale();
     if (damage <= 0.0f) return;
     // Taking a hit (or a nearby blast) shakes the aim; weapon control recovers
     // after a short delay. Rubber / bean-bag rounds suppress much harder.
@@ -578,6 +579,20 @@ void Game::reportLocalDamage(float damage, uint8_t weaponId) {
 
 void Game::dieLocally() {
     if (isDead) return;
+    if (droneRemoteOpen_) closeDroneRemote();
+    // Medic Revive Stim: one emergency self-revive per round.
+    if (roleSelectionEnabled() && localRole_ == roles::MEDIC &&
+        hasRoleItem(economy::ITEM_ROLE_REVIVE_STIM) && reviveStimUsed_ < 1) {
+        ++reviveStimUsed_;
+        playerHealth = std::min(playerMaxHealth, 50.0f);
+        playerBurnTime_ = 0.0f;
+        playerBurnDps_ = 0.0f;
+        spawnProtectionTimer_ = 1.0f;
+        damageEffectTime = 0.5f;
+        playUiSound("pickup");
+        return;
+    }
+    if (pilotingDrone()) exitDronePilot();
     isDead = true;
     // CS-style round loss: the next round starts with pistol + knife. Money
     // and the loss bonus are untouched. The flag is consumed by the next
@@ -879,11 +894,18 @@ bool Game::isTouchingFloor() const {
 
 void Game::registerSuppression(float amount) {
     if (amount <= 0.0f) return;
+    // Marksman STEADY AIM ignores suppression for its duration.
+    if (roleSteadyAimActive()) return;
+    // Juggernaut is harder to shake under fire.
+    if (roleSelectionEnabled() && localRole_ == roles::JUGGERNAUT) {
+        amount *= 0.55f;
+    }
     weaponControl_ = glm::clamp(weaponControl_ - amount, 0.15f, 1.0f);
     weaponControlDelay_ = 1.1f;
 }
 
 float Game::effectiveWeaponControl() const {
+    if (roleSteadyAimActive()) return 1.0f;
     const float sprint = 1.0f - 0.35f * glm::clamp(sprintBloom_, 0.0f, 1.0f);
     return glm::clamp(weaponControl_ * sprint, 0.10f, 1.0f);
 }
@@ -1277,6 +1299,9 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
             damageLocalBot(best->id, damage);
         }
         best->anim.damage = 1.0f;
+        if (roleSelectionEnabled() && localRole_ == roles::RECON) {
+            addTracerReveal(best->position, best->id, best->team, 2.4f);
+        }
         playSoundEffect("hit_flesh", best->position +
                          glm::vec3(0.0f, stanceBodyHeight(best->stance) * 0.55f, 0.0f), 0.9f);
         playUiSound("hitmarker");
@@ -1664,13 +1689,16 @@ void Game::updateScope(float deltaTime) {
     // The round-freeze releases it like everything else.
     const bool roundIntermission =
         matchOver_ || (roundEndTimer > 0.0f && currentGameMode == BOMB_DEFUSAL);
+    const bool periscope = periscopeActive();
     const bool canScope =
         window && !spectatorMode && !isDead && !roundIntermission &&
-        currentWeapon == SNIPER;
+        (currentWeapon == SNIPER || periscope);
 
     // The scope is a held binding (right mouse button by default) and can be
-    // rebound on the CONTROLS page like every other button.
-    const bool scopeDown = canScope && bindingDown(gameSettings_.bindScope);
+    // rebound on the CONTROLS page like every other button. The Sniper's
+    // periscope forces the scoped view while its timed window is active.
+    const bool scopeDown = canScope &&
+        (periscope || bindingDown(gameSettings_.bindScope));
     const bool wasScoped = sniperScoped_;
     sniperScoped_ = debugScopeOverride_ ? debugScopedValue_ : scopeDown;
     if (sniperScoped_ && !wasScoped) {
@@ -1890,8 +1918,13 @@ void Game::updatePlacedMines(float deltaTime) {
 
         if (triggered) {
             mine.active = false;
-            // Mines blast like a grenade, damaging everyone in the radius.
-            createSimpleExplosion(mine.position, nullptr);
+            if (mine.abilityTrip) {
+                spawnAbilityBlast(mine.position, mine.blastRadius,
+                                  mine.blastDamage, 0.35f);
+            } else {
+                // Mines blast like a grenade, damaging everyone in the radius.
+                createSimpleExplosion(mine.position, nullptr);
+            }
             std::cout << "AP mine detonated at (" << mine.position.x << ", "
                       << mine.position.y << ", " << mine.position.z << ")" << std::endl;
         }
@@ -1902,13 +1935,18 @@ void Game::renderPlacedMines() {
     for (int i = 0; i < MAX_PLACED_MINES; ++i) {
         if (!placedMines[i].active) continue;
         glm::mat4 m = glm::translate(glm::mat4(1.0f), placedMines[i].position);
-        m = glm::scale(m, glm::vec3(0.34f, 0.075f, 0.34f));
-        renderer.drawCube(m, glm::vec3(0.16f, 0.20f, 0.12f)); // dark olive disc
+        const float mineScale = placedMines[i].abilityTrip ? 0.42f : 0.34f;
+        m = glm::scale(m, glm::vec3(mineScale, 0.075f, mineScale));
+        renderer.drawCube(m, placedMines[i].abilityTrip
+                                 ? glm::vec3(0.32f, 0.16f, 0.10f)
+                                 : glm::vec3(0.16f, 0.20f, 0.12f));
         // A tiny status lamp on top so the mine reads clearly.
         glm::mat4 lamp = glm::translate(glm::mat4(1.0f),
                                         placedMines[i].position + glm::vec3(0, 0.05f, 0));
         lamp = glm::scale(lamp, glm::vec3(0.05f));
-        renderer.drawCube(lamp, glm::vec3(0.85f, 0.20f, 0.12f));
+        renderer.drawCube(lamp, placedMines[i].abilityTrip
+                                  ? glm::vec3(1.0f, 0.55f, 0.10f)
+                                  : glm::vec3(0.85f, 0.20f, 0.12f));
     }
 }
 
@@ -2388,6 +2426,13 @@ void Game::updateProjectiles(float deltaTime) {
             if (projectiles[i].active &&
                 checkShieldWallProjectile(projectiles[i], prevPos,
                                           projectiles[i].position)) {
+                continue;
+            }
+
+            // FPV drones are small flying targets: any bullet can shoot them
+            // down (the owner's own shot is ignored).
+            if (projectiles[i].active &&
+                checkProjectileDroneCollision(projectiles[i], prevPos)) {
                 continue;
             }
             
@@ -3094,7 +3139,8 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     const float playerDistance = distanceToStanceBody(
         position, playerPos, camera.Yaw, static_cast<uint8_t>(stance_));
     if (playerDistance < explosionRadius) {
-        applyPlayerDamage(blastDamage, blastAmmo);
+        applyPlayerDamage(blastDamage * roleExplosiveSelfDamageScale(),
+                          blastAmmo);
         damageEffectTime = std::max(damageEffectTime, 1.5f); // Longer screen effect
     }
 
@@ -4284,9 +4330,20 @@ void Game::updateEnemies(float deltaTime) {
         if (enemies[i].undeadActor) continue;
 
         if (enemies[i].alive) {
-            // Calculate direction to player
+            // Calculate direction to player, or to the nearest Saboteur decoy
+            // when one is broadcasting a false position.
             glm::vec3 enemyPos(enemies[i].x, enemies[i].y, enemies[i].z);
-            glm::vec3 direction = playerPos - enemyPos;
+            glm::vec3 targetPos = playerPos;
+            float bestDecoyDist = glm::length(playerPos - enemyPos);
+            for (const AbilityGadget& gadget : abilityGadgets_) {
+                if (!gadget.active || gadget.kind != AbilityGadget::DECOY) continue;
+                const float d = glm::length(gadget.position - enemyPos);
+                if (d < bestDecoyDist) {
+                    bestDecoyDist = d;
+                    targetPos = gadget.position;
+                }
+            }
+            glm::vec3 direction = targetPos - enemyPos;
             float distance = glm::length(direction);
 
             float vx = 0.0f, vy = 0.0f, vz = 0.0f;
@@ -4303,10 +4360,10 @@ void Game::updateEnemies(float deltaTime) {
                 if (std::abs(vx) + std::abs(vz) > 0.01f) {
                     enemies[i].yaw = glm::degrees(std::atan2(vz, vx));
                 }
-                // Aim the held weapon at the player's chest so its barrel
+                // Aim the held weapon at the target's chest so its barrel
                 // visibly points where the target is attacking.
                 const glm::vec3 eye = enemyPos + glm::vec3(0.0f, 1.4f, 0.0f);
-                const glm::vec3 target = playerPos + glm::vec3(0.0f, 1.1f, 0.0f);
+                const glm::vec3 target = targetPos + glm::vec3(0.0f, 1.1f, 0.0f);
                 const glm::vec3 look = target - eye;
                 const float lookLength = glm::length(look);
                 if (lookLength > 0.001f) {
@@ -4387,6 +4444,7 @@ void Game::damagePlayer(float damage, ammo::Type ammoType,
     }
     
     if (!isConnectedToServer()) absorbArmor(damage, ammoType);
+    damage *= roleIncomingDamageScale();
     if (damage <= 0.0f) return;
     registerSuppression(std::min(0.45f, 0.15f + damage * 0.004f +
                                            ammo::suppression(ammoType)));
@@ -4518,6 +4576,9 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
     book.pending = true;
     book.sentAt  = std::chrono::steady_clock::now();
     nearest->anim.damage = 1.0f;
+    if (roleSelectionEnabled() && localRole_ == roles::RECON) {
+        addTracerReveal(nearest->position, nearest->id, nearest->team, 2.4f);
+    }
 
     playSoundEffect("hit_flesh", best.point, 0.8f);
     playUiSound("hitmarker");
@@ -4748,10 +4809,16 @@ void Game::renderRemotePlayers() {
             posePlayerInstance(remoteModelAnims[i], remote.anim, renderStance);
             renderer.submitModel(playerModel_.get(), &remoteModelAnims[i],
                                  actorRoot, color);
-            // Show the weapon they actually carry, aimed along their view.
+            // Show the weapon they actually carry, aimed along their view;
+            // a drone pilot stands still holding the handheld remote instead.
             if (!remote.isDead) {
-                renderActorWeapon(actorRoot, remoteModelAnims[i], remote.weaponId,
-                                  remote.yaw, remote.pitch);
+                if (remote.pilotingDrone) {
+                    renderActorDroneRemote(actorRoot, remoteModelAnims[i],
+                                           remote.yaw, 0.0f, color, false);
+                } else {
+                    renderActorWeapon(actorRoot, remoteModelAnims[i], remote.weaponId,
+                                      remote.yaw, remote.pitch);
+                }
             }
         } else {
             humanoid::render(renderer, remote.renderPosition, remote.yaw, color,
@@ -4759,6 +4826,70 @@ void Game::renderRemotePlayers() {
                              renderStance);
         }
     }
+}
+
+void Game::renderActorDroneRemote(const glm::mat4& actorRoot,
+                                  GltfInstance& actorPose, float yaw,
+                                  float pitch, const glm::vec3& tint,
+                                  bool viewmodelPass) {
+    (void)viewmodelPass;
+    (void)pitch;
+    if (playerHandRNode_ < 0 || !actorPose.valid()) return;
+    const glm::mat4 handLocal = actorPose.globalTransform(playerHandRNode_);
+
+    // actorPose.globalTransform is actor-space; transform via actorRoot for
+    // the world-space hand position and orient the remote with the body.
+    const glm::mat4 handWorldMat = actorRoot *
+        glm::translate(glm::mat4(1.0f), glm::vec3(handLocal[3]));
+    const glm::vec3 handPos = glm::vec3(handWorldMat[3]);
+
+    const float yawRad = glm::radians(yaw);
+    const glm::vec3 aim(std::cos(yawRad), 0.0f, std::sin(yawRad));
+    glm::vec3 right = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), aim);
+    if (glm::length(right) < 1e-4f) right = glm::vec3(1.0f, 0.0f, 0.0f);
+    right = glm::normalize(right);
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+
+    glm::mat4 remoteMat(1.0f);
+    remoteMat[0] = glm::vec4(right, 0.0f);
+    remoteMat[1] = glm::vec4(up, 0.0f);
+    remoteMat[2] = glm::vec4(aim, 0.0f);
+    remoteMat[3] = glm::vec4(handPos + aim * 0.16f - up * 0.04f, 1.0f);
+
+    auto box = [&](const glm::vec3& localCentre, const glm::vec3& size,
+                   const glm::vec3& color) {
+        glm::mat4 m = remoteMat *
+            glm::translate(glm::mat4(1.0f), localCentre) *
+            glm::scale(glm::mat4(1.0f), size);
+        renderer.drawCube(m, color * tint);
+    };
+
+    // Handheld controller: dark body, bright screen, two sticks, antenna.
+    box(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.25f, 0.13f, 0.055f),
+        glm::vec3(0.10f, 0.11f, 0.13f));
+    box(glm::vec3(0.0f, 0.018f, 0.032f), glm::vec3(0.15f, 0.062f, 0.012f),
+        glm::vec3(0.15f, 0.55f, 0.75f));
+    box(glm::vec3(-0.075f, -0.035f, 0.035f), glm::vec3(0.035f, 0.035f, 0.025f),
+        glm::vec3(0.04f, 0.045f, 0.05f));
+    box(glm::vec3(0.075f, -0.035f, 0.035f), glm::vec3(0.035f, 0.035f, 0.025f),
+        glm::vec3(0.04f, 0.045f, 0.05f));
+    box(glm::vec3(0.10f, 0.11f, -0.01f), glm::vec3(0.012f, 0.13f, 0.012f),
+        glm::vec3(0.08f, 0.09f, 0.10f));
+    box(glm::vec3(0.10f, 0.18f, -0.01f), glm::vec3(0.025f, 0.025f, 0.025f),
+        glm::vec3(0.95f, 0.22f, 0.16f));
+}
+
+void Game::renderLocalPilotBody() {
+    if (!pilotingDrone() || isDead || !playerModel_ || !localPlayerBodyAnim_.valid())
+        return;
+    localPlayerBodyAnimState_ = humanoid::Anim{};
+    const glm::vec3 color(0.70f, 0.82f, 1.0f);
+    const glm::mat4 actorRoot = humanoid::rootTransform(playerPos, preDroneYaw_);
+    posePlayerInstance(localPlayerBodyAnim_, localPlayerBodyAnimState_, 0);
+    renderer.submitModel(playerModel_.get(), &localPlayerBodyAnim_, actorRoot,
+                         color);
+    renderActorDroneRemote(actorRoot, localPlayerBodyAnim_, preDroneYaw_,
+                           0.0f, color, false);
 }
 
 // Bomb Defusal Mode Functions
@@ -5223,6 +5354,10 @@ void Game::updateSpectator(float deltaTime) {
 
 int Game::debugLocalBotCount() const {
     return localBots_ ? localBots_->botCount() : 0;
+}
+
+int Game::debugLocalBotBlindedCountForTest() const {
+    return localBots_ ? localBots_->blindedCount() : 0;
 }
 
 int Game::setupBotsTeamA() const {
