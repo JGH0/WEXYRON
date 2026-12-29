@@ -12,6 +12,9 @@ void Game::update(float deltaTime) {
     if (consoleMessageTimer_ > 0.0f) {
         consoleMessageTimer_ = std::max(0.0f, consoleMessageTimer_ - deltaTime);
     }
+    if (vehicleToastTimer_ > 0.0f) {
+        vehicleToastTimer_ = std::max(0.0f, vehicleToastTimer_ - deltaTime);
+    }
 
     // Discord Rich Presence: dispatch callbacks and publish the current
     // menu / match / editor state. No-op while Discord is closed.
@@ -114,11 +117,20 @@ void Game::update(float deltaTime) {
                 plantProgress = 0.0f;
                 defuseProgress = 0.0f;
             }
-            // Update player physics (always run, client controls own movement in multiplayer)
-            updatePlayerPhysics(deltaTime);
+            // Free-play vehicle seats replace the on-foot body physics while
+            // the player is inside; otherwise run the normal player update.
+            if (activeVehicle_ >= 0 && vehiclesAvailable()) {
+                updatePlayerVehicle(deltaTime);
+            } else if (activeDeployedRifle_ >= 0 && vehiclesAvailable()) {
+                updateDeployedRifle(deltaTime);
+            } else {
+                // Update player physics (always run, client controls own movement in multiplayer)
+                updatePlayerPhysics(deltaTime);
 
-            // Footsteps / landing (needs the velocity physics just produced)
-            updateFootsteps(deltaTime);
+                // Footsteps / landing (needs the velocity physics just produced)
+                updateFootsteps(deltaTime);
+            }
+            updateVehicleModules(deltaTime);
         }
 
         // Update weapon cooldowns
@@ -279,6 +291,13 @@ void Game::update(float deltaTime) {
                                        matchMenu);
     }
 
+    // Vehicle snapshots (and a final unoccupied snapshot after leaving) keep
+    // every client's copy of the map vehicles in sync in multiplayer.
+    if (networkClient && networkClient->isConnected() && currentMap &&
+        !mapLoader_.isLoading()) {
+        sendLocalNetworkVehicleState();
+    }
+
     // Update round end timer (delay before next round)
     updateRoundEndTimer(deltaTime);
 
@@ -360,6 +379,8 @@ void Game::render() {
                                                 (float)fbW / (float)fbH, 0.1f, farPlane);
         renderer.setCamera(view, projection);
         if (currentMap) renderMapProps(currentMap);
+        renderVehicles();
+        renderDeployedRifles();
 
         // Map geometry is persistent in the WORLD_OPAQUE batch and is drawn
         // once by endFrame(). Do not draw the map here as well: the frame is
@@ -485,7 +506,9 @@ void Game::render() {
             // First-person weapon (its own pass, after the world). The viewmodel
             // is hidden while looking through the scope. In thermal mode that
             // pass is reused for the white X-ray enemy silhouettes.
-            if (!spectatorMode && !isDead && !sniperScoped_) renderWeaponViewmodel();
+            if (!spectatorMode && !isDead && !sniperScoped_ &&
+                activeVehicle_ < 0 && activeDeployedRifle_ < 0)
+                renderWeaponViewmodel();
             if (thermalScope) renderThermalEnemies(view, projection);
             // Stationary-undead reveal blips (white thermal-style silhouettes
             // visible through all walls). Submitted before HUD so panels and
@@ -496,7 +519,10 @@ void Game::render() {
             if (!spectatorMode) {
                 if (sniperScoped_) {
                     renderScopeOverlay();
-                } else {
+                } else if (activeVehicle_ >= 0 && vehicleGunSightActive()) {
+                    renderVehicleGunSight();
+                } else if (activeVehicle_ < 0 || activeDeployedRifle_ >= 0 ||
+                           vehicleCurrentSeatCanAim()) {
                     renderCrosshair();
                 }
             }
@@ -509,6 +535,9 @@ void Game::render() {
 
             // Always-on gameplay HUD (health, weapon/ammo, round, K/D)
             renderGameHUD();
+
+            // Free-play vehicle prompt / seat status.
+            renderVehicleHUD();
 
             // Render bomb defusal HUD (team, bomb timer, progress)
             renderBombDefusalHUD();

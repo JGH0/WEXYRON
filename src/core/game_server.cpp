@@ -267,6 +267,14 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
         }
     };
 
+    networkClient->onVehicleState = [this](const VehicleStatePacket& packet) {
+        applyRemoteVehicleState(packet);
+    };
+
+    networkClient->onVehicleDamage = [this](const VehicleDamagePacket& packet) {
+        applyRemoteVehicleDamage(packet);
+    };
+
     networkClient->onLobbyState = [this](const LobbyStatePacket& packet) {
         handleLobbyState(packet);
     };
@@ -581,6 +589,11 @@ void Game::disconnectFromServer() {
     roundTimeLeft = 0.0f;
     serverPlantActor_ = 0;
     serverDefuseActor_ = 0;
+    lastSentNetworkVehicle_ = -1;
+    pendingRemoteVehicleStates_.clear();
+    for (int i = 0; i < vehicles::kMaxActive; ++i) {
+        vehicleList_[i].remoteOccupants.fill(0);
+    }
 
     // Clear remote players completely
     for (int i = 0; i < MAX_REMOTE_PLAYERS; i++) {
@@ -719,6 +732,7 @@ void Game::updateNetwork() {
     }
 
     networkClient->update();
+    flushPendingRemoteVehicleStates();
     if (!networkClient->isConnected()) {
         return;   // handshake still in flight (retried by the network layer)
     }

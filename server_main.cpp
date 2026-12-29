@@ -568,9 +568,9 @@ int main(int argc, char* argv[]) {
         // Stay inside the playable volume (a stray packet must not send a
         // player under the map, where it can never be hit again).
         feetY = std::min(18.0f, std::max(-10.0f, feetY));
-        player->position.x = std::min(48.0f, std::max(-48.0f, input.posX));
+        player->position.x = std::min(500.0f, std::max(-500.0f, input.posX));
         player->position.y = feetY;
-        player->position.z = std::min(48.0f, std::max(-48.0f, input.posZ));
+        player->position.z = std::min(500.0f, std::max(-500.0f, input.posZ));
         player->yaw = input.yaw;
         player->pitch = input.pitch;
         

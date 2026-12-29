@@ -73,7 +73,9 @@ enum PacketType : uint8_t {
     PACKET_ROLE_STATE = 30,        // Server -> clients: one player's role
     PACKET_UNDEAD_STATE = 31,      // Host -> server -> co-op peers: wave/enemies
     PACKET_UNDEAD_ACTION = 32,     // Peer -> server -> host: damage / event
-    PACKET_UNDEAD_FX = 33          // Host -> server -> peers: enemy projectiles / hazards
+    PACKET_UNDEAD_FX = 33,         // Host -> server -> peers: enemy projectiles / hazards
+    PACKET_VEHICLE_STATE = 34,     // Driver/client -> server -> peers: vehicle snapshot
+    PACKET_VEHICLE_DAMAGE = 35     // Shooter -> server -> peers: hit applied to a vehicle
 };
 
 /// Undead co-op action kinds.
@@ -504,6 +506,55 @@ struct UndeadActionPacket {
     uint32_t sourcePlayer = 0; ///< sender id (filled by server)
 };
 
+// ── Vehicle sync ────────────────────────────────────────────────────────────
+constexpr int kNetVehicleModules = 10;
+
+enum VehicleNetFlags : uint8_t {
+    VEHICLE_NET_CONTROLLED = 1u << 0, ///< sender is inside/operating this vehicle
+    VEHICLE_NET_DESTROYED  = 1u << 1,
+    VEHICLE_NET_CUPOLA_OPEN = 1u << 2,
+    VEHICLE_NET_RIFLE_ATTACHED = 1u << 3
+};
+
+/// Full snapshot of one map vehicle, sent by the client currently operating it
+/// (and once more on exit so parked vehicles stay synced).
+struct VehicleStatePacket {
+    PacketHeader header;
+    uint8_t vehicleIndex = 0;
+    uint8_t vehicleType = 0;
+    uint8_t flags = 0;
+    uint8_t seat = 255;
+    float posX = 0.0f, posY = 0.0f, posZ = 0.0f;
+    float yaw = 0.0f;
+    float speed = 0.0f;
+    float steer = 0.0f;
+    float wheelSpin = 0.0f;
+    float turretYaw = 0.0f;
+    float commanderMgYaw = 0.0f;
+    float recoilKick = 0.0f;
+    float recoilYawDir = 0.0f;
+    int8_t ammoIndex = 0;
+    uint8_t pad0 = 0;
+    float crewHealth = 100.0f;
+    float moduleHealth[kNetVehicleModules] = {};
+    float fireTime = 0.0f;
+    float ammoDetonationTimer = 0.0f;
+    uint32_t occupantId = 0;
+};
+
+/// One projectile's armour/module damage on a vehicle, broadcast by the
+/// shooter's client so every copy of that vehicle applies the same result.
+struct VehicleDamagePacket {
+    PacketHeader header;
+    uint8_t vehicleIndex = 0;
+    uint8_t ammoType = 0;
+    uint8_t projectileType = 0;
+    uint8_t flags = 0; ///< bit 0 = explosion damage
+    float damage = 0.0f;
+    float localHitX = 0.0f, localHitY = 0.0f, localHitZ = 0.0f;
+    float localDirX = 0.0f, localDirY = 0.0f, localDirZ = 0.0f;
+};
+
 #pragma pack(pop)
 
 const uint32_t PACKET_MAGIC = 0x43554245; // 'CUBE'
@@ -577,6 +628,9 @@ public:
     std::function<void(const UndeadStatePacket&)> onUndeadState;
     std::function<void(const UndeadActionPacket&)> onUndeadAction;
     std::function<void(const UndeadFxPacket&)> onUndeadFx;
+    /// Synchronized map vehicle state / vehicle damage event from another client.
+    std::function<void(const VehicleStatePacket&)> onVehicleState;
+    std::function<void(const VehicleDamagePacket&)> onVehicleDamage;
 
     // Send map change request to server
     void sendMapChange(const std::string& mapName);
@@ -621,6 +675,10 @@ public:
     void sendUndeadState(const UndeadStatePacket& state);
     void sendUndeadFx(const UndeadFxPacket& fx);
     void sendUndeadAction(uint8_t slot, float damage);
+
+    /// Vehicle sync: snapshot of the vehicle this client is operating / hit.
+    void sendVehicleState(const VehicleStatePacket& state);
+    void sendVehicleDamage(const VehicleDamagePacket& damage);
 
     // Send a keepalive PING (update() does this on its own every second)
     void sendPing();
@@ -859,6 +917,9 @@ private:
     uint32_t nextClientId;
     uint32_t nextBotId = 100000; ///< bots never collide with human ids
     std::map<uint32_t, ServerPlayer> players;
+    /// Last received vehicle snapshot per map, indexed by vehicle index, so a
+    /// late-joining player sees the current vehicle positions/damage.
+    std::map<std::string, std::vector<VehicleStatePacket>> vehicleStateCache_;
     std::string serverName;
     int maxPlayers;
     int maxPlayersPerMachine = -1; ///< -1 = unlimited
@@ -878,6 +939,8 @@ private:
     /// Drop every player that has not sent a packet for timeoutSeconds.
     void removeTimedOutPlayers();
     ServerPlayer* findPlayerByAddress(const sockaddr_in& addr);
+    void sendVehicleCacheToPlayer(uint32_t id);
+    void releaseVehicleOccupant(const std::string& mapName, uint32_t id);
 };
 
 #endif // NETWORK_HPP

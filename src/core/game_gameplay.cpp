@@ -216,7 +216,8 @@ bool Game::bodyBlockedAt(const glm::vec3& feet) const {
     if (!currentMap) return false;
     glm::vec3 mn, mx;
     bodyBounds(feet, mn, mx);
-    return currentMap->boxOverlapsBlock(mn, mx);
+    if (currentMap->boxOverlapsBlock(mn, mx)) return true;
+    return bodyBoxOverlapsVehicle(mn, mx);
 }
 
 bool Game::resolveBodyPenetration(glm::vec3& feet) const {
@@ -349,8 +350,11 @@ void Game::horizontalSweep(glm::vec3& feet, glm::vec3& mn, glm::vec3& mx, float 
         else           { tmn.z += delta; tmx.z += delta; }
 
         glm::vec3 push;
-        if (!currentMap->boxOverlapsBlock(tmn, tmx, push)) {
+        const bool vehicleBlock = bodyBoxOverlapsVehicle(tmn, tmx);
+        if (!vehicleBlock && !currentMap->boxOverlapsBlock(tmn, tmx, push)) {
             mn = tmn; mx = tmx;
+        } else if (vehicleBlock) {
+            return false;   // solid vehicle hull: cannot step up through it
         } else {
             // Try the same horizontal move lifted onto the real surface there.
             // This covers both stairs and pitched ramps: the surface height is
@@ -524,6 +528,17 @@ void Game::applyPlayerDamage(float damage, ammo::Type ammoType) {
     if (isDead || damage <= 0.0f || spawnProtectionTimer_ > 0.0f) return;
     if (opInfiniteHealth_) {
         playerHealth = playerMaxHealth;
+        return;
+    }
+    if (activeVehicle_ >= 0 && activeVehicle_ < vehicleCount_ &&
+        vehiclesAvailable()) {
+        const vehicles::Vehicle& v = vehicleList_[activeVehicle_];
+        const vehicles::Spec& sp = vehicles::spec(v.type);
+        const glm::vec3 forward = vehicles::forwardDir(v.yaw);
+        const glm::vec3 hit = v.position + glm::vec3(0.0f, sp.height * 0.45f, 0.0f) +
+                              forward * (sp.halfLength * 0.2f);
+        applyVehicleDamage(activeVehicle_, damage, ammoType, hit - forward,
+                           hit, -forward, true);
         return;
     }
 
@@ -1244,6 +1259,7 @@ void Game::meleeAttack(float damage, float range, float facingDot, bool heavy) {
         RemotePlayer& remote = remotePlayers[i];
         if (!remote.active || remote.isDead) continue;
         if (networkClient && remote.id == networkClient->getClientId()) continue;
+        if (remoteIdInVehicle(remote.id)) continue;
         const glm::vec3 chest = remote.position +
             glm::vec3(0.0f, stanceBodyHeight(remote.stance) * 0.55f, 0.0f);
         if (!facing(chest)) continue;
@@ -2456,6 +2472,12 @@ void Game::updateProjectiles(float deltaTime) {
                 continue;
             }
 
+            // Vehicles are solid targets: AP rounds can penetrate their
+            // armour and damage modules; non-penetrating rounds bounce off.
+            if (checkProjectileVehicleCollision(projectiles[i])) {
+                continue;
+            }
+
             // Check collision with enemies first
             bool hitTarget = checkProjectileEnemyCollision(projectiles[i]);
             if (projectiles[i].owner == 0 &&
@@ -2856,6 +2878,7 @@ void Game::updateFlameParticle(int index, float deltaTime) {
             RemotePlayer& remote = remotePlayers[i];
             if (!remote.active || remote.isDead) continue;
             if (networkClient && remote.id == networkClient->getClientId()) continue;
+            if (remoteIdInVehicle(remote.id)) continue;
             const ProjectileSweepHit hit = sweepProjectileAgainstStanceBody(
                 prevPos, p.position, remote.position, remote.yaw, hitRadius,
                 remote.stance);
@@ -3060,6 +3083,10 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     if (networkClient && networkClient->isConnected() && !localBlast) {
         return;
     }
+
+    // Explosions also strike nearby vehicles (the local player's own vehicle
+    // is handled through applyPlayerDamage below so it is not hit twice).
+    applyExplosionToVehicles(position, explosionRadius_, blastDamage, blastAmmo);
 
     // Damage the local player if the blast reaches the body. No falloff: a hit
     // always deals the same explosion damage (only the hit zone is ignored,
@@ -4180,6 +4207,11 @@ bool Game::checkProjectileEnemyCollision(Projectile& projectile) {
     if (projectileWallBetween(projectile, from, best.point)) {
         return false;
     }
+    // Local explosive shell: leave it active so updateProjectiles() detonates
+    // it at the impact point for splash damage (same as a wall/vehicle hit).
+    if (projectile.type == 5 && projectile.owner == 0) {
+        return true;
+    }
 
     const humanoid::HitZone zone =
         humanoid::hitZone(best.point, enemyFeet, target.yaw);
@@ -4329,10 +4361,23 @@ bool Game::checkProjectilePlayerBody(Projectile& projectile) {
 
 void Game::damagePlayer(float damage, ammo::Type ammoType,
                         const glm::vec3* sourcePos, const glm::vec3* hitPoint,
-                        bool melee, bool shieldBlockable) {
+                        bool melee, bool shieldBlockable, int projectileType) {
     if (isDead || spawnProtectionTimer_ > 0.0f) return; // Dead or spawn-protected
     if (opInfiniteHealth_) {
         playerHealth = playerMaxHealth;
+        return;
+    }
+    if (activeVehicle_ >= 0 && activeVehicle_ < vehicleCount_ &&
+        vehiclesAvailable() && !melee) {
+        const vehicles::Vehicle& v = vehicleList_[activeVehicle_];
+        const glm::vec3 source = sourcePos ? *sourcePos
+                                           : v.position + vehicles::forwardDir(v.yaw) * 10.0f;
+        const glm::vec3 impact = hitPoint ? *hitPoint
+                                          : vehicleImpactPointFromSource(activeVehicle_, source);
+        glm::vec3 dir = impact - source;
+        if (glm::length(dir) < 1e-4f) dir = glm::vec3(0.0f, 0.0f, -1.0f);
+        applyVehicleDamage(activeVehicle_, damage, ammoType, source, impact,
+                           glm::normalize(dir), false, projectileType);
         return;
     }
     if (shieldBlockable) {
@@ -4386,6 +4431,7 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
         RemotePlayer& remote = remotePlayers[i];
         if (!remote.active || remote.isDead) continue;
         if (networkClient && remote.id == networkClient->getClientId()) continue; // never shoot ourselves
+        if (remoteIdInVehicle(remote.id)) continue; // vehicle collision handles occupants
 
         // Remote positions travel as feet positions. The box follows the
         // remote player's stance (standing / crouching / prone) and facing.
@@ -4424,6 +4470,10 @@ bool Game::checkProjectileRemoteCollision(Projectile& projectile) {
 
     if (projectileWallBetween(projectile, from, best.point)) {
         return false;
+    }
+    if (projectile.type == 5 && projectile.owner == 0) {
+        // Explosive shell: detonate in updateProjectiles() for splash damage.
+        return true;
     }
 
     // Hit zone: head 2x, torso 1x, arms/legs/feet 0.5x. The multiplier is
@@ -4496,6 +4546,7 @@ void Game::checkExplosionRemoteCollision(const glm::vec3& position, float radius
         RemotePlayer& remote = remotePlayers[i];
         if (!remote.active || remote.isDead) continue;
         if (remote.id == networkClient->getClientId()) continue;
+        if (remoteIdInVehicle(remote.id)) continue;
 
         // Blasts are measured to the body box (feet position, any height
         // within the stance), so a grenade at the enemy's feet always connects
@@ -4661,6 +4712,8 @@ void Game::renderRemotePlayers() {
         // Dead players are rendered too: their body collapses and stays on
         // the ground until the server respawns them next round.
         if (!remote.active) continue;
+        // A remote player manning a vehicle is represented by that vehicle.
+        if (remoteIdInVehicle(remote.id)) continue;
 
         // Smooth out the network rate: converge on the latest position. The
         // height follows exactly (a body never slides vertically between the
@@ -5224,18 +5277,26 @@ void Game::updateLocalBots(float deltaTime) {
     if (!localBots_) return;
 
     const bool playerAlive = !isDead && !spectatorMode && gameState == PLAYING;
+    const bool playerArmored = activeVehicle_ >= 0 && activeVehicle_ < vehicleCount_ &&
+                               vehiclesAvailable() && !vehicleList_[activeVehicle_].destroyed;
     localBots_->update(
-        deltaTime, playerPos, playerTeam & 1, playerAlive,
+        deltaTime, playerPos, playerTeam & 1, playerAlive, playerArmored,
         [this](float damage, const glm::vec3& source, uint8_t projectileType) {
-            ammo::Type ammoType = ammo::FMJ;
-            if (projectileType == 4) ammoType = ammo::FMJ;   // sniper
-            damagePlayer(damage, ammoType, &source, nullptr, false);
+            // Anti-armour riflemen fire AP rifle rounds (projectile type 4)
+            // when the player is in a vehicle; ordinary pistol/shotgun FMJ
+            // rounds cannot penetrate vehicle armour.
+            const ammo::Type ammoType =
+                (projectileType == 4) ? ammo::AP : ammo::FMJ;
+            damagePlayer(damage, ammoType, &source, nullptr, false, true,
+                         static_cast<int>(projectileType));
         },
         [this](const glm::vec3& origin, const glm::vec3& velocity, uint8_t type) {
             // Visible tracer round. Damage is already applied by the bot AI,
             // but the round still travels from the muzzle, collides with the
             // player/map and stops there (see updateProjectiles).
-            createProjectile(origin, velocity, 1.2f, 1u, static_cast<int>(type));
+            const ammo::Type visAmmo = (type == 4) ? ammo::AP : ammo::FMJ;
+            createProjectile(origin, velocity, 1.2f, 1u, static_cast<int>(type),
+                             visAmmo);
         });
 
     // Copy bodies into the existing remote-player slots so rendering,

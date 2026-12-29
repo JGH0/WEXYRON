@@ -69,3 +69,32 @@ original author attribution in its glTF `asset.extras`.
   https://sketchfab.com/3d-models/abandoned-metro-station-backrooms-subway-e2967505d53e4fd8b6c8c4b2dd8a0dc3
   — CC BY 4.0 — split into `assets/models/props/subway/*.glb` and composed
   into `assets/maps/subway.map`.
+- **F-series light vehicles (V1)** — author **EddyNL** —
+  https://sketchfab.com/EddyNL —
+  https://sketchfab.com/3d-models/f-series-light-vehicles-v1-acc5ab0ec0a946faba7d9cd364302f4e
+  — CC BY 4.0 — split into the three drivable free-play variants
+  `assets/models/vehicles/f_ic.glb`, `f_uc.glb` and `f_at.glb`.
+- **SISU GTP 4x4 Armored Vehicle** — author **tamminen** —
+  https://sketchfab.com/tamminen —
+  https://sketchfab.com/3d-models/sisu-gtp-4x4-armored-vehicle-ed875358ba4d458d9761ada7821497b7
+  — CC BY 4.0 — used as `assets/models/vehicles/sisu_gtp.glb`.
+- **Centauro 2 (P) tank destroyer** — author **Jeyhun1985** —
+  https://sketchfab.com/Jeyhun1985 —
+  https://sketchfab.com/3d-models/centauro-2-p-tank-destroyer-857b84ed2efa4287a17f7fac0c83722f
+  — CC BY 4.0 — used as `assets/models/vehicles/centauro_2.glb`; the
+  tank-style cockpit interior `assets/models/vehicles/centauro_interior.glb`
+  was created for WEXYRON.
+- **Vespa 150 TAP** — author **JackofSpades261** —
+  https://sketchfab.com/JackofSpades261 —
+  https://sketchfab.com/3d-models/vespa-150-tap-fbff6299bcbc4406b1f24a0e6215824a
+  — CC BY 4.0 — used as `assets/models/vehicles/vespa_150_tap.glb`; the
+  scooter, wheels and mounted M20 rifle were split into pivot-able nodes for
+  WEXYRON.
+- **Low_poly City v2** — author **Riyan Afridi** —
+  https://sketchfab.com/Riyan.Afridi —
+  https://sketchfab.com/3d-models/low-poly-city-v2-9c06dab22dfa4292b5d6390a5148dda4
+  — CC BY 4.0 — used as `assets/models/props/urban_city/urban_city.glb` and
+  composed into `assets/maps/urban_city.map`. The model was scaled to game
+  scale, its stacked road/sidewalk layers were flattened to a near-level
+  ground plane, and its texture was taken from the higher-resolution
+  `low_poly_city_v2.1.glb` variant.

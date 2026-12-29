@@ -436,6 +436,7 @@ def process_pack(path, category, specs, attribution):
                                 cutout_alpha=(category == "forest"))
         entries.append({
             "id": spec["id"], "category": category,
+            "scale": spec.get("scale", spec["scale_default"]),
             "file": category + "/" + spec["id"] + ".glb",
             "placeable": spec.get("placeable", True),
             "solid": spec.get("solid", True),
@@ -495,7 +496,179 @@ def fill_collision(entries):
             e["collision"] = (float(cw), float(ch), float(cd))
 
 
-def collision_shell(pid, w, h, d):
+URBAN_CITY_SCALE = 15.0
+
+
+def flatten_urban_ground(prims):
+    """Collapse the miniature's stacked ground layers to one near-flat plane.
+
+    The source city is a tabletop-scale model whose road/sidewalk layers sit
+    only a few centimetres apart in source units.  Scaled up for gameplay
+    those offsets become metre-high platforms, so compress everything below
+    the building base line (y=0.05) into a few centimetres above the ground
+    plane while leaving upper building geometry untouched.
+    """
+    for p in prims:
+        pos = p["pos"].copy()
+        low = pos[:, 1] < 0.09
+        pos[low, 1] = 0.05 + (pos[low, 1] - 0.05) * 0.1
+        p["pos"] = pos
+
+
+def urban_collision_boxes(prims, scale):
+    """Build collision boxes from the city mesh footprint at body height.
+
+    Horizontal slices through the walls/fences are flood-filled from the map
+    border: enclosed interiors (houses) become solid footprints while thin
+    garden walls remain thin obstacles and open yards/streets stay walkable.
+    The footprint is decomposed into rectangles and each box gets the local
+    roof/wall top height.
+    """
+    from PIL import Image, ImageDraw
+
+    positions = np.concatenate([p["pos"] for p in prims]).astype(np.float64)
+    tris_list = []
+    offset = 0
+    for p in prims:
+        idx = p["indices"].reshape(-1, 3).astype(np.int64) + offset
+        tris_list.append(idx)
+        offset += len(p["pos"])
+    tris = np.concatenate(tris_list)
+
+    src_lo = positions.min(axis=0)
+    src_hi = positions.max(axis=0)
+    src_cx = (src_lo[0] + src_hi[0]) * 0.5
+    src_cz = (src_lo[2] + src_hi[2]) * 0.5
+    src_y0 = src_lo[1]
+
+    res = 0.01
+    width_px = int(math.ceil((src_hi[0] - src_lo[0]) / res)) + 2
+    height_px = int(math.ceil((src_hi[2] - src_lo[2]) / res)) + 2
+    slice_y = 0.09
+
+    walls_img = Image.new("L", (width_px, height_px), 0)
+    draw_walls = ImageDraw.Draw(walls_img)
+    for tri in tris:
+        v = positions[tri]
+        ymin, ymax = float(v[:, 1].min()), float(v[:, 1].max())
+        if not (ymin <= slice_y <= ymax) or ymax - ymin < 1e-5:
+            continue
+        pts = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            ya, yb = v[a, 1], v[b, 1]
+            if (ya - slice_y) * (yb - slice_y) < 0 or abs(ya - slice_y) < 1e-9 or abs(yb - slice_y) < 1e-9:
+                den = yb - ya
+                if abs(den) < 1e-9:
+                    continue
+                t = (slice_y - ya) / den
+                pts.append((v[a, 0] + t * (v[b, 0] - v[a, 0]),
+                            v[a, 2] + t * (v[b, 2] - v[a, 2])))
+        unique = []
+        for p in pts:
+            if not any(abs(p[0] - q[0]) < 1e-6 and abs(p[1] - q[1]) < 1e-6 for q in unique):
+                unique.append(p)
+        if len(unique) >= 2:
+            a, b = unique[0], unique[1]
+            draw_walls.line([
+                ((a[0] - src_lo[0]) / res + 1, (a[1] - src_lo[2]) / res + 1),
+                ((b[0] - src_lo[0]) / res + 1, (b[1] - src_lo[2]) / res + 1)
+            ], fill=1, width=1)
+
+    # Flood the outside from the border; everything else is enclosed footprint.
+    ImageDraw.floodfill(walls_img, (0, 0), 2)
+    wall_pixels = np.array(walls_img, dtype=np.uint8)
+    footprint = wall_pixels != 2
+
+    # Height map: top surface over the footprint, drawn lowest to highest.
+    height_img = Image.new("F", (width_px, height_px), 0.0)
+    draw_height = ImageDraw.Draw(height_img)
+    tri_order = []
+    for tri in tris:
+        ymax = float(positions[tri, 1].max())
+        if ymax > 0.055:
+            tri_order.append((ymax, tri))
+    tri_order.sort(key=lambda item: item[0])
+    for ymax, tri in tri_order:
+        v = positions[tri]
+        poly = [((q[0] - src_lo[0]) / res + 1, (q[2] - src_lo[2]) / res + 1) for q in v]
+        area = abs((poly[1][0] - poly[0][0]) * (poly[2][1] - poly[0][1]) -
+                   (poly[2][0] - poly[0][0]) * (poly[1][1] - poly[0][1]))
+        if area > 0.5:
+            draw_height.polygon(poly, fill=ymax)
+        else:
+            draw_height.line([poly[0], poly[1], poly[2], poly[0]], fill=ymax, width=2)
+    heights = np.array(height_img, dtype=np.float32)
+
+    # Majority-free cell occupancy keeps thin garden walls, then greedy merge.
+    cell = 0.05
+    nx = int(math.ceil((src_hi[0] - src_lo[0]) / cell))
+    nz = int(math.ceil((src_hi[2] - src_lo[2]) / cell))
+    mask = np.zeros((nz, nx), dtype=bool)
+    for iz in range(nz):
+        pz0 = int(math.floor(iz * cell / res)) + 1
+        pz1 = int(math.ceil((iz + 1) * cell / res))
+        row = footprint[pz0:pz1 + 1]
+        for ix in range(nx):
+            px0 = int(math.floor(ix * cell / res)) + 1
+            px1 = int(math.ceil((ix + 1) * cell / res))
+            if row[:, px0:px1 + 1].any():
+                mask[iz, ix] = True
+
+    active = {}
+    rects = []
+    for y in range(nz):
+        runs = []
+        x = 0
+        while x < nx:
+            if mask[y, x]:
+                x0 = x
+                while x < nx and mask[y, x]:
+                    x += 1
+                runs.append((x0, x))
+            else:
+                x += 1
+        new_active = {}
+        for run in runs:
+            if run in active:
+                y0, h = active.pop(run)
+                new_active[run] = (y0, h + 1)
+            else:
+                new_active[run] = (y, 1)
+        for run, (y0, h) in active.items():
+            rects.append((run[0], y0, run[1], y0 + h))
+        active = new_active
+    for run, (y0, h) in active.items():
+        rects.append((run[0], y0, run[1], y0 + h))
+
+    raw = []
+    for ix0, iz0, ix1, iz1 in rects:
+        px0 = int(math.floor(ix0 * cell / res)) + 1
+        px1 = int(math.ceil(ix1 * cell / res))
+        pz0 = int(math.floor(iz0 * cell / res)) + 1
+        pz1 = int(math.ceil(iz1 * cell / res))
+        sub = footprint[pz0:pz1 + 1, px0:px1 + 1]
+        zs, xs = np.nonzero(sub)
+        if len(xs) == 0:
+            continue
+        xmin = src_lo[0] + (px0 + xs.min() - 1) * res
+        xmax = src_lo[0] + (px0 + xs.max()) * res
+        zmin = src_lo[2] + (pz0 + zs.min() - 1) * res
+        zmax = src_lo[2] + (pz0 + zs.max()) * res
+        hmax = float(heights[pz0:pz1 + 1, px0:px1 + 1].max())
+        if hmax < src_lo[1] + 0.05:
+            hmax = float(src_hi[1])
+        width = (xmax - xmin) * scale
+        depth = (zmax - zmin) * scale
+        top = (hmax - src_y0) * scale
+        if width <= 0.05 or depth <= 0.05 or top <= 0.05:
+            continue
+        cx = ((xmin + xmax) * 0.5 - src_cx) * scale
+        cz = ((zmin + zmax) * 0.5 - src_cz) * scale
+        raw.append(((cx, top * 0.5, cz), (width, top, depth)))
+    raw.sort(key=lambda item: (round(item[0][2], 3), round(item[0][0], 3)))
+    return raw
+
+def collision_shell(pid, w, h, d, scale=1.0):
     """Explicit wall/floor/roof collision boxes for enterable structures."""
     boxes = []
     if pid == "barn":
@@ -568,6 +741,8 @@ def main():
                   "https://sketchfab.com/3d-models/stylised-rocks-asset-pack-d17f102674e84593831f80bc4a451d4d")
     subway_attr = ("Abandoned Metro Station - Backrooms Subway by syedabbas0815, "
                    "CC BY 4.0, https://sketchfab.com/3d-models/abandoned-metro-station-backrooms-subway-e2967505d53e4fd8b6c8c4b2dd8a0dc3")
+    urban_attr = ("Low_poly City v2 by Riyan Afridi, CC BY 4.0, "
+                  "https://sketchfab.com/3d-models/low-poly-city-v2-9c06dab22dfa4292b5d6390a5148dda4")
 
     print("[barn]")
     entries = process_pack(
@@ -687,12 +862,36 @@ def main():
         w, h, d, _ = build_prop(subway_doc, subway_bin, prims, 1.0, dest, subway_attr)
         subway_entries.append({
             "id": sid, "category": "subway", "file": "subway/" + sid + ".glb",
+            "scale": 1.0,
             "placeable": False, "solid": solid,
             "collision": (w, h, d), "model_size": (w, h, d),
             "source_names": names, "dest": dest,
         })
         print("  %-32s %6.2f x %6.2f x %6.2f m  (%d prims)" % (sid, w, h, d, len(prims)))
     all_entries += subway_entries
+
+    print("[urban_city]")
+    urban_doc, urban_bin = load_glb(
+        os.path.join(TMP, "urban_city", "low_poly_city_v2.1.glb"))
+    urban_globals = global_matrices(urban_doc)
+    urban_prims = collect_item(urban_doc, urban_bin, [0], urban_globals)
+    flatten_urban_ground(urban_prims)
+    urban_dest = os.path.join(OUT_ROOT, "urban_city", "urban_city.glb")
+    w, h, d, _ = build_prop(urban_doc, urban_bin, urban_prims,
+                            URBAN_CITY_SCALE, urban_dest, urban_attr)
+    urban_boxes = urban_collision_boxes(urban_prims, URBAN_CITY_SCALE)
+    urban_entries = [{
+        "id": "urban_city", "category": "urban_city",
+        "file": "urban_city/urban_city.glb",
+        "scale": URBAN_CITY_SCALE,
+        "placeable": True, "solid": True,
+        "collision": (w, h, d), "model_size": (w, h, d),
+        "boxes": urban_boxes,
+        "source_names": ["city_merged"], "dest": urban_dest,
+    }]
+    print("  %-32s %6.2f x %6.2f x %6.2f m  (%d prims)" % (
+        "urban_city", w, h, d, len(urban_prims)))
+    all_entries += urban_entries
 
     # Write the catalog.  Collision size is local width/height/depth with the
     # box resting on the prop origin; optional box lines replace it with an
@@ -703,7 +902,8 @@ def main():
         for e in all_entries:
             cw, ch, cd = e["collision"]
             mw, mh, md = e["model_size"]
-            e["boxes"] = collision_shell(e["id"], mw, mh, md)
+            if "boxes" not in e:
+                e["boxes"] = collision_shell(e["id"], mw, mh, md, e.get("scale", 1.0))
             f.write("%s %s %s %d %d %.4f %.4f %.4f %.4f %.4f %.4f %s %s\n" % (
                 e["id"], e["file"], e["category"],
                 1 if e["placeable"] else 0, 1 if e["solid"] else 0,

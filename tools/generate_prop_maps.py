@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the barn_in_the_woods and subway maps from the prop catalog.
+"""Generate the barn_in_the_woods, subway and urban_city maps from the prop catalog.
 
 Run after tools/extract_props.py (and optionally tools/decimate_props.py):
     python3 tools/generate_prop_maps.py
@@ -243,10 +243,63 @@ def write_subway_map(props):
     print("wrote", path)
 
 
+def write_urban_city_map(props):
+    lines = []
+    lines.append("# Urban City - low-poly downtown street grid")
+    lines.append("name urban_city")
+    lines.append("dimensions 270.0 18.0 270.0")
+    lines.append("")
+    lines.append("# Asphalt ground slab and perimeter walls")
+    lines.append("block 0.0 -0.75 0.0 270.0 1.5 270.0 1 1 1 0.18 0.19 0.21")
+    lines.append("block 0.0 6.0 134.25 270.0 12.0 1.5 1 1 1 0.22 0.24 0.27")
+    lines.append("block 0.0 6.0 -134.25 270.0 12.0 1.5 1 1 1 0.22 0.24 0.27")
+    lines.append("block 134.25 6.0 0.0 1.5 12.0 270.0 1 1 1 0.22 0.24 0.27")
+    lines.append("block -134.25 6.0 0.0 1.5 12.0 270.0 1 1 1 0.22 0.24 0.27")
+    lines.append("")
+    lines.append("# Low_poly City v2 - 4x4 grid of city blocks with walkable streets")
+    add_prop(lines, props, "urban_city", 0.0, 0.02, 0.0, 0.0)
+    lines.append("")
+    lines.append("# Free-play vehicles (F-series can be upgraded with F)")
+    lines.append("vehicle f_ic -5.25 0.02 55.0 90.0")
+    lines.append("vehicle sisu_gtp -50.25 0.02 55.0 90.0")
+    lines.append("vehicle centauro_2 39.75 0.02 55.0 90.0")
+    lines.append("vehicle vespa_150_tap -5.25 0.02 70.0 90.0")
+    lines.append("")
+    lines.append("# Deathmatch spawns at street intersections and outer roads")
+    for x, z, yaw in [
+        (-5.25, -5.25, 45.0),
+        (-50.25, 39.0, 90.0),
+        (39.75, -49.5, 180.0),
+        (-50.25, -49.5, 45.0),
+        (39.75, -5.25, 90.0),
+        (-95.0, -5.25, 0.0),
+        (95.0, -5.25, 180.0),
+        (-5.25, -95.0, 90.0),
+        (-5.25, 88.0, 270.0),
+        (-5.25, 39.0, 90.0),
+    ]:
+        lines.append("spawn %.2f 0.05 %.2f %.1f 0.0" % (x, z, yaw))
+    lines.append("")
+    lines.append("# Team spawns on the outer roads at opposite ends of the city")
+    for z in (-9.0, -7.0, -5.0, -3.0):
+        lines.append("team_spawn -95.0 0.05 %.2f 0 0.0 0.0" % z)
+    for z in (-9.0, -7.0, -5.0, -3.0):
+        lines.append("team_spawn 95.0 0.05 %.2f 1 180.0 0.0" % z)
+    lines.append("")
+    lines.append("# Bomb sites at diagonal street intersections")
+    lines.append("bomb_site 39.75 0.03 39.0 A")
+    lines.append("bomb_site -50.25 0.03 -49.5 B")
+    lines.append("cover 0.0 33.0 123.0 -90.0 -16.0")
+    path = os.path.join(MAPS, "urban_city.map")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("wrote", path)
+
 def main():
     props = load_catalog()
     write_barn_map(props)
     write_subway_map(props)
+    write_urban_city_map(props)
 
 
 if __name__ == "__main__":

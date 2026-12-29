@@ -15,6 +15,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include <unordered_map>
+#include <map>
 #include <filesystem>
 #include <chrono>
 #include <cstring>
@@ -42,6 +43,7 @@
 #include "../game/roles.hpp"
 #include "../game/weapon_defs.hpp"
 #include "../game/undead.hpp"
+#include "../game/vehicle.hpp"
 #include "engine/audio_manager.hpp"
 
 class LocalBotHost;
@@ -209,6 +211,41 @@ public:
     void debugSetMatchFormatForTest(int format) {
         matchFormat_ = static_cast<MatchFormat>(format);
     }
+    int debugVehicleCount() const;
+    float debugVehicleModuleHealth(int vehicle, int module) const;
+    float debugVehicleCrewHealth(int vehicle) const;
+    void debugDamageVehicleForTest(int vehicle, float damage, ammo::Type ammo, int side);
+    int debugVehicleType(int vehicle) const;
+    int debugVehicleAmmoIndex(int vehicle) const;
+    float debugVehicleTurretYaw(int vehicle) const;
+    glm::vec3 debugVehiclePosition(int vehicle) const;
+    float debugVehicleYaw(int vehicle) const;
+    int debugActiveVehicleSeat() const { return vehicleSeat_; }
+    int debugActiveVehicleIndex() const;
+    bool debugFireVehicleWeaponForTest();
+    bool debugLastProjectileForTest(glm::vec3& position, glm::vec3& velocity,
+                                    int& type, int& ammoType) const;
+    bool debugVehicleGunSightActiveForTest() const { return vehicleGunSightActive(); }
+    bool debugVehicleCurrentSeatCanAimForTest() const {
+        return vehicleCurrentSeatCanAim();
+    }
+    bool debugVehicleCupolaOpen(int vehicle) const;
+    float debugVehicleCommanderMgYaw(int vehicle) const;
+    glm::vec3 debugVehicleCommanderMgMuzzle(int vehicle) const;
+    int debugVehicleSeatCount(int vehicle) const;
+    float debugVehicleSpeed(int vehicle) const;
+    float debugVehicleRecoilKick(int vehicle) const;
+    bool debugVehicleRifleAttached(int vehicle) const;
+    bool debugVehicleHasRemoteOccupant(int vehicle) const;
+    bool debugRemoteIdInVehicle(uint32_t id) const;
+    int debugActiveDeployedRifle() const { return activeDeployedRifle_; }
+    int debugDeployedRifleCount() const;
+    glm::vec3 debugDeployedRiflePosition(int index) const;
+    bool debugFireDeployedRifleForTest();
+    bool debugDeployRifleFromVehicleForTest(int vehicle);
+    bool debugFireCommanderMgForTest();
+    bool debugFirePassengerWeaponForTest();
+    void debugSetWeaponScrollForTest(int dir) { pendingWeaponScroll_ = dir; }
     int debugTeamAScore() const { return teamAScore_; }
     int debugTeamBScore() const { return teamBScore_; }
     bool debugMatchOver() const { return matchOver_; }
@@ -2165,6 +2202,34 @@ private:
     GltfInstance undeadModelAnims_[MAX_ENEMIES];
     int undeadModelAnimKind_[MAX_ENEMIES] = {};
     GltfInstance bombModelAnim_;
+    // Free-play vehicles (models are shared; each placed vehicle has an instance).
+    std::unique_ptr<GltfModel> vehicleModels_[vehicles::TYPE_COUNT];
+    GltfInstance vehicleInstances_[vehicles::kMaxActive];
+    std::unique_ptr<GltfModel> centauroInteriorModel_;
+    GltfInstance centauroInteriorInstance_;
+    vehicles::Vehicle vehicleList_[vehicles::kMaxActive];
+    int vehicleCount_ = 0;
+    int activeVehicle_ = -1;       ///< index of the vehicle the local player is in
+    int vehicleSeat_ = 0;          ///< seat index (driver, gunner, commander, passengers)
+    bool vehicleInteractPressed_ = false;
+    bool vehicleSeatPressed_ = false;
+    bool vehicleUpgradePressed_ = false;
+    bool vehicleCupolaPressed_ = false;
+    float vehicleThrottleInput_ = 0.0f;
+    float vehicleSteerInput_ = 0.0f;
+    float vehicleDriverLookYaw_ = 0.0f;
+    float vehicleDriverLookPitch_ = 0.0f;
+    float vehicleAuxLookYaw_ = 0.0f;   ///< commander/passenger look relative to hull
+    float vehicleAuxLookPitch_ = 0.0f;
+    float vehicleCamYawPrev_ = 0.0f;
+    float vehicleCamPitchPrev_ = 0.0f;
+    bool vehicleAmmoKeyHeld_[4] = {false, false, false, false};
+    bool vehicleWeaponSlotHeld_[5] = {false, false, false, false, false};
+    bool vehiclePassengerFireHeld_ = false;
+    bool vehiclePassengerReloadHeld_ = false;
+    bool vehicleCommanderFireHeld_ = false;
+    std::string vehicleToast_;
+    float vehicleToastTimer_ = 0.0f;
     PropLibrary propLibrary_;
     GltfInstance weaponModelAnims_[weapon_defs::kWeaponCount];
     /// Model-space bounds, used to fit each weapon into a buy-menu tile.
@@ -2180,6 +2245,95 @@ private:
     int bombBlinkClip_ = -1;
     /// Load assets/models/*.glb and bind the per-actor animation instances.
     void initModels();
+
+    // ── Free-play vehicles ────────────────────────────────────────────────
+    void initVehicleModels();
+    void resetVehiclesForMap();
+    void clearVehicleOccupancy();
+    bool vehiclesAvailable() const;
+    int nearestVehicleIndex(float maxDistance = 2.6f) const;
+    bool enterVehicle(int index, int seat = 0);
+    void exitVehicle();
+    void switchVehicleSeat();
+    void upgradeNearbyVehicle();
+    bool processVehicleInput(float deltaTime);
+    void updatePlayerVehicle(float deltaTime);
+    void applyVehicleRunOver(const vehicles::Vehicle& v,
+                             const vehicles::Spec& sp);
+    void renderVehicles();
+    void renderVehicleHUD();
+    bool fireVehicleWeapon();
+    bool fireCommanderMg();
+    bool firePassengerWeapon();
+    void cyclePassengerWeapon(int direction);
+    void ensurePassengerWeaponAllowed();
+    bool vehicleCurrentSeatCanAim() const;
+    vehicles::SeatRole currentVehicleSeatRole() const;
+    glm::vec3 computeVehicleAimPoint(const glm::vec3& origin,
+                                     const glm::vec3& forward,
+                                     float maxDistance) const;
+    glm::vec3 rotateAroundTurret(const vehicles::Spec& spec, float turretYaw,
+                                 const glm::vec3& point) const;
+    glm::vec3 commanderMgMuzzleWorld(const vehicles::Vehicle& v,
+                                     const vehicles::Spec& spec) const;
+    bool vehiclePlacementBlocked(const glm::vec3& pos, float yaw,
+                                 const vehicles::Spec& spec) const;
+    bool vehicleGunSightActive() const;
+    void renderVehicleGunSight();
+    bool spawnVehicle(vehicles::Type type, const glm::vec3& position, float yaw);
+    bool despawnVehicleByName(const std::string& name);
+    // Detachable stationary M20 rifle (Vespa 150 TAP)
+    struct DeployedRifle {
+        bool active = false;
+        glm::vec3 groundPos{0.0f};
+        float yaw = 0.0f;
+        float pitch = 0.0f;
+        float cooldown = 0.0f;
+        int ammoIndex = 0;
+        float recoilKick = 0.0f;
+        float recoilYawDir = 0.0f;
+    };
+    static constexpr int kMaxDeployedRifles = 8;
+    static constexpr float kM20MountHeight = 0.95f;
+    DeployedRifle deployedRifles_[kMaxDeployedRifles];
+    int activeDeployedRifle_ = -1;
+    float deployedAimYaw_ = 0.0f;
+    float deployedAimPitch_ = 0.0f;
+    float deployedPrevCamYaw_ = 0.0f;
+    float deployedPrevCamPitch_ = 0.0f;
+    std::unique_ptr<GltfModel> m20RifleModel_;
+    GltfInstance deployedRifleInstances_[kMaxDeployedRifles];
+    int nearestDeployedRifle(float maxDistance) const;
+    bool deployRifleFromVehicle(int vehicleIndex);
+    bool enterDeployedRifle(int index);
+    void exitDeployedRifle();
+    bool processDeployedRifleInput(float deltaTime);
+    void updateDeployedRifle(float deltaTime);
+    bool fireDeployedRifle();
+    void renderDeployedRifles();
+    // Multiplayer vehicle sync
+    void sendLocalNetworkVehicleState();
+    void applyRemoteVehicleState(const VehicleStatePacket& packet);
+    void applyRemoteVehicleDamage(const VehicleDamagePacket& packet);
+    void flushPendingRemoteVehicleStates();
+    std::map<int, VehicleStatePacket> pendingRemoteVehicleStates_;
+    bool vehicleHasRemoteOccupant(const vehicles::Vehicle& v) const;
+    bool remoteIdInVehicle(uint32_t id) const;
+    int lastSentNetworkVehicle_ = -1;
+    bool suppressVehicleDamageBroadcast_ = false;
+    bool checkProjectileVehicleCollision(Projectile& projectile);
+    void applyVehicleDamage(int index, float damage, ammo::Type ammoType,
+                            const glm::vec3& sourcePos,
+                            const glm::vec3& hitPoint,
+                            const glm::vec3& impactDir,
+                            bool explosion, int projectileType = -1);
+    void damageVehicleModule(int index, int module, float amount);
+    void destroyVehicle(int index);
+    void applyExplosionToVehicles(const glm::vec3& position, float radius,
+                                  float damage, ammo::Type ammoType);
+    void updateVehicleModules(float deltaTime);
+    glm::vec3 vehicleImpactPointFromSource(int index,
+                                           const glm::vec3& sourcePos) const;
     /// Select and blend the player's idle/walk/shoot/death clips.
     void posePlayerInstance(GltfInstance& instance, const humanoid::Anim& anim,
                             uint8_t stance = 0);
@@ -2251,6 +2405,8 @@ private:
     void bodyBounds(const glm::vec3& feet, glm::vec3& mn, glm::vec3& mx) const;
     /// True when the body standing at `feet` overlaps solid geometry.
     bool bodyBlockedAt(const glm::vec3& feet) const;
+    /// True when an axis-aligned body box overlaps any active vehicle hull.
+    bool bodyBoxOverlapsVehicle(const glm::vec3& mn, const glm::vec3& mx) const;
     /// Nudge a body horizontally out of a small wall/side overlap. Keeps the
     /// current height and returns false when no nearby horizontal spot clears.
     bool resolveBodyPenetration(glm::vec3& feet) const;
@@ -3046,7 +3202,8 @@ private:
     void damagePlayer(float damage, ammo::Type ammoType = ammo::FMJ,
                       const glm::vec3* sourcePos = nullptr,
                       const glm::vec3* hitPoint = nullptr,
-                      bool melee = false, bool shieldBlockable = true);
+                      bool melee = false, bool shieldBlockable = true,
+                      int projectileType = -1);
     
     /**
      * @brief Render flashbang effect

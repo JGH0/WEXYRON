@@ -636,6 +636,30 @@ void NetworkClient::sendUndeadAction(uint8_t slot, float damage) {
     sendPacket(&packet, sizeof(packet));
 }
 
+void NetworkClient::sendVehicleState(const VehicleStatePacket& packetIn) {
+    if (!connected) return;
+    VehicleStatePacket packet = packetIn;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_VEHICLE_STATE;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
+void NetworkClient::sendVehicleDamage(const VehicleDamagePacket& damageIn) {
+    if (!connected) return;
+    VehicleDamagePacket packet = damageIn;
+    packet.header.magic = PACKET_MAGIC;
+    packet.header.type = PACKET_VEHICLE_DAMAGE;
+    packet.header.sequence = sequence++;
+    packet.header.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    packet.header.clientId = clientId;
+    sendPacket(&packet, sizeof(packet));
+}
+
 void NetworkClient::update() {
     if ((!connected && !connecting) || socketFd == SOCKET_INVALID) return;
 
@@ -812,6 +836,18 @@ void NetworkClient::update() {
             case PACKET_UNDEAD_FX:
                 if (connected && received >= sizeof(UndeadFxPacket) && onUndeadFx) {
                     onUndeadFx(*(UndeadFxPacket*)buffer);
+                }
+                break;
+
+            case PACKET_VEHICLE_STATE:
+                if (connected && received >= sizeof(VehicleStatePacket) && onVehicleState) {
+                    onVehicleState(*(VehicleStatePacket*)buffer);
+                }
+                break;
+
+            case PACKET_VEHICLE_DAMAGE:
+                if (connected && received >= sizeof(VehicleDamagePacket) && onVehicleDamage) {
+                    onVehicleDamage(*(VehicleDamagePacket*)buffer);
                 }
                 break;
 
@@ -1156,6 +1192,9 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             join.spawnZ = player.position.z;
             join.team = player.team;
             broadcastToMap(player.mapName, &join, sizeof(join), newId);
+
+            // Late joiners get the latest synced vehicle snapshots for the map.
+            sendVehicleCacheToPlayer(newId);
             
             // Notify callback
             if (onPlayerConnect) {
@@ -1403,6 +1442,79 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             break;
         }
 
+        case PACKET_VEHICLE_STATE: {
+            if (size < sizeof(VehicleStatePacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            VehicleStatePacket state{};
+            std::memcpy(&state, data, sizeof(state));
+            state.header.magic = PACKET_MAGIC;
+            state.header.type = PACKET_VEHICLE_STATE;
+            state.header.clientId = sender->id;
+            if (state.vehicleIndex >= 32 || state.vehicleType >= 8) break;
+            const auto finite = [](float v) { return std::isfinite(v); };
+            if (!finite(state.posX) || !finite(state.posY) || !finite(state.posZ) ||
+                !finite(state.yaw) || !finite(state.speed) || !finite(state.steer) ||
+                !finite(state.wheelSpin) || !finite(state.turretYaw) ||
+                !finite(state.commanderMgYaw) || !finite(state.recoilKick) ||
+                !finite(state.recoilYawDir) || !finite(state.crewHealth) ||
+                !finite(state.fireTime) || !finite(state.ammoDetonationTimer)) {
+                break;
+            }
+            for (int i = 0; i < kNetVehicleModules; ++i) {
+                if (!finite(state.moduleHealth[i])) state.moduleHealth[i] = 0.0f;
+                state.moduleHealth[i] = std::clamp(state.moduleHealth[i], 0.0f, 1000.0f);
+            }
+            state.posX = std::clamp(state.posX, -2000.0f, 2000.0f);
+            state.posY = std::clamp(state.posY, -500.0f, 500.0f);
+            state.posZ = std::clamp(state.posZ, -2000.0f, 2000.0f);
+            state.yaw = std::clamp(state.yaw, -720.0f, 720.0f);
+            state.speed = std::clamp(state.speed, -100.0f, 200.0f);
+            state.crewHealth = std::clamp(state.crewHealth, 0.0f, 100.0f);
+            state.recoilKick = std::clamp(state.recoilKick, 0.0f, 1.0f);
+            if (state.flags & VEHICLE_NET_CONTROLLED) {
+                state.occupantId = sender->id;
+                state.seat = std::min<uint8_t>(state.seat, 4);
+            } else {
+                state.occupantId = 0;
+                state.seat = 255;
+            }
+            auto& cache = vehicleStateCache_[sender->mapName];
+            if (state.vehicleIndex >= cache.size()) {
+                const size_t oldSize = cache.size();
+                cache.resize(static_cast<size_t>(state.vehicleIndex) + 1);
+                for (size_t i = oldSize; i < cache.size(); ++i) {
+                    cache[i].vehicleType = 255; // placeholder: never sent
+                }
+            }
+            cache[state.vehicleIndex] = state;
+            broadcastToMap(sender->mapName, &state, sizeof(state), sender->id);
+            break;
+        }
+
+        case PACKET_VEHICLE_DAMAGE: {
+            if (size < sizeof(VehicleDamagePacket)) return;
+            ServerPlayer* sender = findPlayerByAddress(from);
+            if (!sender || !sender->active) break;
+            VehicleDamagePacket damage{};
+            std::memcpy(&damage, data, sizeof(damage));
+            damage.header.magic = PACKET_MAGIC;
+            damage.header.type = PACKET_VEHICLE_DAMAGE;
+            damage.header.clientId = sender->id;
+            if (damage.vehicleIndex >= 32) break;
+            if (!std::isfinite(damage.damage) || damage.damage <= 0.0f) break;
+            if (damage.ammoType >= ammo::COUNT) break;
+            if (damage.projectileType > 9) break;
+            if (!std::isfinite(damage.localHitX) || !std::isfinite(damage.localHitY) ||
+                !std::isfinite(damage.localHitZ) || !std::isfinite(damage.localDirX) ||
+                !std::isfinite(damage.localDirY) || !std::isfinite(damage.localDirZ)) {
+                break;
+            }
+            damage.damage = std::min(damage.damage, 5000.0f);
+            broadcastToMap(sender->mapName, &damage, sizeof(damage), sender->id);
+            break;
+        }
+
         case PACKET_MAP_CHANGE: {
             if (size < sizeof(MapChangePacket)) return;
 
@@ -1417,6 +1529,7 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
                 // server's periodic lobby broadcast clears the row for others.
                 players[id].inLobby = false;
                 players[id].lobbyReady = false;
+                releaseVehicleOccupant(oldMap, id);
 
                 // Update player's map. A new map is a new spawn: one second of
                 // protection so nobody is shot while the map is still coming up.
@@ -1453,6 +1566,7 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
 
                 // Broadcast updated player counts to all clients
                 broadcastMapPlayerCounts();
+                sendVehicleCacheToPlayer(id);
             }
             break;
         }
@@ -1726,6 +1840,7 @@ void NetworkServer::movePlayerToMap(uint32_t playerId, const std::string& mapNam
     player.velocity = glm::vec3(0.0f);
 
     if (oldMap == mapName) return;
+    releaseVehicleOccupant(oldMap, playerId);
 
     strncpy(player.mapName, mapName.c_str(), sizeof(player.mapName) - 1);
     player.mapName[sizeof(player.mapName) - 1] = '\0';
@@ -1756,6 +1871,35 @@ void NetworkServer::movePlayerToMap(uint32_t playerId, const std::string& mapNam
     broadcastToMap(mapName, &join, sizeof(join), playerId);
 
     broadcastMapPlayerCounts();
+    sendVehicleCacheToPlayer(playerId);
+}
+
+void NetworkServer::sendVehicleCacheToPlayer(uint32_t id) {
+    auto pit = players.find(id);
+    if (pit == players.end() || !pit->second.active || pit->second.isBot) return;
+    const std::string mapName(pit->second.mapName);
+    auto cit = vehicleStateCache_.find(mapName);
+    if (cit == vehicleStateCache_.end()) return;
+    for (const VehicleStatePacket& state : cit->second) {
+        if (state.vehicleType >= 8) continue;
+        sendPacket(&state, sizeof(state), pit->second.address);
+    }
+}
+
+void NetworkServer::releaseVehicleOccupant(const std::string& mapName,
+                                           uint32_t id) {
+    auto cit = vehicleStateCache_.find(mapName);
+    if (cit == vehicleStateCache_.end()) return;
+    for (VehicleStatePacket& state : cit->second) {
+        if (state.vehicleType >= 8) continue;
+        if ((state.flags & VEHICLE_NET_CONTROLLED) && state.occupantId == id) {
+            state.flags &= static_cast<uint8_t>(~VEHICLE_NET_CONTROLLED);
+            state.occupantId = 0;
+            state.seat = 255;
+            state.header.clientId = id;
+            broadcastToMap(mapName, &state, sizeof(state), id);
+        }
+    }
 }
 
 uint32_t NetworkServer::addBot(const std::string& mapName, uint8_t team,
@@ -1836,6 +1980,7 @@ void NetworkServer::removePlayer(uint32_t id) {
     auto it = players.find(id);
     if (it != players.end()) {
         std::string oldMap(it->second.mapName);
+        releaseVehicleOccupant(oldMap, id);
 
         // Notify players on the same map only
         PlayerLeavePacket leave;

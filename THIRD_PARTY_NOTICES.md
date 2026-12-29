@@ -313,6 +313,16 @@ collections and licensed under Creative Commons Attribution 4.0 International
   <https://sketchfab.com/3d-models/construction-school-eb4b7a91e0ad4106a2fe787ac74b0598>
 - **Abandoned Metro Station - Backrooms Subway** by **syedabbas0815** —
   <https://sketchfab.com/3d-models/abandoned-metro-station-backrooms-subway-e2967505d53e4fd8b6c8c4b2dd8a0dc3>
+- **Low_poly City v2** by **Riyan Afridi** —
+  <https://sketchfab.com/3d-models/low-poly-city-v2-9c06dab22dfa4292b5d6390a5148dda4>
+- **F-series light vehicles (V1)** by **EddyNL** —
+  <https://sketchfab.com/3d-models/f-series-light-vehicles-v1-acc5ab0ec0a946faba7d9cd364302f4e>
+- **SISU GTP 4x4 Armored Vehicle** by **tamminen** —
+  <https://sketchfab.com/3d-models/sisu-gtp-4x4-armored-vehicle-ed875358ba4d458d9761ada7821497b7>
+- **Centauro 2 (P) tank destroyer** by **Jeyhun1985** —
+  <https://sketchfab.com/3d-models/centauro-2-p-tank-destroyer-857b84ed2efa4287a17f7fac0c83722f>
+- **Vespa 150 TAP** by **JackofSpades261** —
+  <https://sketchfab.com/3d-models/vespa-150-tap-fbff6299bcbc4406b1f24a0e6215824a>
 
 Changes: collections split into individual models, normalised to bottom-centre
 metre units, unused texture channels removed, spec-gloss materials converted

@@ -68,8 +68,8 @@ public:
 
     /// Advance the AI. `playerFeet` is the local player's feet position.
     void update(float deltaTime, const glm::vec3& playerFeet, int playerTeam,
-                bool playerAlive, const PlayerDamageFn& damagePlayer,
-                const ShotFn& onShot);
+                bool playerAlive, bool playerArmored,
+                const PlayerDamageFn& damagePlayer, const ShotFn& onShot);
 
     /// Resolve a player hit against a bot. Returns true when a bot was hit.
     bool damageBot(uint32_t id, float damage, int playerTeam);
@@ -108,8 +108,8 @@ private:
     float accumulator_ = 0.0f;
 
     void tick(float deltaTime, const glm::vec3& playerFeet, int playerTeam,
-              bool playerAlive, const PlayerDamageFn& damagePlayer,
-              const ShotFn& onShot);
+              bool playerAlive, bool playerArmored,
+              const PlayerDamageFn& damagePlayer, const ShotFn& onShot);
     uint8_t spawnSide(uint8_t team) const;
     void respawnBot(Runtime& bot);
     Runtime* findBot(uint32_t id);

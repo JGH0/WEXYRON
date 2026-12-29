@@ -449,6 +449,14 @@ void Game::processGameInput(float deltaTime) {
         defuseProgress = 0.0f;
     }
 
+    // Free-play vehicles: entering/exiting, seat switching and driving input
+    // own the frame while seated so the normal on-foot weapon path is skipped.
+    if (processVehicleInput(deltaTime)) {
+        playerVelocity.x = 0.0f;
+        playerVelocity.z = 0.0f;
+        return;
+    }
+
     // Mouse wheel weapon switch (queued by scrollCallback). One notch per
     // frame; scrolling no longer changes the camera FOV.
     if (pendingWeaponScroll_ != 0) {

@@ -1073,111 +1073,116 @@ void Game::renderGameHUD() {
                                  hintY, 0.30f, kGreen);
     }
 
-    // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-    static const char* const kWeaponNames[16] = {"PISTOL", "SHOTGUN", "SNIPER",
-                                                 "GRENADE", "FLASHBANG", "KNIFE",
-                                                 "BATTLE AXE", "MACE", "LUNGE MINE",
-                                                 "PRO PISTOL", "RPG",
-                                                 "GATLING GUN", "AP MINE",
-                                                 "SMOKE", "FLAMETHROWER",
-                                                 "RIOT SHIELD"};
-    static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
-                                                "GRENADE 1", "GRENADE 2"};
-    const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0,
-                                       weapon_defs::kWeaponCount - 1);
+    // The on-foot weapon/ammo panel is irrelevant (and visually overlaps the
+    // scope lens) while the player is manning a vehicle.  The vehicle HUD
+    // already shows the selected gun round and seat controls.
+    if (activeVehicle_ < 0 && activeDeployedRifle_ < 0) {
+        // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
+        static const char* const kWeaponNames[16] = {"PISTOL", "SHOTGUN", "SNIPER",
+                                                     "GRENADE", "FLASHBANG", "KNIFE",
+                                                     "BATTLE AXE", "MACE", "LUNGE MINE",
+                                                     "PRO PISTOL", "RPG",
+                                                     "GATLING GUN", "AP MINE",
+                                                     "SMOKE", "FLAMETHROWER",
+                                                     "RIOT SHIELD"};
+        static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
+                                                    "GRENADE 1", "GRENADE 2"};
+        const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0,
+                                           weapon_defs::kWeaponCount - 1);
 
-    // Three rows of two slots (the fifth slot sits alone in the last row).
-    const float weaponW = 250.0f, weaponH = 152.0f;
-    const float weaponX = right - weaponW - 14.0f;
-    const float weaponY = bottom - weaponH - 14.0f;
-    panel(weaponX + weaponW * 0.5f, weaponY + weaponH * 0.5f, weaponW, weaponH, kPanel);
-    panel(weaponX + 1.0f, weaponY + weaponH * 0.5f, 2.0f, weaponH - 16.0f, kGold);
+        // Three rows of two slots (the fifth slot sits alone in the last row).
+        const float weaponW = 250.0f, weaponH = 152.0f;
+        const float weaponX = right - weaponW - 14.0f;
+        const float weaponY = bottom - weaponH - 14.0f;
+        panel(weaponX + weaponW * 0.5f, weaponY + weaponH * 0.5f, weaponW, weaponH, kPanel);
+        panel(weaponX + 1.0f, weaponY + weaponH * 0.5f, 2.0f, weaponH - 16.0f, kGold);
 
-    renderer.drawTextFit(kWeaponNames[weaponIndex], weaponX + 12.0f, weaponY + 7.0f,
-                         weaponW - 24.0f, 0.46f);
+        renderer.drawTextFit(kWeaponNames[weaponIndex], weaponX + 12.0f, weaponY + 7.0f,
+                             weaponW - 24.0f, 0.46f);
 
-    std::string ammoStr;
-    if (weaponIndex == static_cast<int>(LUNGE_MINE)) {
-        ammoStr = "x" + std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
-    } else if (isMeleeWeapon(currentWeapon)) {
-        ammoStr = "--";
-    } else if (infiniteAmmoMode) {
-        ammoStr = "INF";
-    } else if (currentWeaponInstance && currentWeaponInstance->isFirearm()) {
-        // Magazine / spare rounds, so the reload state is readable at a glance.
-        ammoStr = std::to_string(currentWeaponInstance->getAmmo()) + " / " +
-                  std::to_string(currentWeaponInstance->getReserveAmmo());
-    } else if (weaponIndex == static_cast<int>(PISTOL) ||
-               weaponIndex == static_cast<int>(PRO_PISTOL) ||
-               weaponIndex == static_cast<int>(PUMP_SHOTGUN) ||
-               weaponIndex == static_cast<int>(SNIPER)) {
-        ammoStr = std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
-    } else {
-        ammoStr = "x" + std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
-    }
-    const char* ammoLabel = currentWeapon == FLAMETHROWER ? "FUEL" : "AMMO";
-    renderer.drawTextColored(ammoLabel, weaponX + 12.0f, weaponY + 33.0f, 0.32f, kLabel);
-    textRight(ammoStr, weaponX + weaponW - 12.0f, weaponY + 23.0f, 0.90f, kGold);
-    // The loaded round type, only for firearms (melee / throwables ignore it).
-    if (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL ||
-        currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
-        currentWeapon == RPG || currentWeapon == GATLING_GUN) {
-        // Flamethrower uses fuel rather than loaded round types, so it does
-        // not show an ammo stripe / round name.
-        const ammo::Type loaded = currentWeaponInstance
-                                      ? currentWeaponInstance->getAmmoType()
-                                      : ammo::FMJ;
-        // A small swatch in the magazine stripe colour ties the HUD readout to
-        // the coloured band on the weapon's magazine.
-        const ammo::Color rgb = ammo::stripeColor(loaded);
-        panel(weaponX + 17.0f, weaponY + 54.0f, 10.0f, 10.0f,
-              glm::vec3(rgb.r, rgb.g, rgb.b));
-        renderer.drawTextColored(ammo::name(loaded), weaponX + 27.0f,
-                                 weaponY + 47.0f, 0.30f,
-                                 glm::vec3(0.55f, 0.58f, 0.64f));
-    }
-
-    // Magazine swap progress: the trigger is blocked, so make the wait legible.
-    if (currentWeaponInstance && currentWeaponInstance->isReloading()) {
-        const float progress = currentWeaponInstance->reloadProgress();
-        const float barW = weaponW - 24.0f;
-        panel(weaponX + weaponW * 0.5f, weaponY + 63.0f, barW, 4.0f,
-              glm::vec3(0.10f, 0.11f, 0.13f));
-        panel(weaponX + 12.0f + barW * progress * 0.5f, weaponY + 63.0f,
-              barW * progress, 4.0f, kGold);
-    }
-
-    // 2 x 3 weapon slots (the keys 1-5 select this list; the primary key
-    // cycles between the owned primaries).
-    const int selectedSlot =
-        (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
-         currentWeapon == RPG || currentWeapon == GATLING_GUN ||
-         currentWeapon == FLAMETHROWER) ? 0 :
-        (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
-        isMeleeWeapon(currentWeapon) ? 2 :
-        (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
-         currentWeapon == AP_MINE || currentWeapon == SMOKE_GRENADE) ? 3 : 4;
-    for (int i = 0; i < 5; ++i) {
-        const float slotW = 112.0f, slotH = 18.0f;
-        const float slotX = weaponX + 10.0f + static_cast<float>(i % 2) * 116.0f;
-        const float slotY = weaponY + 68.0f + static_cast<float>(i / 2) * 20.0f;
-        const bool selected = (i == selectedSlot);
-        const bool owned =
-            (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ ||
-                        hasPrimaryGatling_ || hasPrimaryFlamethrower_) :
-            (i == 1) ? true :
-            (i == 2) ? true :
-            (i == 3) ? (grenadeTypeCount() >= 1) : (grenadeTypeCount() >= 2);
-        panel(slotX + slotW * 0.5f, slotY + slotH * 0.5f, slotW, slotH,
-              selected ? glm::vec3(0.30f, 0.24f, 0.07f)
-                       : (owned ? kPanelLine : glm::vec3(0.06f, 0.07f, 0.09f)));
-        if (selected) {
-            panel(slotX + 2.0f, slotY + slotH * 0.5f, 3.0f, slotH - 4.0f, kGold);
+        std::string ammoStr;
+        if (weaponIndex == static_cast<int>(LUNGE_MINE)) {
+            ammoStr = "x" + std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
+        } else if (isMeleeWeapon(currentWeapon)) {
+            ammoStr = "--";
+        } else if (infiniteAmmoMode) {
+            ammoStr = "INF";
+        } else if (currentWeaponInstance && currentWeaponInstance->isFirearm()) {
+            // Magazine / spare rounds, so the reload state is readable at a glance.
+            ammoStr = std::to_string(currentWeaponInstance->getAmmo()) + " / " +
+                      std::to_string(currentWeaponInstance->getReserveAmmo());
+        } else if (weaponIndex == static_cast<int>(PISTOL) ||
+                   weaponIndex == static_cast<int>(PRO_PISTOL) ||
+                   weaponIndex == static_cast<int>(PUMP_SHOTGUN) ||
+                   weaponIndex == static_cast<int>(SNIPER)) {
+            ammoStr = std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
+        } else {
+            ammoStr = "x" + std::to_string(currentWeaponInstance ? currentWeaponInstance->getAmmo() : 0);
         }
-        char slotBuf[32];
-        snprintf(slotBuf, sizeof(slotBuf), "%d %s", i + 1, kSlotNames[i]);
-        renderer.drawTextFit(slotBuf, slotX + 8.0f, slotY + 4.0f, slotW - 14.0f,
-                             selected ? 0.33f : 0.30f);
+        const char* ammoLabel = currentWeapon == FLAMETHROWER ? "FUEL" : "AMMO";
+        renderer.drawTextColored(ammoLabel, weaponX + 12.0f, weaponY + 33.0f, 0.32f, kLabel);
+        textRight(ammoStr, weaponX + weaponW - 12.0f, weaponY + 23.0f, 0.90f, kGold);
+        // The loaded round type, only for firearms (melee / throwables ignore it).
+        if (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL ||
+            currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
+            currentWeapon == RPG || currentWeapon == GATLING_GUN) {
+            // Flamethrower uses fuel rather than loaded round types, so it does
+            // not show an ammo stripe / round name.
+            const ammo::Type loaded = currentWeaponInstance
+                                          ? currentWeaponInstance->getAmmoType()
+                                          : ammo::FMJ;
+            // A small swatch in the magazine stripe colour ties the HUD readout to
+            // the coloured band on the weapon's magazine.
+            const ammo::Color rgb = ammo::stripeColor(loaded);
+            panel(weaponX + 17.0f, weaponY + 54.0f, 10.0f, 10.0f,
+                  glm::vec3(rgb.r, rgb.g, rgb.b));
+            renderer.drawTextColored(ammo::name(loaded), weaponX + 27.0f,
+                                     weaponY + 47.0f, 0.30f,
+                                     glm::vec3(0.55f, 0.58f, 0.64f));
+        }
+
+        // Magazine swap progress: the trigger is blocked, so make the wait legible.
+        if (currentWeaponInstance && currentWeaponInstance->isReloading()) {
+            const float progress = currentWeaponInstance->reloadProgress();
+            const float barW = weaponW - 24.0f;
+            panel(weaponX + weaponW * 0.5f, weaponY + 63.0f, barW, 4.0f,
+                  glm::vec3(0.10f, 0.11f, 0.13f));
+            panel(weaponX + 12.0f + barW * progress * 0.5f, weaponY + 63.0f,
+                  barW * progress, 4.0f, kGold);
+        }
+
+        // 2 x 3 weapon slots (the keys 1-5 select this list; the primary key
+        // cycles between the owned primaries).
+        const int selectedSlot =
+            (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
+             currentWeapon == RPG || currentWeapon == GATLING_GUN ||
+             currentWeapon == FLAMETHROWER) ? 0 :
+            (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
+            isMeleeWeapon(currentWeapon) ? 2 :
+            (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
+             currentWeapon == AP_MINE || currentWeapon == SMOKE_GRENADE) ? 3 : 4;
+        for (int i = 0; i < 5; ++i) {
+            const float slotW = 112.0f, slotH = 18.0f;
+            const float slotX = weaponX + 10.0f + static_cast<float>(i % 2) * 116.0f;
+            const float slotY = weaponY + 68.0f + static_cast<float>(i / 2) * 20.0f;
+            const bool selected = (i == selectedSlot);
+            const bool owned =
+                (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ ||
+                            hasPrimaryGatling_ || hasPrimaryFlamethrower_) :
+                (i == 1) ? true :
+                (i == 2) ? true :
+                (i == 3) ? (grenadeTypeCount() >= 1) : (grenadeTypeCount() >= 2);
+            panel(slotX + slotW * 0.5f, slotY + slotH * 0.5f, slotW, slotH,
+                  selected ? glm::vec3(0.30f, 0.24f, 0.07f)
+                           : (owned ? kPanelLine : glm::vec3(0.06f, 0.07f, 0.09f)));
+            if (selected) {
+                panel(slotX + 2.0f, slotY + slotH * 0.5f, 3.0f, slotH - 4.0f, kGold);
+            }
+            char slotBuf[32];
+            snprintf(slotBuf, sizeof(slotBuf), "%d %s", i + 1, kSlotNames[i]);
+            renderer.drawTextFit(slotBuf, slotX + 8.0f, slotY + 4.0f, slotW - 14.0f,
+                                 selected ? 0.33f : 0.30f);
+        }
     }
 
     // ── Kills / deaths (top-right) ──────────────────────────────────────────

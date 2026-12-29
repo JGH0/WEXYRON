@@ -20,6 +20,7 @@ struct LocalBotHost::Runtime {
     float health = 100.0f;
     bool dead = false;
     bool shooting = false;
+    bool antiArmor = false;   ///< carries AP rifle rounds for vehicles
     uint8_t weaponId = 0;
 };
 
@@ -53,6 +54,7 @@ bool LocalBotHost::init(const Config& config) {
         runtime->ai = std::make_unique<bots::Bot>(
             runtime->id, team, config_.accuracy,
             static_cast<uint32_t>(0x9E3779B9u * (i + 1) + 0x85EBCA6Bu));
+        runtime->antiArmor = (i % 2 == 0);
         runtime->ai->setGameMode(config_.gameMode);
         runtime->ai->teleport(spawn.position, spawn.yaw, 0.0f, *map_);
         bots_.push_back(std::move(runtime));
@@ -112,7 +114,8 @@ void LocalBotHost::registerKill(int team) {
 }
 
 void LocalBotHost::update(float deltaTime, const glm::vec3& playerFeet, int playerTeam,
-                          bool playerAlive, const PlayerDamageFn& damagePlayer,
+                          bool playerAlive, bool playerArmored,
+                          const PlayerDamageFn& damagePlayer,
                           const ShotFn& onShot) {
     if (!map_ || bots_.empty()) return;
 
@@ -120,14 +123,16 @@ void LocalBotHost::update(float deltaTime, const glm::vec3& playerFeet, int play
     accumulator_ += clampf(deltaTime, 0.0f, 0.25f);
     int guard = 0;
     while (accumulator_ >= kBotTick && guard++ < 8) {
-        tick(kBotTick, playerFeet, playerTeam, playerAlive, damagePlayer, onShot);
+        tick(kBotTick, playerFeet, playerTeam, playerAlive, playerArmored,
+             damagePlayer, onShot);
         accumulator_ -= kBotTick;
     }
     if (accumulator_ > 0.5f) accumulator_ = 0.0f;
 }
 
 void LocalBotHost::tick(float deltaTime, const glm::vec3& playerFeet, int playerTeam,
-                        bool playerAlive, const PlayerDamageFn& damagePlayer,
+                        bool playerAlive, bool playerArmored,
+                        const PlayerDamageFn& damagePlayer,
                         const ShotFn& onShot) {
     for (const auto& runtime : bots_) runtime->shooting = false;
 
@@ -165,6 +170,22 @@ void LocalBotHost::tick(float deltaTime, const glm::vec3& playerFeet, int player
 
         std::vector<bots::Action> actions;
         actor.ai->update(deltaTime, world, actions);
+
+        // Designated anti-armour riflemen switch to an AP rifle shot when the
+        // player is inside an armoured vehicle. Other bots keep firing their
+        // normal FMJ pistol/shotgun rounds, which bounce off armour.
+        if (playerArmored && actor.antiArmor) {
+            for (bots::Action& action : actions) {
+                if (action.type == bots::Action::FireBullet &&
+                    action.victimId == kLocalPlayerId &&
+                    action.projectileType == 0 && action.damage > 0) {
+                    action.projectileType = 4;   // AP rifle / sniper-class round
+                    action.damage = 55;
+                    const float speed = glm::length(action.velocity);
+                    if (speed > 0.001f) action.velocity *= (210.0f / speed);
+                }
+            }
+        }
 
         for (const bots::Action& action : actions) {
             if (action.type != bots::Action::FireBullet) {

@@ -606,6 +606,7 @@ void Game::init() {
     std::cout << "Renderer initialized." << std::endl;
 
     initModels();
+    initVehicleModels();
     propLibrary_.loadCatalog("assets/models/props/catalog.txt");
 
     // Scan maps folder for available maps
@@ -920,6 +921,7 @@ void Game::installMap(std::unique_ptr<Map> loaded) {
     // re-run when the menu changes the mode so stale sites disappear at once,
     // and it re-arms the server-round guards for a fresh match.
     refreshBombSitesForMode();
+    resetVehiclesForMap();
 
     resetGame();
 
@@ -1124,6 +1126,10 @@ void Game::scanMapsFolder() {
 // ---------------------------------------------------------------------------
 void Game::resetGame() {
     renderer.markCameraCut();   // respawn moves the camera
+    if (activeVehicle_ >= 0) {
+        clearVehicleOccupancy();
+        camera.Zoom = kDefaultFov;
+    }
     // Base health, plus the chosen role's bonus when classes are active.
     // Roles are reset when the selection screen opens, so a fresh round picks
     // the right value in closeClassSelect()->applyRoleLoadout().

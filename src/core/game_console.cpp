@@ -241,10 +241,10 @@ bool Game::consoleAutocomplete() {
     };
 
     if (done.empty()) {
-        addCandidates({"/undead", "/op", "/cash", "/help"});
+        addCandidates({"/undead", "/op", "/cash", "/vehicle", "/help"});
     } else {
         const std::string root = lowerCopy(done[0]);
-        if (root == "/undead") {
+    if (root == "/undead") {
             if (done.size() == 1) {
                 addCandidates({"spawn", "round"});
             } else if (lowerCopy(done[1]) == "spawn" && done.size() == 2) {
@@ -259,6 +259,13 @@ bool Game::consoleAutocomplete() {
                 addCandidates({"ammo", "health"});
             } else if (lowerCopy(done[1]) == "infinite" && done.size() == 3) {
                 addCandidates({"on", "off"});
+            }
+        } else if (root == "/vehicle") {
+            if (done.size() == 1) {
+                addCandidates({"spawn", "despawn"});
+            } else if ((lowerCopy(done[1]) == "spawn" || lowerCopy(done[1]) == "despawn") &&
+                       done.size() == 2) {
+                addCandidates({"f_ic", "f_uc", "f_at", "sisu_gtp", "centauro_2", "vespa_150_tap"});
             }
         } else if (root == "/cash") {
             if (done.size() == 1) {
@@ -333,8 +340,77 @@ bool Game::executeConsoleCommand(const std::string& command) {
     if (root == "/help") {
         addConsoleLine("Commands: /undead spawn <name> | /undead round <n>");
         addConsoleLine("/op thermal [on|off] | /op infinite ammo|health [on|off]");
+        addConsoleLine("/vehicle spawn <f_ic|f_uc|f_at|sisu_gtp|centauro_2|vespa_150_tap> | /vehicle despawn [name]");
         addConsoleLine("/cash add <amount> [player] | /cash set <amount> [player]");
         return true;
+    }
+
+    if (root == "/vehicle") {
+        if (!vehiclesAvailable()) {
+            addConsoleLine("ERROR: Vehicles are only available in offline Free Play.");
+            return false;
+        }
+        if (tokens.size() < 2) {
+            addConsoleLine("Usage: /vehicle spawn <f_ic|f_uc|f_at|sisu_gtp|centauro_2|vespa_150_tap> | /vehicle despawn [name]");
+            return false;
+        }
+        const std::string action = lowerCopy(tokens[1]);
+        if (action == "spawn") {
+            if (tokens.size() < 3) {
+                addConsoleLine("Usage: /vehicle spawn <f_ic|f_uc|f_at|sisu_gtp|centauro_2|vespa_150_tap>");
+                return false;
+            }
+            std::string name = lowerCopy(tokens[2]);
+            int type = vehicles::typeFromId(name);
+            if (type < 0) {
+                if (name == "sisu") type = vehicles::SISU_GTP;
+                else if (name == "centauro" || name == "centauro2" ||
+                         name == "centaurio") type = vehicles::CENTAURO_2;
+                else if (name == "f_series" || name == "f" || name == "fseries")
+                    type = vehicles::F_IC;
+                else if (name == "vespa" || name == "vespa150" ||
+                         name == "vespa_150")
+                    type = vehicles::VESPA_150_TAP;
+            }
+            if (type < 0) {
+                addConsoleLine("Unknown vehicle. Use: f_ic, f_uc, f_at, sisu_gtp, centauro_2, vespa_150_tap");
+                return false;
+            }
+            const float yaw = camera.Yaw;
+            const float yr = glm::radians(yaw);
+            const glm::vec3 pos = playerPos +
+                glm::vec3(std::cos(yr) * 7.0f, 0.0f, std::sin(yr) * 7.0f);
+            if (!spawnVehicle(static_cast<vehicles::Type>(type), pos, yaw)) {
+                addConsoleLine("Could not spawn vehicle here (blocked or limit reached).");
+                return false;
+            }
+            addConsoleLine(std::string("Spawned ") +
+                           vehicles::spec(static_cast<vehicles::Type>(type)).id + ".");
+            return true;
+        }
+        if (action == "despawn") {
+            std::string name;
+            if (tokens.size() >= 3) {
+                name = lowerCopy(tokens[2]);
+                int type = vehicles::typeFromId(name);
+                if (type < 0) {
+                    if (name == "sisu") type = vehicles::SISU_GTP;
+                    else if (name == "centauro" || name == "centauro2" ||
+                             name == "centaurio") type = vehicles::CENTAURO_2;
+                    else if (name == "f_series" || name == "f" || name == "fseries")
+                        type = vehicles::F_IC;
+                    else if (name == "vespa" || name == "vespa150" ||
+                             name == "vespa_150")
+                        type = vehicles::VESPA_150_TAP;
+                }
+                if (type >= 0) name = vehicles::spec(static_cast<vehicles::Type>(type)).id;
+            }
+            const bool ok = despawnVehicleByName(name);
+            addConsoleLine(ok ? "Despawned vehicle(s)." : "No matching vehicle found.");
+            return ok;
+        }
+        addConsoleLine("Usage: /vehicle spawn <name> | /vehicle despawn [name]");
+        return false;
     }
 
     if (root == "/undead") {

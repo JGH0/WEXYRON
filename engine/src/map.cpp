@@ -169,6 +169,15 @@ bool Map::parseMapData(const std::string& data) {
                     glm::vec3(cx, cy, cz), glm::vec3(sx, sy, sz));
             }
         }
+        else if (command == "vehicle") {
+            // vehicle <type> x y z yaw
+            std::string vehType;
+            float x, y, z, yaw = 0.0f;
+            if (lineStream >> vehType >> x >> y >> z) {
+                if (!(lineStream >> yaw)) yaw = 0.0f;
+                vehicleSpawns.emplace_back(vehType, glm::vec3(x, y, z), yaw);
+            }
+        }
         else if (command == "cover" || command == "cover_image") {
             // Map-selection cover image camera: cover x y z yaw pitch
             float x, y, z, yaw, pitch;
@@ -408,6 +417,7 @@ glm::vec3 Map::getDimensions() const {
 void Map::clear() {
     blocks.clear();
     props.clear();
+    vehicleSpawns.clear();
     collisionBlocks_.clear();
     rebuildCollisionGrid();
     spawnPoints.clear();

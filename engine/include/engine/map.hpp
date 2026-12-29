@@ -168,6 +168,19 @@ struct TeamSpawn {
 };
 
 /**
+ * @brief A vehicle placed in a map (free play mode).
+ */
+struct MapVehicleSpawn {
+    std::string type;       ///< vehicle id: f_ic, f_uc, f_at, sisu_gtp, centauro_2
+    glm::vec3 position{0.0f};
+    float yaw = 0.0f;
+
+    MapVehicleSpawn() = default;
+    MapVehicleSpawn(const std::string& t, glm::vec3 pos, float y = 0.0f)
+        : type(t), position(pos), yaw(y) {}
+};
+
+/**
  * @brief One local collision box of a prop model.
  *
  * `center` and `size` are in the model's normalised local space (bottom-centre
@@ -514,6 +527,10 @@ public:
     void setProps(const std::vector<MapProp>& newProps);
     const std::vector<MapProp>& getProps() const { return props; }
 
+    // ── Vehicle spawns ─────────────────────────────────────────────────────
+    void addVehicleSpawn(const MapVehicleSpawn& spawn) { vehicleSpawns.push_back(spawn); }
+    const std::vector<MapVehicleSpawn>& getVehicleSpawns() const { return vehicleSpawns; }
+
     // ── Cover camera ───────────────────────────────────────────────────────
     /// The map-selection preview renders the map from this camera. It is
     /// authored in the editor and stored in the map file as `cover x y z yaw pitch`.
@@ -540,6 +557,9 @@ private:
 
     /// Placed glTF props (visual models with an optional collision hull).
     std::vector<MapProp> props;
+
+    /// Vehicle spawn directives authored in the map file.
+    std::vector<MapVehicleSpawn> vehicleSpawns;
 
     /// Authored blocks + generated prop collision hulls (what physics sees).
     std::vector<MapBlock> collisionBlocks_;

@@ -153,6 +153,7 @@ set(CORE_SOURCES
     src/core/game_server_menu.cpp
     src/core/game_audio.cpp
     src/core/game_editor.cpp
+    src/core/game_vehicles.cpp
     src/core/prop_library.cpp
     src/core/discord_presence.cpp
     src/core/settings.cpp

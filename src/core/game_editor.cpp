@@ -414,11 +414,12 @@ struct AimResult {
 
 /// Main prop categories shown in the editor's prop selector.
 struct PropCategoryUi { const char* id; const char* label; };
-const PropCategoryUi kPropCategories[5] = {
+const PropCategoryUi kPropCategories[6] = {
     {"barn", "BARN"}, {"construction", "CONSTRUCTION"},
     {"forest", "FOREST"}, {"medieval", "MEDIEVAL"}, {"rocks", "ROCKS"},
+    {"urban_city", "URBAN"},
 };
-constexpr int kPropCategoryCount = 5;
+constexpr int kPropCategoryCount = 6;
 const char* const kRockVariationIds[4] = {"plain", "mossy", "snowy", "desert"};
 const char* const kRockVariationLabels[4] = {"PLAIN", "MOSSY", "SNOWY", "DESERT"};
 const char* const kRockKindIds[2] = {"small", "large"};
@@ -1834,6 +1835,16 @@ bool Game::saveMap(const std::string& filename, const std::string& mapName) {
         for (const auto& site : bombSites) {
             file << "bomb_site " << site.position.x << " " << site.position.y << " "
                  << site.position.z << " " << site.label << "\n";
+        }
+    }
+
+    const auto& vehicleSpawns = currentMap->getVehicleSpawns();
+    if (!vehicleSpawns.empty()) {
+        file << "\n# vehicle spawns (type x y z yaw)\n";
+        for (const MapVehicleSpawn& spawn : vehicleSpawns) {
+            file << "vehicle " << spawn.type << " "
+                 << spawn.position.x << " " << spawn.position.y << " "
+                 << spawn.position.z << " " << spawn.yaw << "\n";
         }
     }
 
