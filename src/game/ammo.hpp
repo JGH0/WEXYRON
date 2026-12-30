@@ -35,7 +35,13 @@ enum Type : uint8_t {
     SABOT = 11,    ///< flechette: very fast, tight spread, armour-focused
     SUBSONIC = 12, ///< reduced velocity / report, damage falls off at range
     INCENDIARY = 13, ///< burning tracer round, minor damage-over-time
-    COUNT = 14
+    /// Grenade launcher shell payloads (appended to preserve the protocol).
+    GL_STANDARD = 14, ///< standard time-fused HE grenade
+    GL_EMP = 15,      ///< EMP pulse grenade (stuns / blinds electronics)
+    GL_IMPACT = 16,   ///< impact-fused grenade (detonates on contact)
+    GL_SMOKE = 17,    ///< smoke-screen grenade
+    GL_GAS = 18,      ///< lingering poison-gas grenade
+    COUNT = 19
 };
 
 /// One ammo profile.
@@ -76,6 +82,11 @@ inline const Spec& spec(Type type) {
         {"SABOT",      0.80f, 0.92f, 2.60f, 1.40f, 0.35f, 0.00f, 0.00f, 0.0f, 0.0f, true,  999.0f, 999.0f, 1.00f},
         {"SUBSONIC",   0.90f, 0.35f, 0.70f, 0.65f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false,  8.0f,  42.0f, 0.35f},
         {"INCENDIARY", 1.05f, 0.40f, 0.80f, 1.00f, 1.00f, 0.05f, 0.00f, 4.0f, 4.0f, true,  20.0f,  55.0f, 0.60f},
+        {"STANDARD",   1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"EMP",        1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"IMPACT",     1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"SMOKE",      1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
+        {"GAS",        1.00f, 0.50f, 0.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.0f, 0.0f, false, 999.0f, 999.0f, 1.00f},
     };
     const int index = static_cast<int>(type);
     return kSpecs[(index >= 0 && index < COUNT) ? index : FMJ];
@@ -108,6 +119,11 @@ inline Color stripeColor(Type type) {
         case SABOT:      return {0.15f, 0.65f, 0.70f}; // teal
         case SUBSONIC:   return {0.42f, 0.47f, 0.56f}; // slate
         case INCENDIARY: return {1.00f, 0.35f, 0.05f}; // red-orange
+        case GL_STANDARD: return {0.30f, 0.78f, 0.30f}; // green HE grenade
+        case GL_EMP:      return {0.25f, 0.55f, 1.00f}; // electric blue
+        case GL_IMPACT:   return {1.00f, 0.35f, 0.12f}; // orange impact
+        case GL_SMOKE:    return {0.62f, 0.64f, 0.68f}; // smoke grey
+        case GL_GAS:      return {0.45f, 0.85f, 0.20f}; // toxic green
         case FMJ:
         default:         return {0.85f, 0.68f, 0.25f}; // brass
     }

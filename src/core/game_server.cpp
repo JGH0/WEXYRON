@@ -242,7 +242,8 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
                 packet.lifetime,
                 packet.ownerId,
                 packet.projectileType, // Use the projectile type from the packet
-                static_cast<ammo::Type>(packet.ammoType)
+                static_cast<ammo::Type>(packet.ammoType),
+                packet.fuseMode ? 1 : 0
             );
             // Show the owner firing: their next body frame raises both arms.
             // A shotgun reports one packet per pellet; only the first one in a
@@ -340,11 +341,13 @@ bool Game::connectToServer(const std::string& address, uint16_t port) {
             hasPrimaryRpg_ = packet.primary == 3;
             hasPrimaryGatling_ = packet.primary == 4;
             hasPrimaryFlamethrower_ = packet.primary == 5;
+            hasPrimaryGrenadeLauncher_ = packet.primary == 6;
             if (hasPrimarySniper_) lastPrimary_ = SNIPER;
             else if (hasPrimaryShotgun_) lastPrimary_ = PUMP_SHOTGUN;
             else if (hasPrimaryRpg_) lastPrimary_ = RPG;
             else if (hasPrimaryGatling_) lastPrimary_ = GATLING_GUN;
             else if (hasPrimaryFlamethrower_) lastPrimary_ = FLAMETHROWER;
+            else if (hasPrimaryGrenadeLauncher_) lastPrimary_ = GRENADE_LAUNCHER;
             const bool hadProPistol = hasProPistol_;
             hasProPistol_ = packet.sidearm == 1;
             // A freshly accepted pro-pistol purchase equips it, like the

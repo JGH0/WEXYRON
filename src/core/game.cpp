@@ -401,6 +401,7 @@ Game::Game(int width, int height)
     gatlingGun = new GatlingGun();
     apMine    = new AntiPersonnelMine();
     flamethrower = new Flamethrower(infiniteAmmoMode);
+    grenadeLauncher = new GrenadeLauncher();
     currentWeaponInstance = pistol;
 
     // Physics
@@ -572,6 +573,7 @@ Game::~Game() {
     delete lungeMine;
     delete flamethrower;
     delete shield;
+    delete grenadeLauncher;
     if (currentMap) delete currentMap;
 
     // glTF models own GPU buffers/textures (via the render backend): release
@@ -729,6 +731,7 @@ void Game::initModels() {
         nullptr,    // SMOKE_GRENADE (procedural fallback)
         "assets/models/weapon_flamethrower.glb",
         nullptr,    // SHIELD (procedural fallback)
+        nullptr,    // GRENADE_LAUNCHER (procedural short break-action tube)
     };
     for (int i = 0; i < weapon_defs::kWeaponCount; ++i) {
         if (!kFiles[i]) continue;
@@ -1280,8 +1283,9 @@ void Game::resetGame() {
         for (int i = 0; i < MAX_DROPPED_WEAPONS; ++i) droppedWeapons[i].active = false;
         for (int i = 0; i < MAX_DROPPED_AMMO; ++i) droppedAmmo[i] = DroppedAmmo{};
     }
-    // Smoke screens are tied to the map/round as well.
+    // Smoke / gas clouds are tied to the map/round as well.
     for (SmokeCloud& cloud : smokeClouds) cloud.active = false;
+    for (GasCloud& cloud : gasClouds_) cloud = GasCloud{};
     // Burning ground / pooled fuel does not survive a respawn or new round.
     for (FirePatch& patch : firePatches) patch.active = false;
     flameHitSoundCooldown_ = 0.0f;
@@ -1400,6 +1404,7 @@ Weapon* Game::weaponInstance(WeaponType weapon) const {
         case SMOKE_GRENADE:return smokeGrenade;
         case FLAMETHROWER: return flamethrower;
         case SHIELD:       return shield;
+        case GRENADE_LAUNCHER: return grenadeLauncher;
         default:           return nullptr;
     }
 }
@@ -1411,6 +1416,7 @@ bool Game::weaponOwned(WeaponType weapon) const {
         case RPG:          return hasPrimaryRpg_;
         case GATLING_GUN:  return hasPrimaryGatling_;
         case FLAMETHROWER: return hasPrimaryFlamethrower_;
+        case GRENADE_LAUNCHER: return hasPrimaryGrenadeLauncher_;
         case GRENADE:      return hasHEGrenade_;
         case FLASHBANG:    return hasFlashbang_;
         case AP_MINE:      return hasAPMine_;
@@ -1432,6 +1438,7 @@ int Game::ownedPrimaryWeapon() const {
     if (hasPrimaryRpg_)          return RPG;
     if (hasPrimaryGatling_)      return GATLING_GUN;
     if (hasPrimaryFlamethrower_) return FLAMETHROWER;
+    if (hasPrimaryGrenadeLauncher_) return GRENADE_LAUNCHER;
     return -1;
 }
 
@@ -1528,12 +1535,14 @@ bool Game::acquireWeapon(WeaponType weapon, bool dropReplaced, bool autoEquip) {
         hasPrimaryRpg_ = false;
         hasPrimaryGatling_ = false;
         hasPrimaryFlamethrower_ = false;
+        hasPrimaryGrenadeLauncher_ = false;
         switch (weapon) {
             case PUMP_SHOTGUN:      hasPrimaryShotgun_ = true;      break;
             case SNIPER:            hasPrimarySniper_ = true;       break;
             case RPG:               hasPrimaryRpg_ = true;          break;
             case GATLING_GUN:       hasPrimaryGatling_ = true;      break;
             case FLAMETHROWER:      hasPrimaryFlamethrower_ = true; break;
+            case GRENADE_LAUNCHER:  hasPrimaryGrenadeLauncher_ = true; break;
             default: return false;
         }
         lastPrimary_ = weapon;
@@ -1628,6 +1637,7 @@ void Game::refreshWeaponInfiniteAmmo() {
     if (rpg)       rpg->setInfiniteAmmo(infiniteAmmoMode);
     if (gatlingGun) gatlingGun->setInfiniteAmmo(infiniteAmmoMode);
     if (flamethrower) flamethrower->setInfiniteAmmo(infiniteAmmoMode);
+    if (grenadeLauncher) grenadeLauncher->setInfiniteAmmo(infiniteAmmoMode);
     if (apMine)    apMine->setInfiniteAmmo(infiniteAmmoMode);
     if (knife)     knife->setInfiniteAmmo(true);   // melee has no ammo
     if (battleAxe) battleAxe->setInfiniteAmmo(true);
@@ -1657,6 +1667,7 @@ void Game::setWeaponAmmo(WeaponType weapon, ammo::Type type) {
         case SNIPER:      target = sniper; break;
         case RPG:         target = rpg; break;
         case GATLING_GUN: target = gatlingGun; break;
+        case GRENADE_LAUNCHER: target = grenadeLauncher; break;
         default: break;
     }
     if (target) target->setAmmoType(weaponAmmo_[id]);
@@ -1673,6 +1684,7 @@ void Game::applyWeaponAmmo() {
     apply(sniper);
     apply(rpg);
     apply(gatlingGun);
+    apply(grenadeLauncher);
 }
 
 void Game::resetWeaponAmmo() {
@@ -1689,6 +1701,7 @@ float Game::loadoutWeight() const {
     else if (hasPrimaryRpg_)     primary = RPG;
     else if (hasPrimaryGatling_) primary = GATLING_GUN;
     else if (hasPrimaryFlamethrower_) primary = FLAMETHROWER;
+    else if (hasPrimaryGrenadeLauncher_) primary = GRENADE_LAUNCHER;
     const int sidearm = hasProPistol_ ? PRO_PISTOL : PISTOL;
     return weapon_defs::loadoutWeight(primary, sidearm,
                                       static_cast<int>(meleeWeapon_),
@@ -1734,6 +1747,7 @@ void Game::applyWeaponUpgrades() {
     apply(gatlingGun);
     apply(flamethrower);
     apply(shield);
+    apply(grenadeLauncher);
 }
 
 void Game::clearWeaponUpgrades() {
@@ -1754,6 +1768,7 @@ void Game::refillAllAmmo() {
     if (smokeGrenade) smokeGrenade->refill();
     if (lungeMine) lungeMine->refill();
     if (flamethrower) flamethrower->refill();
+    if (grenadeLauncher) grenadeLauncher->refill();
     if (shield) shield->refill();
     shieldWindowHits_ = weapon_defs::kShieldWindowMaxHits;
     shieldWindowBroken_ = false;
@@ -1797,6 +1812,7 @@ void Game::resetRoundLoadout() {
             hasPrimaryRpg_ = false;
             hasPrimaryGatling_ = false;
             hasPrimaryFlamethrower_ = false;
+            hasPrimaryGrenadeLauncher_ = false;
             hasProPistol_ = false;
             hasHEGrenade_ = false;
             hasFlashbang_ = false;
@@ -1850,6 +1866,8 @@ void Game::resetRoundLoadout() {
             currentWeaponInstance = static_cast<Weapon*>(gatlingGun);
         } else if (lastPrimary_ == FLAMETHROWER) {
             currentWeaponInstance = static_cast<Weapon*>(flamethrower);
+        } else if (lastPrimary_ == GRENADE_LAUNCHER) {
+            currentWeaponInstance = static_cast<Weapon*>(grenadeLauncher);
         } else {
             currentWeaponInstance = static_cast<Weapon*>(shotgun);
         }
@@ -1890,6 +1908,7 @@ void Game::resetEconomyForMatch() {
     hasPrimaryRpg_ = false;
     hasPrimaryGatling_ = false;
     hasPrimaryFlamethrower_ = false;
+    hasPrimaryGrenadeLauncher_ = false;
     hasHEGrenade_ = !paid;
     hasFlashbang_ = !paid;
     hasAPMine_ = false;
@@ -2013,6 +2032,11 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
             if (flamethrower) flamethrower->refill();
             acquireWeapon(FLAMETHROWER, true, true);
             break;
+        case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:
+            if (economic && hasPrimaryGrenadeLauncher_) return false;
+            if (grenadeLauncher) grenadeLauncher->refill();
+            acquireWeapon(GRENADE_LAUNCHER, true, true);
+            break;
         case economy::ITEM_HE_GRENADE:
             if (economic && hasHEGrenade_) return false;
             if (economic && grenadeTypeCount() >= roleGrenadeTypeLimit()) return false;
@@ -2085,7 +2109,12 @@ bool Game::applyBuyItem(economy::Item item, bool free) {
         case economy::ITEM_AMMO_APCR:
         case economy::ITEM_AMMO_SABOT:
         case economy::ITEM_AMMO_SUBSONIC:
-        case economy::ITEM_AMMO_INCENDIARY: {
+        case economy::ITEM_AMMO_INCENDIARY:
+        case economy::ITEM_AMMO_GL_STANDARD:
+        case economy::ITEM_AMMO_GL_EMP:
+        case economy::ITEM_AMMO_GL_IMPACT:
+        case economy::ITEM_AMMO_GL_SMOKE:
+        case economy::ITEM_AMMO_GL_GAS: {
             const int id = weapon_defs::itemAmmoType(item);
             if (id < 0) return false;
             const ammo::Type type = static_cast<ammo::Type>(id);
@@ -2336,6 +2365,11 @@ bool Game::applySellItem(economy::Item item, bool free) {
             if (!hasPrimaryFlamethrower_) return false;
             refund = roles::priceFor(roleId, item);
             hasPrimaryFlamethrower_ = false;
+            break;
+        case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:
+            if (!hasPrimaryGrenadeLauncher_) return false;
+            refund = roles::priceFor(roleId, item);
+            hasPrimaryGrenadeLauncher_ = false;
             break;
         case economy::ITEM_SIDEARM_PRO_PISTOL:
             if (!hasProPistol_) return false;

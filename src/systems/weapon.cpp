@@ -237,8 +237,13 @@ Grenade::Grenade(int count, bool infiniteAmmo)
 
 void Grenade::shoot(Game* game) {
     if (!canShoot()) return;
-    
-    if (game->createProjectile(game->getCamera().Position, game->getCamera().Front * 30.0f, 5.0f, 0, 1)) {
+
+    // Hand grenades are time-fused: the fuse starts on release, so the
+    // grenade bounces off walls and slides along the floor before it pops.
+    if (game->createProjectile(game->getCamera().Position,
+                               game->getCamera().Front * 30.0f,
+                               kFuseSeconds, 0, 1, ammo::FMJ,
+                               1, kFuseSeconds)) {
         game->playSoundEffect("grenade_throw", game->getCamera().Position);
         if (!infiniteAmmo) {
             ammo--;
@@ -246,6 +251,44 @@ void Grenade::shoot(Game* game) {
         cooldownTimer = effectiveCooldown();
         std::cout << "Threw grenade! Grenades left: " << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
     }
+}
+
+// Grenade Launcher Implementation
+GrenadeLauncher::GrenadeLauncher()
+    : Weapon(GRENADE_LAUNCHER, 0.85f, 4, false) {
+}
+
+void GrenadeLauncher::shoot(Game* game) {
+    if (!canShoot()) { game->playDryFire(); return; }
+
+    // The selected shell changes the fuse: IMPACT detonates on contact, while
+    // standard / EMP / smoke / gas shells use a time fuse, ricochet off walls
+    // and slide along the floor before their payload activates.
+    const bool impact = ammoType == ammo::GL_IMPACT;
+    const bool created = impact
+        ? game->createProjectile(game->getCamera().Position,
+                                 game->getCamera().Front * kImpactVelocity,
+                                 6.0f, 0, 1, ammoType, 0)
+        : game->createProjectile(game->getCamera().Position,
+                                 game->getCamera().Front * kTimedVelocity,
+                                 kTimedFuseSeconds, 0, 1, ammoType,
+                                 1, kTimedFuseSeconds);
+    if (created) {
+        // "Plum": the hollow low-pressure thump of a grenade leaving the tube.
+        game->playSoundEffect("plum", game->getCamera().Position, 1.0f);
+        if (!infiniteAmmo) {
+            ammo--;
+        }
+        cooldownTimer = effectiveCooldown();
+        std::cout << "Grenade launcher fired! Ammo: "
+                  << (infiniteAmmo ? "∞" : std::to_string(ammo)) << std::endl;
+    }
+}
+
+void GrenadeLauncher::altAttack(Game* game) {
+    // Right-click fires the same time-fused shell (kept as a convenience
+    // alternate trigger for players used to the earlier control).
+    shoot(game);
 }
 
 // Flashbang Implementation  
@@ -256,7 +299,10 @@ Flashbang::Flashbang(int count, bool infiniteAmmo)
 void Flashbang::shoot(Game* game) {
     if (!canShoot()) return;
     
-    if (game->createProjectile(game->getCamera().Position, game->getCamera().Front * 25.0f, 4.0f, 0, 2)) {
+    if (game->createProjectile(game->getCamera().Position,
+                               game->getCamera().Front * 25.0f,
+                               kFuseSeconds, 0, 2, ammo::FMJ,
+                               1, kFuseSeconds)) {
         game->playSoundEffect("flashbang_throw", game->getCamera().Position);
         if (!infiniteAmmo) {
             ammo--;
@@ -274,9 +320,12 @@ SmokeGrenade::SmokeGrenade(int count, bool infiniteAmmo)
 void SmokeGrenade::shoot(Game* game) {
     if (!canShoot()) return;
 
-    // Projectile type 8 = smoke canister. It pops into a smoke cloud on its
-    // first surface contact (or when its short fuse runs out).
-    if (game->createProjectile(game->getCamera().Position, game->getCamera().Front * 24.0f, 4.0f, 0, 8)) {
+    // Projectile type 8 = smoke canister. It bounces/skids, then pops into a
+    // smoke cloud when its short fuse runs out.
+    if (game->createProjectile(game->getCamera().Position,
+                               game->getCamera().Front * 24.0f,
+                               kFuseSeconds, 0, 8, ammo::FMJ,
+                               1, kFuseSeconds)) {
         game->playSoundEffect("grenade_throw", game->getCamera().Position);
         if (!infiniteAmmo) {
             ammo--;

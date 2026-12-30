@@ -12,6 +12,7 @@
 #include <vector>
 #include <map>
 #include <functional>
+#include "../game/weapon_defs.hpp"
 
 // Platform-specific socket headers
 #ifdef _WIN32
@@ -321,9 +322,9 @@ struct EconomyStatePacket {
     uint8_t melee;             ///< equipped melee weapon id (economy::MeleeWeapon)
     uint8_t sidearm;           ///< 0 = starter pistol, 1 = pro pistol owned
     /// Selected ammo::Type for every weapon id (per-weapon ammunition).
-    uint8_t ammo[16];
+    uint8_t ammo[weapon_defs::kWeaponCount];
     /// Bought upgrade mask (weapon_defs::Upgrade bits) for every weapon id.
-    uint16_t upgrades[16];
+    uint16_t upgrades[weapon_defs::kWeaponCount];
     /// Bought class-shop items (roles::roleItemMask bits).
     uint16_t roleItems;
 };
@@ -401,6 +402,8 @@ struct ProjectileSpawnPacket {
     uint8_t projectileType;
     /// ammo::Type carried by this round. Older clients send 0 (FMJ).
     uint8_t ammoType;
+    /// 0 = impact-fused, 1 = timed-fused (bounces off walls / slides on floor).
+    uint8_t fuseMode = 0;
     uint32_t ownerId;
 };
 
@@ -730,7 +733,7 @@ public:
     /// (weapon type, pellet count, ammo use and start position/speed).
     void sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel,
                              float lifetime, uint8_t type,
-                             uint8_t ammoType = 0);
+                             uint8_t ammoType = 0, uint8_t fuseMode = 0);
 
     // Report a hit on player `victimId` (resolved against its body below).
     void sendPlayerDamage(uint32_t victimId, uint16_t damage, uint8_t weaponId,
@@ -823,9 +826,11 @@ struct ServerPlayer {
     uint8_t smokePieces = 0;
     uint8_t melee = 5;    ///< equipped melee weapon id (economy::MeleeWeapon)
     /// Selected ammo::Type per weapon id.
-    uint8_t ammo[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0}; // RPG=HE
+    uint8_t ammo[weapon_defs::kWeaponCount] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4
+    }; // RPG / grenade launcher = HE
     /// Bought upgrade mask per weapon id (weapon_defs::Upgrade bits).
-    uint16_t upgrades[16] = {};
+    uint16_t upgrades[weapon_defs::kWeaponCount] = {};
     /// Died this round: the next round starts with only the pistol + knife.
     bool diedThisRound = false;
     int lossStreak = 0;
@@ -871,7 +876,8 @@ public:
     void broadcastPlayerState(uint32_t playerId, const glm::vec3& pos, const glm::vec3& vel,
                                float yaw, float pitch, float health, bool isDead);
     void broadcastProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel, float lifetime,
-                                   uint8_t type, uint32_t ownerId);
+                                   uint8_t type, uint32_t ownerId,
+                                   uint8_t fuseMode = 0);
 
     // Map-based broadcasting - only sends to players on the same map
     void broadcastToMap(const std::string& mapName, const void* data, size_t size, uint32_t excludeId);
@@ -881,7 +887,8 @@ public:
                                     bool includePlayer = false);
     void broadcastProjectileSpawnToMap(const std::string& mapName, const glm::vec3& pos,
                                         const glm::vec3& vel, float lifetime,
-                                        uint8_t type, uint32_t ownerId);
+                                        uint8_t type, uint32_t ownerId,
+                                        uint8_t fuseMode = 0);
 
     // Send map player counts to all clients
     void broadcastMapPlayerCounts();

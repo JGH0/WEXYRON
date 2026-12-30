@@ -1071,6 +1071,21 @@ def synth_rpg_launch():
     return saturate(out, 1.5)
 
 
+def synth_plum():
+    """Grenade launcher: hollow low pressure thump with a short tube pop."""
+    dur = 0.36
+    buf = np.zeros(int(RATE * dur))
+    # Soft pressure pop from the muzzle.
+    pop = lowpass(noise(0.12), 520.0) * exp_env(0.12, 0.0, 0.028, 1.8)
+    place(buf, saturate(pop * 1.6, 2.5) * 0.95, 0.0)
+    # Hollow "plum" body: a quick downward pitch sweep.
+    body = sine(sweep(190.0, 68.0, 0.25, 1.9), 0.25) * exp_env(0.25, 0.0, 0.065, 1.5)
+    place(buf, body * 0.90, 0.010)
+    # Short mechanical knock as the shell clears the tube.
+    place(buf, synth_click(520.0, 0.06, 0.014) * 0.35, 0.0)
+    return saturate(buf, 1.5)
+
+
 def synth_ap_mine_place():
     """Flat metal mine set down: latch click and a small settling thud."""
     dur = 0.34
@@ -1341,6 +1356,8 @@ EFFECTS = {
     "undead_phil_attack":      lambda: isolated_sound(5131, synth_undead_phil_attack),
     # FPV drone rotor hum (looped by repeated short positional plays).
     "drone_hum":               lambda: isolated_sound(5200, synth_drone_hum),
+    # Grenade launcher firing thump.
+    "plum":                    lambda: isolated_sound(5301, synth_plum),
 }
 
 

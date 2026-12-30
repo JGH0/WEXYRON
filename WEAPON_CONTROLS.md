@@ -4,7 +4,7 @@
 - **Left Mouse Button** - Shoot / slash / throw the current weapon
 - **Right Mouse Button** - Scope in with the sniper rifle (hold); heavy attack with melee
 - **Mouse Wheel** - Previous / next weapon (zooming with the wheel is gone)
-- **1 Key** - Primary slot (shotgun, sniper, RPG or gatling — only one at a time)
+- **1 Key** - Primary slot (shotgun, sniper, RPG, gatling, flamethrower or grenade launcher — only one at a time)
 - **2 Key** - Sidearm (pistol / pro pistol; press again to toggle)
 - **3 Key** - Melee (equips the carried melee weapon: knife, axe, mace or lunge mine)
 - **4 Key** - Grenade slot (cycles through the grenade types you carry: HE, flashbang, AP mine, smoke)
@@ -108,7 +108,9 @@ can be changed in **Settings → Controls**.
 8. **Lunge Mine** - Bought melee weapon, **one use**. Detonates forwards in a
    short cone for 110 damage, hurts the user a little (20) and then the player
    falls back to the knife.
-9. **Grenade** - Thrown explosive (5 second lifetime)
+9. **Grenade** - Time-fused thrown explosive (4.5 s fuse). It bounces off
+   walls and slides along the floor before detonating; how far it slides
+   depends on the floor material (sand/grass stop it, ice is slippery).
 10. **Flashbang** - Tactical flash (4 second lifetime)
 11. **RPG** - Rocket launcher; one rocket per magazine, three spare rockets.
     Loads HE (default), HEAT (armour-focused) or Tandem (best penetration)
@@ -121,6 +123,12 @@ can be changed in **Settings → Controls**.
     smoke screen that blocks vision for about 18 seconds. Bullets fired through
     the cloud punch temporary tunnels that close again after a moment, and an
     explosion next to a cloud shoves the smoke outward.
+15. **Grenade Launcher** - Bought primary weapon (**$3000**) with a 4-shell
+    cylinder. Its selectable shells are **STANDARD** (time-fused HE), **EMP**
+    (stuns/disables in a pulse), **IMPACT** (detonates on contact), **SMOKE**
+    (vision-blocking cloud) and **GAS** (lingering toxic cloud). Timed shells
+    bounce off walls and slide on the floor (with material-based friction)
+    before detonating. Its firing sound is a hollow "plum" thump.
 
 ## How to Test
 1. Run `./run.sh`

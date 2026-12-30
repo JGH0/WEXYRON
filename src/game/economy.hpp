@@ -68,7 +68,16 @@ enum Item : uint8_t {
     ITEM_ROLE_DECOY = 46,            ///< Saboteur: distraction decoys
     ITEM_ROLE_APHE_ROUNDS = 47,      ///< Marksman: load premium APHE rounds
     ITEM_ROLE_JUGGERNAUT_ARMOR = 48, ///< Juggernaut: unique heavy armour
-    ITEM_ROLE_COUNT = 49
+    ITEM_ROLE_COUNT = 49,
+    /// Standalone primary-slot grenade launcher (appended after the role range
+    /// so existing network item ids stay stable).
+    ITEM_PRIMARY_GRENADE_LAUNCHER = 49,
+    // ── Grenade launcher ammunition (append-only) ──────────────────────────
+    ITEM_AMMO_GL_STANDARD = 50, ///< standard time-fused grenade
+    ITEM_AMMO_GL_EMP = 51,      ///< EMP grenade
+    ITEM_AMMO_GL_IMPACT = 52,   ///< impact-fused grenade
+    ITEM_AMMO_GL_SMOKE = 53,    ///< smoke grenade
+    ITEM_AMMO_GL_GAS = 54       ///< gas grenade
 };
 
 /// Equipped melee weapon ids, matching the Game / Weapon WeaponType values.
@@ -136,8 +145,14 @@ inline int price(Item item) {
         case ITEM_AMMO_SABOT:      return 500;
         case ITEM_AMMO_SUBSONIC:   return 300;
         case ITEM_AMMO_INCENDIARY: return 450;
+        case ITEM_AMMO_GL_STANDARD: return 0;    // included default shell
+        case ITEM_AMMO_GL_EMP:      return 650;
+        case ITEM_AMMO_GL_IMPACT:   return 350;
+        case ITEM_AMMO_GL_SMOKE:    return 300;
+        case ITEM_AMMO_GL_GAS:      return 450;
         case ITEM_SMOKE_GRENADE:   return 300;
         case ITEM_PRIMARY_FLAMETHROWER: return 3500;
+        case ITEM_PRIMARY_GRENADE_LAUNCHER: return 3000;
         case ITEM_MELEE_SHIELD:    return 1200;
         // Role-specific shop options (before role-specific discounts).
         case ITEM_ROLE_STRONG_AIRSTRIKE: return 700;

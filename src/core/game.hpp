@@ -89,6 +89,7 @@ public:
     friend class AntiPersonnelMine; ///< plants mines through Game::placeApMine
     friend class Flamethrower;       ///< emits fuel jets through Game
     friend class RiotShield;         ///< shield kick / flash / sidearm actions
+    friend class GrenadeLauncher;    ///< fires grenades with explicit fuse modes
     /**
      * @brief Construct a new Game object
      * 
@@ -536,6 +537,17 @@ public:
     }
     /// Smoke-system tests: spawn a cloud and inspect / manipulate it.
     void debugSpawnSmokeForTest(const glm::vec3& at) { spawnSmokeCloud(at); }
+    void debugSpawnGasForTest(const glm::vec3& at) { spawnGasCloud(at); }
+    int debugActiveGasCloudsForTest() const {
+        int n = 0;
+        for (const GasCloud& cloud : gasClouds_) if (cloud.active) ++n;
+        return n;
+    }
+    int debugActiveExplosionsForTest() const {
+        int n = 0;
+        for (const Explosion& e : explosions) if (e.active) ++n;
+        return n;
+    }
     int debugActiveSmokeCloudsForTest() const {
         int n = 0;
         for (const SmokeCloud& cloud : smokeClouds) if (cloud.active) ++n;
@@ -612,9 +624,11 @@ public:
     }
     /// Fire a real projectile (bypasses weapon cooldowns) for effect tests.
     void debugSpawnProjectileForTest(const glm::vec3& at, const glm::vec3& velocity,
-                                     int type, int ammoType, uint32_t owner = 0) {
-        createProjectile(at, velocity, 2.0f, owner, type,
-                         static_cast<ammo::Type>(ammoType));
+                                     int type, int ammoType, uint32_t owner = 0,
+                                     int fuseMode = -1, float fuseTime = -1.0f,
+                                     float lifetime = 2.0f) {
+        createProjectile(at, velocity, lifetime, owner, type,
+                         static_cast<ammo::Type>(ammoType), fuseMode, fuseTime);
     }
     int debugActiveProjectilesForTest() const { return activeProjectiles; }
     /// Spawn a practice target in front of the given feet position.
@@ -1113,6 +1127,33 @@ public:
         }
         return false;
     }
+    /// Detailed snapshot of the first active projectile (grenade fuse/bounce tests).
+    bool debugFirstProjectileStateForTest(glm::vec3& position,
+                                          glm::vec3& velocity, int& type,
+                                          bool& timeFused,
+                                          float& fuseTimer) const {
+        for (int i = 0; i < MAX_PROJECTILES; ++i) {
+            if (!projectiles[i].active) continue;
+            position = projectiles[i].position;
+            velocity = projectiles[i].velocity;
+            type = projectiles[i].type;
+            timeFused = projectiles[i].timeFused;
+            fuseTimer = projectiles[i].fuseTimer;
+            return true;
+        }
+        return false;
+    }
+    /// Spawn a projectile with an explicit fuse mode for tests (-1 = auto).
+    bool debugSpawnFusedProjectileForTest(const glm::vec3& at,
+                                          const glm::vec3& velocity,
+                                          int type, int ammoType,
+                                          int fuseMode, float fuseTime,
+                                          float lifetime = 2.0f,
+                                          uint32_t owner = 0) {
+        return createProjectile(at, velocity, lifetime, owner, type,
+                                static_cast<ammo::Type>(ammoType),
+                                fuseMode, fuseTime);
+    }
 
     /// Write the current settings to the settings file.
     bool saveSettings();
@@ -1188,11 +1229,14 @@ public:
      * @param owner Owner ID (0 for local player)
      * @param type Projectile type (0=pistol, 1=grenade, 2=flashbang, 3=shotgun, 4=sniper, 5=rpg, 6=gatling)
      * @param ammoType Round / warhead profile (FMJ / AP / JHP / APHE or HE / HEAT / TANDEM)
+     * @param fuseMode -1 = auto (timed for HE grenades), 0 = impact, 1 = timed
+     * @param fuseTime Seconds to detonation for a timed fuse (<=0 uses lifetime)
      * @return true if projectile was created, false if max projectiles reached
      */
     bool createProjectile(const glm::vec3& position, const glm::vec3& velocity,
                           float lifetime, uint32_t owner, int type = 0,
-                          ammo::Type ammoType = ammo::FMJ);
+                          ammo::Type ammoType = ammo::FMJ,
+                          int fuseMode = -1, float fuseTime = -1.0f);
     int getActiveProjectiles() const { return activeProjectiles; }
     const Camera& getCamera() const { return camera; }
 
@@ -1297,6 +1341,7 @@ private:
     GatlingGun* gatlingGun = nullptr;
     AntiPersonnelMine* apMine = nullptr;
     Flamethrower* flamethrower = nullptr;
+    GrenadeLauncher* grenadeLauncher = nullptr;
 
     /// Sniper scope (held SCOPE binding, right mouse by default): zooms the
     /// camera and draws the scope overlay while the sniper is held.
@@ -1386,7 +1431,8 @@ private:
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
         SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
         FLAMETHROWER,    ///< primary: continuous burning fuel jet
-        SHIELD           ///< melee slot: riot shield + upgrades
+        SHIELD,          ///< melee slot: riot shield + upgrades
+        GRENADE_LAUNCHER ///< primary: launches impact / timed bouncing grenades
     };
     
     /// Current weapon
@@ -1721,6 +1767,10 @@ private:
         /// A shrapnel fragment: it can hurt, but never fragments or burns
         /// again (otherwise one round would cascade into an explosion).
         bool isFragment = false;
+        /// Explosion shrapnel: a small projectile that carries its own damage
+        /// and stops on the first body / wall hit.
+        bool isShrapnel = false;
+        float shrapnelDamage = 0.0f;
         /// Flame-puff state (type 9): age / total life, current radius, and a
         /// deterministic turbulence seed. hitMask prevents one puff hitting
         /// the same body every frame (enemy bits 0-9, remote bits 10-25,
@@ -1730,6 +1780,14 @@ private:
         float radius = 0.0f;
         float seed = 0.0f;
         uint32_t hitMask = 0;
+        /// Timed-fuse grenade: bounces off walls / slides on the floor and
+        /// detonates when fuseTimer reaches zero instead of on impact.
+        bool timeFused = false;
+        float fuseTimer = 0.0f;
+        float fuseDuration = 0.0f;
+        bool grounded = false;
+        int bounces = 0;
+        int groundTextureId = -1; ///< MapBlock::textureId of the floor it rests on
     };
     
     /// Bullet hole structure for wall impacts
@@ -1830,12 +1888,16 @@ private:
     
     /// Explosion structure for grenade effects
     struct Explosion {
-        glm::vec3 position;
-        float scale;
-        float maxScale;
-        float lifetime;
-        bool active;
-        glm::vec3 color;
+        glm::vec3 position{0.0f};
+        float scale = 0.0f;
+        float maxScale = 0.0f;
+        float lifetime = 0.0f;
+        bool active = false;
+        glm::vec3 color{1.0f, 0.45f, 0.1f};
+        /// Lifetime tracking for the particle fireball / smoke renderer.
+        float age = 0.0f;
+        float duration = 0.0f; ///< <=0: initialise from lifetime on first update
+        float seed = 0.0f;
     };
 
     /// A bullet tunnel punched through a smoke cloud. It fades out so the
@@ -1868,6 +1930,22 @@ private:
     static constexpr float kSmokeCloudHeight = 4.2f;
     static constexpr int MAX_SMOKE_CLOUDS = 6;
     SmokeCloud smokeClouds[MAX_SMOKE_CLOUDS];
+
+    /// Lingering toxic gas cloud from a gas grenade shell.
+    struct GasCloud {
+        bool active = false;
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        float radius = 4.2f;
+        float height = 3.4f;
+        float age = 0.0f;
+        float lifetime = 9.0f;
+        float tickTimer = 0.0f;
+        float dps = 14.0f;
+        float seed = 0.0f;
+    };
+    static constexpr int MAX_GAS_CLOUDS = 6;
+    GasCloud gasClouds_[MAX_GAS_CLOUDS];
 
     /// A short-lived marker where a tracer round was fired from. The bright
     /// trace shows enemies (and the player's own tracers tell bots) where the
@@ -2891,6 +2969,7 @@ private:
     bool hasPrimaryRpg_ = false;
     bool hasPrimaryGatling_ = false;
     bool hasPrimaryFlamethrower_ = false;
+    bool hasPrimaryGrenadeLauncher_ = false;
     bool hasHEGrenade_ = true;
     bool hasFlashbang_ = true;
     bool hasAPMine_ = false;
@@ -3410,6 +3489,14 @@ private:
 
     /// Pop a smoke canister and start a new smoke screen there.
     void spawnSmokeCloud(const glm::vec3& position);
+    /// Spawn a lingering toxic gas cloud from a gas grenade shell.
+    void spawnGasCloud(const glm::vec3& position);
+    /// Advance gas cloud ages and periodic damage ticks.
+    void updateGasClouds(float deltaTime);
+    /// Draw the gas clouds.
+    void renderGasClouds();
+    /// Detonate an EMP grenade: blue pulse, stun enemies / bots in radius.
+    void detonateEmpGrenade(const glm::vec3& position);
     /// Advance cloud ages, drift and close bullet holes again.
     void updateSmokeClouds(float deltaTime);
     /// Draw the smoke volume as many soft, semi-transparent puffs.

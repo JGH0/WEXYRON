@@ -2790,6 +2790,8 @@ bool Game::canOrderSupplyItem(economy::Item item) const {
         case economy::ITEM_PRIMARY_RPG:         return !hasPrimaryRpg_;
         case economy::ITEM_PRIMARY_GATLING:     return !hasPrimaryGatling_;
         case economy::ITEM_PRIMARY_FLAMETHROWER:return !hasPrimaryFlamethrower_;
+        case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:
+            return !hasPrimaryGrenadeLauncher_;
         case economy::ITEM_SIDEARM_PISTOL:      return hasProPistol_;  // swap back
         case economy::ITEM_SIDEARM_PRO_PISTOL:  return !hasProPistol_;
         case economy::ITEM_MELEE_KNIFE:         return meleeWeapon_ != KNIFE;

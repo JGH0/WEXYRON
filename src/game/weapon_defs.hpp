@@ -33,7 +33,7 @@ constexpr uint8_t kAllModes = kDeathmatch | kTeamVsTeam | kBombDefusal | kUndead
 constexpr uint8_t kCasualModes = kDeathmatch | kTeamVsTeam | kUndead;
 
 /// Weapon ids match Game::WeaponType / systems/weapon.hpp.
-constexpr int kWeaponCount = 16;
+constexpr int kWeaponCount = 17;
 
 /// Buyable weapon upgrades. Stored as a bitmask per carried weapon.
 enum Upgrade : uint16_t {
@@ -85,6 +85,7 @@ inline const Def& def(int weaponId) {
         {"SMOKE GRENADE", 0.4f, kAllModes},
         {"FLAMETHROWER", 7.5f, kAllModes},      ///< continuous fuel jet + ground fire
         {"SHIELD",      4.5f, kAllModes},       ///< riot shield (melee slot)
+        {"GRENADE LAUNCHER", 5.5f, kAllModes},  ///< primary: impact/timed grenades
     };
     return kDefs[(weaponId >= 0 && weaponId < kWeaponCount) ? weaponId : 0];
 }
@@ -112,6 +113,7 @@ inline int magazineSize(int weaponId) {
         case 10:          return 1;    // RPG
         case 11:          return 100;  // gatling belt
         case 14:          return flamethrower::kFuelPerTank; // fuel tank
+        case 16:          return 4;    // grenade launcher cylinder
         default:          return 0;
     }
 }
@@ -131,6 +133,7 @@ inline float reloadSeconds(int weaponId) {
         case 10:          return 2.2f;
         case 11:          return 3.2f;
         case 14:          return 3.2f;  // swap the fuel tank
+        case 16:          return 2.6f;  // reload the launcher cylinder
         default:          return 0.0f;
     }
 }
@@ -157,6 +160,7 @@ inline int itemWeaponId(int item) {
         case economy::ITEM_GRENADE_AP_MINE:      return 12;
         case economy::ITEM_SMOKE_GRENADE:        return 13;
         case economy::ITEM_PRIMARY_FLAMETHROWER: return 14;
+        case economy::ITEM_PRIMARY_GRENADE_LAUNCHER: return 16;
         case economy::ITEM_MELEE_KNIFE:          return 5;
         case economy::ITEM_MELEE_AXE:            return 6;
         case economy::ITEM_MELEE_MACE:           return 7;
@@ -185,6 +189,11 @@ inline int itemAmmoType(int item) {
         case economy::ITEM_AMMO_SABOT:      return ammo::SABOT;
         case economy::ITEM_AMMO_SUBSONIC:   return ammo::SUBSONIC;
         case economy::ITEM_AMMO_INCENDIARY: return ammo::INCENDIARY;
+        case economy::ITEM_AMMO_GL_STANDARD: return ammo::GL_STANDARD;
+        case economy::ITEM_AMMO_GL_EMP:      return ammo::GL_EMP;
+        case economy::ITEM_AMMO_GL_IMPACT:   return ammo::GL_IMPACT;
+        case economy::ITEM_AMMO_GL_SMOKE:    return ammo::GL_SMOKE;
+        case economy::ITEM_AMMO_GL_GAS:      return ammo::GL_GAS;
         default:                        return -1;
     }
 }
@@ -206,6 +215,11 @@ inline int itemForAmmoType(int ammoType) {
         case ammo::SABOT:      return economy::ITEM_AMMO_SABOT;
         case ammo::SUBSONIC:   return economy::ITEM_AMMO_SUBSONIC;
         case ammo::INCENDIARY: return economy::ITEM_AMMO_INCENDIARY;
+        case ammo::GL_STANDARD: return economy::ITEM_AMMO_GL_STANDARD;
+        case ammo::GL_EMP:      return economy::ITEM_AMMO_GL_EMP;
+        case ammo::GL_IMPACT:   return economy::ITEM_AMMO_GL_IMPACT;
+        case ammo::GL_SMOKE:    return economy::ITEM_AMMO_GL_SMOKE;
+        case ammo::GL_GAS:      return economy::ITEM_AMMO_GL_GAS;
         default:           return economy::ITEM_NONE;
     }
 }
@@ -243,6 +257,10 @@ inline uint32_t ammoMaskForWeapon(int weaponId) {
         case 10:         // RPG warheads
             return ammoBit(ammo::HE) | ammoBit(ammo::HEAT) |
                    ammoBit(ammo::TANDEM);
+        case 16:         // grenade launcher shells
+            return ammoBit(ammo::GL_STANDARD) | ammoBit(ammo::GL_EMP) |
+                   ammoBit(ammo::GL_IMPACT) | ammoBit(ammo::GL_SMOKE) |
+                   ammoBit(ammo::GL_GAS);
         default:
             return 0u;
     }
@@ -254,7 +272,9 @@ inline bool ammoAllowedForWeapon(int weaponId, int ammoType) {
 
 /// The round a weapon loads when the match starts / the loadout is reset.
 inline int defaultAmmoForWeapon(int weaponId) {
-    return weaponId == 10 ? ammo::HE : ammo::FMJ;
+    if (weaponId == 10) return ammo::HE;
+    if (weaponId == 16) return ammo::GL_STANDARD;
+    return ammo::FMJ;
 }
 
 // ── Wall penetration ────────────────────────────────────────────────────────
@@ -291,6 +311,38 @@ inline float wallResistance(int textureId) {
         case 6: return 0.90f;  // ice
         case 7: return 0.45f;  // dirt
         default: return 1.50f;
+    }
+}
+
+/// Exponential sliding-friction coefficient for grenades resting on a floor
+/// material (1/s). Higher numbers stop a sliding grenade sooner. Ice barely
+/// slows it; grass, sand and dirt grab it quickly.
+inline float floorSlideFriction(int textureId) {
+    switch (textureId) {
+        case 0: return 12.0f;  // grass
+        case 1: return 6.5f;   // stone
+        case 2: return 7.5f;   // brick
+        case 3: return 4.5f;   // metal
+        case 4: return 8.5f;   // wood
+        case 5: return 14.0f;  // sand
+        case 6: return 1.2f;   // ice
+        case 7: return 11.0f;  // dirt
+        default: return 7.0f;
+    }
+}
+
+/// Initial tangential speed kept on the first floor impact for a material.
+inline float floorImpactGrip(int textureId) {
+    switch (textureId) {
+        case 0: return 0.62f;  // grass
+        case 1: return 0.74f;  // stone
+        case 2: return 0.70f;  // brick
+        case 3: return 0.82f;  // metal
+        case 4: return 0.68f;  // wood
+        case 5: return 0.55f;  // sand
+        case 6: return 0.96f;  // ice
+        case 7: return 0.66f;  // dirt
+        default: return 0.72f;
     }
 }
 
@@ -333,6 +385,8 @@ inline uint16_t upgradeMaskForWeapon(int weaponId) {
                    UPG_THERMAL_SCOPE | UPG_DRUM_MAG;
         case 10:                   // RPG
             return UPG_EXTENDED_MAG | UPG_SCOPE;
+        case 16:                   // grenade launcher
+            return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_SCOPE;
         case 1:                    // pump shotgun
             return UPG_EXTENDED_MAG | UPG_RECOIL | UPG_LASER;
         case 11:                   // gatling gun

@@ -398,7 +398,7 @@ void NetworkClient::sendPing() {
 
 void NetworkClient::sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel,
                                         float lifetime, uint8_t type,
-                                        uint8_t ammoType) {
+                                        uint8_t ammoType, uint8_t fuseMode) {
     if (!connected) return;
 
     ProjectileSpawnPacket packet;
@@ -418,6 +418,7 @@ void NetworkClient::sendProjectileSpawn(const glm::vec3& pos, const glm::vec3& v
     packet.lifetime = lifetime;
     packet.projectileType = type;
     packet.ammoType = ammoType;
+    packet.fuseMode = fuseMode ? 1u : 0u;
     packet.ownerId = clientId;
 
     sendPacket(&packet, sizeof(packet));
@@ -1318,6 +1319,7 @@ void NetworkServer::processPacket(const void* data, size_t size, const sockaddr_
             spawn->ownerId = owner->id;
             if (spawn->projectileType > 9) break;
             if (spawn->lifetime <= 0.0f || spawn->lifetime > 10.0f) break;
+            spawn->fuseMode = spawn->fuseMode ? 1u : 0u;
 
             if (onProjectileSpawned) {
                 onProjectileSpawned(owner->id, *spawn);
@@ -1703,8 +1705,9 @@ void NetworkServer::broadcastPlayerState(uint32_t playerId, const glm::vec3& pos
 }
 
 void NetworkServer::broadcastProjectileSpawn(const glm::vec3& pos, const glm::vec3& vel,
-                                              float lifetime, uint8_t type, uint32_t ownerId) {
-    ProjectileSpawnPacket packet;
+                                              float lifetime, uint8_t type, uint32_t ownerId,
+                                              uint8_t fuseMode) {
+    ProjectileSpawnPacket packet{};
     packet.header.magic = PACKET_MAGIC;
     packet.header.type = PACKET_PROJECTILE_SPAWN;
     packet.header.sequence = 0;
@@ -1720,6 +1723,8 @@ void NetworkServer::broadcastProjectileSpawn(const glm::vec3& pos, const glm::ve
     packet.velZ = vel.z;
     packet.lifetime = lifetime;
     packet.projectileType = type;
+    packet.ammoType = 0;
+    packet.fuseMode = fuseMode ? 1u : 0u;
     packet.ownerId = ownerId;
     
     broadcastPacket(&packet, sizeof(packet));
@@ -1855,8 +1860,9 @@ void NetworkServer::broadcastPlayerStateToMap(uint32_t playerId, const std::stri
 
 void NetworkServer::broadcastProjectileSpawnToMap(const std::string& mapName, const glm::vec3& pos,
                                                  const glm::vec3& vel, float lifetime,
-                                                 uint8_t type, uint32_t ownerId) {
-    ProjectileSpawnPacket packet;
+                                                 uint8_t type, uint32_t ownerId,
+                                                 uint8_t fuseMode) {
+    ProjectileSpawnPacket packet{};
     packet.header.magic = PACKET_MAGIC;
     packet.header.type = PACKET_PROJECTILE_SPAWN;
     packet.header.sequence = 0;
@@ -1872,6 +1878,8 @@ void NetworkServer::broadcastProjectileSpawnToMap(const std::string& mapName, co
     packet.velZ = vel.z;
     packet.lifetime = lifetime;
     packet.projectileType = type;
+    packet.ammoType = 0;
+    packet.fuseMode = fuseMode ? 1u : 0u;
     packet.ownerId = ownerId;
 
     broadcastToMap(mapName, &packet, sizeof(packet), ownerId);

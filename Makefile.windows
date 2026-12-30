@@ -190,7 +190,7 @@ $(BIN_DIR)/physics_world_test.exe: tests/physics_world_test.cpp $(BUILD_DIR)/skp
 # GL tests that drive the real Game (need a window; run from build/bin so
 # assets/ resolves). render_capture_test captures/compares reference images
 # for renderer refactors and backend parity.
-GAME_TESTS = render_test render_capture_test hud_test menu_smoke_test map_loader_test flamethrower_test undead_test
+GAME_TESTS = render_test render_capture_test hud_test menu_smoke_test map_loader_test flamethrower_test grenade_launcher_test undead_test
 GAME_TEST_OBJECTS = $(filter-out $(MAIN_OBJECT),$(ALL_OBJECTS))
 render-tests: $(addprefix $(BIN_DIR)/,$(addsuffix .exe,$(GAME_TESTS)))
 

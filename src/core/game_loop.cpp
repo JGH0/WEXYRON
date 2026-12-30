@@ -181,6 +181,8 @@ void Game::update(float deltaTime) {
 
         // Smoke clouds: age out, drift after blast pushes, close bullet holes.
         updateSmokeClouds(deltaTime);
+        // Gas grenade clouds: age out and tick poison damage.
+        updateGasClouds(deltaTime);
 
         // Incendiary burns and tracer reveal markers.
         updateBurns(deltaTime);
@@ -406,6 +408,7 @@ void Game::render() {
         // Smoke screens (submitted after the opaque effects so their blended
         // puffs layer on top of them).
         renderSmokeClouds();
+        renderGasClouds();
 
         // Burning ground patches and the continuous fuel jet (alpha-blended
         // flame volumes; the opaque projectile loop skips type 9).
@@ -426,9 +429,41 @@ void Game::render() {
                 model = glm::translate(model, projectiles[i].position);
 
                 if (projectiles[i].type == 1) {
-                    // Grenade
+                    // Grenade: tint by shell payload and blink as a timed fuse
+                    // burns down so the player can read what is incoming.
                     model = glm::scale(model, glm::vec3(0.2f, 0.2f, 0.2f));
-                    renderer.drawCube(model, glm::vec3(0.0f, 1.0f, 0.0f)); // Green for grenades
+                    glm::vec3 color(0.0f, 1.0f, 0.0f);
+                    const float pulse = 0.5f + 0.5f * std::sin(
+                        projectiles[i].fuseTimer * 18.0f);
+                    switch (projectiles[i].ammoType) {
+                        case ammo::GL_EMP:
+                            color = glm::mix(glm::vec3(0.20f, 0.45f, 1.0f),
+                                             glm::vec3(0.75f, 0.92f, 1.0f), pulse);
+                            break;
+                        case ammo::GL_SMOKE:
+                            color = glm::vec3(0.60f, 0.63f, 0.68f);
+                            break;
+                        case ammo::GL_GAS:
+                            color = glm::mix(glm::vec3(0.20f, 0.72f, 0.16f),
+                                             glm::vec3(0.62f, 0.95f, 0.30f), pulse);
+                            break;
+                        case ammo::GL_IMPACT:
+                            color = glm::vec3(1.0f, 0.36f, 0.10f);
+                            break;
+                        case ammo::GL_STANDARD:
+                            color = projectiles[i].timeFused
+                                ? glm::mix(glm::vec3(0.95f, 0.55f, 0.10f),
+                                           glm::vec3(1.0f, 0.92f, 0.35f), pulse)
+                                : glm::vec3(0.20f, 0.95f, 0.30f);
+                            break;
+                        default:
+                            if (projectiles[i].timeFused) {
+                                color = glm::mix(glm::vec3(1.0f, 0.55f, 0.10f),
+                                                 glm::vec3(1.0f, 0.92f, 0.35f), pulse);
+                            }
+                            break;
+                    }
+                    renderer.drawCube(model, color);
                 } else if (projectiles[i].type == 2) {
                     // Flashbang
                     model = glm::scale(model, glm::vec3(0.15f, 0.15f, 0.15f));

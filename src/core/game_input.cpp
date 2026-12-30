@@ -803,6 +803,14 @@ void Game::processGameInput(float deltaTime) {
         } else {
             inp.gameplayAltPressed = false;
         }
+    } else if (currentWeapon == GRENADE_LAUNCHER && currentWeaponInstance) {
+        // Grenade launcher alternate fire: lob a time-fused bouncing shell.
+        if (meleeAltDown && !inp.gameplayAltPressed &&
+            !roundIntermission && !bombInteraction && !roundFrozen &&
+            !buyPhaseBlocksShooting) {
+            currentWeaponInstance->altAttack(this);
+        }
+        inp.gameplayAltPressed = meleeAltDown;
     } else {
         inp.gameplayAltPressed = meleeAltDown;
     }

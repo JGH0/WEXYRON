@@ -63,6 +63,7 @@ const char* undeadShopItemDescription(economy::Item item) {
         case economy::ITEM_PRIMARY_RPG:         return "ROCKET LAUNCHER - SPLASH DAMAGE VS HORDES";
         case economy::ITEM_PRIMARY_GATLING:     return "RAPID-FIRE MINIGUN - SPIN UP THE BARREL";
         case economy::ITEM_PRIMARY_FLAMETHROWER:return "FUEL JET - BURNS GROUPS AND LEAVES FIRE POOLS";
+        case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:return "GRENADE LAUNCHER - TIME-FUSED RICOCHET GRENADES";
         case economy::ITEM_HE_GRENADE:          return "HIGH-EXPLOSIVE - CLEARS A CROWD IN ONE BLAST";
         case economy::ITEM_FLASHBANG:           return "DISORIENTS AND EXPOSES NEARBY UNDEAD";
         case economy::ITEM_GRENADE_AP_MINE:     return "PROXIMITY MINE - GUARDS A CORRIDOR WHILE YOU LOOT";
@@ -86,6 +87,11 @@ const char* undeadShopItemDescription(economy::Item item) {
         case economy::ITEM_AMMO_SUBSONIC:       return "QUIETER ROUND - LOWER VELOCITY AND RANGE";
         case economy::ITEM_AMMO_INCENDIARY:     return "BURNING DOT ROUND - TRACER REVEALS SHOOTER";
         case economy::ITEM_AMMO_FMJ:            return "BALANCED BASELINE AMMUNITION";
+        case economy::ITEM_AMMO_GL_STANDARD:    return "STANDARD GRENADE - TIME-FUSED HIGH EXPLOSIVE";
+        case economy::ITEM_AMMO_GL_EMP:         return "EMP GRENADE - DISABLES AND STUNS IN A PULSE";
+        case economy::ITEM_AMMO_GL_IMPACT:      return "IMPACT GRENADE - DETONATES ON CONTACT";
+        case economy::ITEM_AMMO_GL_SMOKE:       return "SMOKE GRENADE - DEPLOYS A VISION-BLOCKING CLOUD";
+        case economy::ITEM_AMMO_GL_GAS:         return "GAS GRENADE - RELEASES A LINGERING TOXIC CLOUD";
         default:                                 return "";
     }
 }
@@ -399,6 +405,8 @@ void Game::buildBuyMenuEntries() {
     add(economy::ITEM_PRIMARY_GATLING, "GATLING GUN", 1, 3, hasPrimaryGatling_);
     add(economy::ITEM_PRIMARY_FLAMETHROWER, "FLAMETHROWER", 1, 4,
         hasPrimaryFlamethrower_);
+    add(economy::ITEM_PRIMARY_GRENADE_LAUNCHER, "GRENADE LAUNCHER", 1, 5,
+        hasPrimaryGrenadeLauncher_);
 
     add(economy::ITEM_SIDEARM_PISTOL, "PISTOL", 2, 0, !hasProPistol_);
     add(economy::ITEM_SIDEARM_PRO_PISTOL, "PRO PISTOL", 2, 1, hasProPistol_);
@@ -441,7 +449,7 @@ void Game::buildBuyMenuEntries() {
     const float gridBottom = b.bottom - 44.0f;
     const float headerH = 22.0f;
     const float gapY = 8.0f;
-    const int maxRows = 5;
+    const int maxRows = 6;
     const float tileH = std::min(96.0f,
         ((gridBottom - gridTop) - headerH - (maxRows - 1) * gapY) / maxRows);
     for (BuyEntry& entry : buyEntries_) {
@@ -632,6 +640,14 @@ void Game::renderBuyMenuWeaponPreviews() {
                 addBox(worldCX + previewW * 0.16f, worldCY - 3.0f,
                        previewW * 0.26f, 13.0f, hazard);
                 break;
+            case 16: // grenade launcher fallback silhouette
+                addBox(worldCX + 2.0f, worldCY + 2.0f,
+                       previewW * 0.62f, 7.0f, metal);
+                addBox(worldCX - previewW * 0.10f, worldCY - 5.0f,
+                       previewW * 0.20f, 16.0f, dark);
+                addBox(worldCX + previewW * 0.28f, worldCY - 2.0f,
+                       8.0f, 12.0f, hazard);
+                break;
             case 15: // riot shield fallback silhouette with open window
                 addBox(worldCX, worldCY - 7.0f, previewW * 0.44f, 12.0f, metal);
                 addBox(worldCX, worldCY + 8.0f, previewW * 0.44f, 7.0f, metal);
@@ -754,6 +770,7 @@ void Game::renderBuyMenu() {
     else if (hasPrimaryRpg_)     primaryId = static_cast<int>(RPG);
     else if (hasPrimaryGatling_) primaryId = static_cast<int>(GATLING_GUN);
     else if (hasPrimaryFlamethrower_) primaryId = static_cast<int>(FLAMETHROWER);
+    else if (hasPrimaryGrenadeLauncher_) primaryId = static_cast<int>(GRENADE_LAUNCHER);
     const int sidearmId = (hasProPistol_ && lastSidearm_ == PRO_PISTOL)
                               ? static_cast<int>(PRO_PISTOL)
                               : static_cast<int>(PISTOL);
@@ -1103,6 +1120,7 @@ void Game::buildUpgradeEntries() {
         y += ammoHeaderH;
 
         const bool warheads = weaponId == 10;
+        const bool grenadeShells = weaponId == 16;
         for (size_t index = 0; index < ammoTypes.size(); ++index) {
             const int type = ammoTypes[index];
             // Column-major order keeps the keyboard up/down path vertical: it
@@ -1117,6 +1135,7 @@ void Game::buildUpgradeEntries() {
                 weapon_defs::itemForAmmoType(type));
             entry.label = ammo::name(entry.ammoType);
             if (warheads) entry.label += " WARHEAD";
+            else if (grenadeShells) entry.label += " SHELL";
             entry.owned = weaponAmmo(upgradeWeapon_) == entry.ammoType;
             const int cost = roles::priceFor(roleId, entry.ammoItem);
             if (entry.owned) {

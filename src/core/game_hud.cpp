@@ -49,6 +49,7 @@ bool weaponMagazineLook(int weaponId, MagazineLook& look) {
                     {0.0f, 0.0f, 0.0f}};
             return true;
         case 10: // RPG: no magazine, only the warhead colour band
+        case 16: // grenade launcher: coloured shell band on the tube
             look = {{0.0f, 0.030f, -0.560f},
                     {0.0f, 0.0f, 0.0f},
                     {0.0f, 0.0f, 0.0f},
@@ -322,8 +323,9 @@ void Game::drawWeaponMagazine(const glm::mat4& weaponTransform, int weaponId,
         }
     };
 
-    if (weaponId == 10) {
-        // Rocket launcher: a coloured band on the tube shows the warhead type.
+    if (weaponId == 10 || weaponId == 16) {
+        // Rocket launcher / grenade launcher: a coloured band on the tube
+        // shows the loaded warhead / shell type.
         submit(weaponTransform, look.anchor, glm::vec3(0.088f, 0.088f, 0.034f),
                look.rotation, stripe);
         submit(weaponTransform, look.anchor + glm::vec3(0.0f, 0.0f, 0.060f),
@@ -1106,13 +1108,13 @@ void Game::renderGameHUD() {
     // already shows the selected gun round and seat controls.
     if (activeVehicle_ < 0 && activeDeployedRifle_ < 0) {
         // ── Weapon + ammo (bottom-right) ────────────────────────────────────────
-        static const char* const kWeaponNames[16] = {"PISTOL", "SHOTGUN", "SNIPER",
+        static const char* const kWeaponNames[17] = {"PISTOL", "SHOTGUN", "SNIPER",
                                                      "GRENADE", "FLASHBANG", "KNIFE",
                                                      "BATTLE AXE", "MACE", "LUNGE MINE",
                                                      "PRO PISTOL", "RPG",
                                                      "GATLING GUN", "AP MINE",
                                                      "SMOKE", "FLAMETHROWER",
-                                                     "RIOT SHIELD"};
+                                                     "RIOT SHIELD", "GRENADE LAUNCHER"};
         static const char* const kSlotNames[5]   = {"PRIMARY", "SIDEARM", "MELEE",
                                                     "GRENADE 1", "GRENADE 2"};
         const int weaponIndex = glm::clamp(static_cast<int>(currentWeapon), 0,
@@ -1153,7 +1155,8 @@ void Game::renderGameHUD() {
         // The loaded round type, only for firearms (melee / throwables ignore it).
         if (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL ||
             currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
-            currentWeapon == RPG || currentWeapon == GATLING_GUN) {
+            currentWeapon == RPG || currentWeapon == GATLING_GUN ||
+            currentWeapon == GRENADE_LAUNCHER) {
             // Flamethrower uses fuel rather than loaded round types, so it does
             // not show an ammo stripe / round name.
             const ammo::Type loaded = currentWeaponInstance
@@ -1184,7 +1187,8 @@ void Game::renderGameHUD() {
         const int selectedSlot =
             (currentWeapon == PUMP_SHOTGUN || currentWeapon == SNIPER ||
              currentWeapon == RPG || currentWeapon == GATLING_GUN ||
-             currentWeapon == FLAMETHROWER) ? 0 :
+             currentWeapon == FLAMETHROWER ||
+             currentWeapon == GRENADE_LAUNCHER) ? 0 :
             (currentWeapon == PISTOL || currentWeapon == PRO_PISTOL) ? 1 :
             isMeleeWeapon(currentWeapon) ? 2 :
             (currentWeapon == GRENADE || currentWeapon == FLASHBANG ||
@@ -1196,7 +1200,8 @@ void Game::renderGameHUD() {
             const bool selected = (i == selectedSlot);
             const bool owned =
                 (i == 0) ? (hasPrimaryShotgun_ || hasPrimarySniper_ || hasPrimaryRpg_ ||
-                            hasPrimaryGatling_ || hasPrimaryFlamethrower_) :
+                            hasPrimaryGatling_ || hasPrimaryFlamethrower_ ||
+                            hasPrimaryGrenadeLauncher_) :
                 (i == 1) ? true :
                 (i == 2) ? true :
                 (i == 3) ? (grenadeTypeCount() >= 1) : (grenadeTypeCount() >= 2);
@@ -2097,6 +2102,30 @@ void Game::renderWeaponViewmodel() {
                 glm::vec3(0.045f, 0.045f, 0.60f), tube);
             add(glm::vec3(0.0f, 0.020f, -0.70f),
                 glm::vec3(0.060f, 0.020f, 0.03f), metal, glm::vec3(90.0f, 0.0f, 0.0f));
+            break;
+        }
+        case GRENADE_LAUNCHER: {
+            const glm::vec3 metal(0.30f, 0.31f, 0.33f);
+            const glm::vec3 dark(0.12f, 0.13f, 0.15f);
+            const glm::vec3 shell(0.72f, 0.56f, 0.18f);
+            // Short fat launcher tube with a cylinder and sight rails.
+            add(glm::vec3(0.0f, 0.025f, -0.30f),
+                glm::vec3(0.085f, 0.085f, 0.52f), metal);
+            add(glm::vec3(0.0f, 0.025f, -0.58f),
+                glm::vec3(0.110f, 0.110f, 0.10f), dark);
+            add(glm::vec3(0.0f, 0.025f, -0.50f),
+                glm::vec3(0.094f, 0.094f, 0.05f), shell);
+            add(glm::vec3(0.0f, -0.080f, 0.000f),
+                glm::vec3(0.070f, 0.140f, 0.090f), dark,
+                glm::vec3(-12.0f, 0.0f, 0.0f));
+            add(glm::vec3(0.0f, 0.085f, -0.30f),
+                glm::vec3(0.030f, 0.030f, 0.22f), dark);
+            addHands(true);
+            if (weaponRecoil_ > 0.50f) {
+                add(glm::vec3(0.0f, 0.030f, -0.66f),
+                    glm::vec3(0.14f, 0.14f, 0.14f),
+                    glm::vec3(1.0f, 0.62f, 0.12f));
+            }
             break;
         }
         case GATLING_GUN: {

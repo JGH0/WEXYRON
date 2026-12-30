@@ -535,7 +535,8 @@ void ServerBotManager::applyActions(NetworkServer& server, Runtime& runtime,
             case bots::Action::ThrowFlashbang: {
                 server.broadcastProjectileSpawnToMap(
                     runtime.mapName, action.origin, action.velocity, action.lifetime,
-                    action.projectileType, runtime.id);
+                    action.projectileType, runtime.id,
+                    (action.projectileType == 1 || action.projectileType == 2) ? 1u : 0u);
 
                 ServerProjectile projectile;
                 projectile.ownerId = runtime.id;

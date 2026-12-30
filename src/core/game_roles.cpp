@@ -332,7 +332,7 @@ void Game::applyRoleLoadout() {
     if (d.defaultAmmo >= 0) {
         const ammo::Type type = static_cast<ammo::Type>(d.defaultAmmo);
         const WeaponType guns[] = {PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER,
-                                   RPG, GATLING_GUN};
+                                   RPG, GATLING_GUN, GRENADE_LAUNCHER};
         for (WeaponType weapon : guns) {
             if (weaponOwned(weapon)) setWeaponAmmo(weapon, type);
         }
@@ -363,7 +363,7 @@ void Game::applyRoleSwitchLoadout() {
     if (d.defaultAmmo >= 0) {
         const ammo::Type type = static_cast<ammo::Type>(d.defaultAmmo);
         const WeaponType guns[] = {PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER,
-                                   RPG, GATLING_GUN};
+                                   RPG, GATLING_GUN, GRENADE_LAUNCHER};
         for (WeaponType weapon : guns) {
             if (weaponOwned(weapon)) setWeaponAmmo(weapon, type);
         }

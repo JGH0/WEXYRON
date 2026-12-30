@@ -946,7 +946,7 @@ void Game::handleJump() {
 
 bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity,
                             float lifetime, uint32_t owner, int type,
-                            ammo::Type ammoType) {
+                            ammo::Type ammoType, int fuseMode, float fuseTime) {
     lastCreatedProjectile_ = -1;
     // Find an inactive projectile slot
     for (int i = 0; i < MAX_PROJECTILES; i++) {
@@ -965,6 +965,8 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             projectiles[i].wallsPenetrated = 0;
             projectiles[i].distanceTravelled = 0.0f;
             projectiles[i].isFragment = false;
+            projectiles[i].isShrapnel = false;
+            projectiles[i].shrapnelDamage = 0.0f;
             projectiles[i].isMine = false;
             projectiles[i].armTimer = 0.0f;
             projectiles[i].age = 0.0f;
@@ -972,6 +974,18 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             projectiles[i].radius = (type == 9) ? flamethrower::kStartRadius : 0.0f;
             projectiles[i].seed = static_cast<float>(std::rand() % 1000) / 1000.0f;
             projectiles[i].hitMask = 0;
+            // Fuse mode: -1 auto = time-fused for thrown HE grenades, impact
+            // for everything else. Timed grenades bounce and slide, then
+            // explode when their fuse expires.
+            const bool timed = (fuseMode < 0) ? (type == 1) : (fuseMode != 0);
+            projectiles[i].timeFused = timed;
+            float fuse = fuseTime > 0.0f ? fuseTime
+                                         : (lifetime > 0.0f ? lifetime : 3.0f);
+            projectiles[i].fuseTimer = timed ? fuse : 0.0f;
+            projectiles[i].fuseDuration = timed ? fuse : 0.0f;
+            projectiles[i].grounded = false;
+            projectiles[i].bounces = 0;
+            projectiles[i].groundTextureId = -1;
 
             // Tracer rounds leave a bright reveal where the shot came from.
             // Only other actors' tracers are revealed: the local player does
@@ -1022,10 +1036,14 @@ bool Game::createProjectile(const glm::vec3& position, const glm::vec3& velocity
             // shot from the input flags) keeps the type, pellet count and ammo
             // use identical on every client.
             if (owner == 0 && networkClient && networkClient->isConnected()) {
+                const float netLifetime = projectiles[i].timeFused
+                                              ? projectiles[i].fuseDuration
+                                              : lifetime;
                 networkClient->sendProjectileSpawn(
-                    position, projectiles[i].velocity, lifetime,
+                    position, projectiles[i].velocity, netLifetime,
                     static_cast<uint8_t>(type),
-                    static_cast<uint8_t>(projectiles[i].ammoType));
+                    static_cast<uint8_t>(projectiles[i].ammoType),
+                    projectiles[i].timeFused ? 1u : 0u);
             }
             return true;
         }
@@ -1048,6 +1066,7 @@ void Game::shoot() {
                  currentWeapon == MACE)         kick = 0.12f;
         else if (currentWeapon == LUNGE_MINE)   kick = 0.45f;
         else if (currentWeapon == FLAMETHROWER) kick = 0.06f;  // continuous stream
+        else if (currentWeapon == GRENADE_LAUNCHER) kick = 0.85f;
         else if (currentWeapon == GRENADE ||
                  currentWeapon == FLASHBANG ||
                  currentWeapon == SMOKE_GRENADE)    kick = 0.25f;
@@ -1078,7 +1097,9 @@ void Game::switchWeapon(WeaponType weapon) {
     currentWeapon = weapon;
     weaponSwitch_ = 1.0f;   // lower the old gun / raise the new one
     weaponInspect_ = 0.0f;  // a switch always returns to the normal pose
-    if (weapon == PUMP_SHOTGUN || weapon == SNIPER) lastPrimary_ = weapon;
+    if (weapon == PUMP_SHOTGUN || weapon == SNIPER || weapon == RPG ||
+        weapon == GATLING_GUN || weapon == FLAMETHROWER ||
+        weapon == GRENADE_LAUNCHER) lastPrimary_ = weapon;
     if (weapon == PISTOL || weapon == PRO_PISTOL) lastSidearm_ = weapon;
     if (weapon == GRENADE || weapon == FLASHBANG ||
         weapon == AP_MINE || weapon == SMOKE_GRENADE) lastGrenade_ = weapon;
@@ -1169,24 +1190,30 @@ void Game::switchWeapon(WeaponType weapon) {
                       << (infiniteAmmoMode ? "∞" : std::to_string(flamethrower->getAmmo()))
                       << std::endl;
             break;
+        case GRENADE_LAUNCHER:
+            currentWeaponInstance = grenadeLauncher;
+            std::cout << "Switched to Grenade Launcher! Ammo: "
+                      << (infiniteAmmoMode ? "∞" : std::to_string(grenadeLauncher ? grenadeLauncher->getAmmo() : 0))
+                      << std::endl;
+            break;
     }
 }
 
 void Game::cycleWeapon(int direction) {
     // Mouse-wheel order: pistol, primaries, melee group, throwables. Weapons
     // the current loadout does not own are skipped.
-    static const WeaponType kOrder[16] = {
+    static const WeaponType kOrder[17] = {
         PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER, KNIFE, BATTLE_AXE, MACE,
         LUNGE_MINE, SHIELD, GRENADE, FLASHBANG, RPG, GATLING_GUN, AP_MINE,
-        SMOKE_GRENADE, FLAMETHROWER
+        SMOKE_GRENADE, FLAMETHROWER, GRENADE_LAUNCHER
     };
     int index = 0;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < 17; ++i) {
         if (kOrder[i] == currentWeapon) { index = i; break; }
     }
     const int step = direction >= 0 ? 1 : -1;
-    for (int offset = 1; offset <= 16; ++offset) {
-        const int candidate = ((index + step * offset) % 16 + 16) % 16;
+    for (int offset = 1; offset <= 17; ++offset) {
+        const int candidate = ((index + step * offset) % 17 + 17) % 17;
         if (kOrder[candidate] == currentWeapon) continue;
         if (!weaponOwned(kOrder[candidate])) continue;
         switchWeapon(kOrder[candidate]);
@@ -1240,6 +1267,7 @@ void Game::selectWeaponSlot(int slot) {
             else if (hasPrimaryRpg_)     switchWeapon(RPG);
             else if (hasPrimaryGatling_) switchWeapon(GATLING_GUN);
             else if (hasPrimaryFlamethrower_) switchWeapon(FLAMETHROWER);
+            else if (hasPrimaryGrenadeLauncher_) switchWeapon(GRENADE_LAUNCHER);
             else                         playDryFire();
             break;
         case Weapon::SLOT_SIDEARM:
@@ -1994,7 +2022,8 @@ void Game::dropWeapon() {
     const WeaponType dropped = currentWeapon;
     const bool droppable = dropped == PUMP_SHOTGUN || dropped == SNIPER ||
                            dropped == RPG || dropped == GATLING_GUN ||
-                           dropped == FLAMETHROWER || dropped == PRO_PISTOL;
+                           dropped == FLAMETHROWER ||
+                           dropped == GRENADE_LAUNCHER || dropped == PRO_PISTOL;
     if (!droppable || !spawnDroppedWeaponPickup(dropped, origin, launch, 30.0f)) {
         return;   // pool full / fallback gear: keep the weapon rather than lose it
     }
@@ -2004,6 +2033,7 @@ void Game::dropWeapon() {
         case RPG:          hasPrimaryRpg_ = false; break;
         case GATLING_GUN:  hasPrimaryGatling_ = false; break;
         case FLAMETHROWER: hasPrimaryFlamethrower_ = false; break;
+        case GRENADE_LAUNCHER: hasPrimaryGrenadeLauncher_ = false; break;
         case PRO_PISTOL:   hasProPistol_ = false; break;
         default: break;
     }
@@ -2192,6 +2222,7 @@ int ammoDropRoundsForWeapon(int weapon) {
         case 10:         return 1;   // RPG
         case 11:         return 60;  // gatling
         case 14:         return 24;  // flamethrower
+        case 16:         return 2;   // grenade launcher
         default:         return 0;
     }
 }
@@ -2217,6 +2248,7 @@ void Game::maybeDropUndeadAmmo(const Enemy& enemy) {
         ammoDropRoundsForWeapon(static_cast<int>(currentWeapon)) > 0) {
         dropWeapon = currentWeapon;
     } else if (hasPrimaryFlamethrower_) dropWeapon = FLAMETHROWER;
+    else if (hasPrimaryGrenadeLauncher_) dropWeapon = GRENADE_LAUNCHER;
     else if (hasPrimaryGatling_)      dropWeapon = GATLING_GUN;
     else if (hasPrimaryRpg_)          dropWeapon = RPG;
     else if (hasPrimarySniper_)       dropWeapon = SNIPER;
@@ -2370,6 +2402,24 @@ void Game::updateProjectiles(float deltaTime) {
         {
             // Store position before update
             glm::vec3 prevPos = projectiles[i].position;
+
+            // A timed grenade that has settled on the floor keeps sliding
+            // briefly: horizontal speed decays exponentially each frame until
+            // friction brings it to rest.
+            if (projectiles[i].timeFused && projectiles[i].grounded) {
+                const float friction = weapon_defs::floorSlideFriction(
+                    projectiles[i].groundTextureId);
+                const float slide = std::exp(-friction * deltaTime);
+                projectiles[i].velocity.x *= slide;
+                projectiles[i].velocity.z *= slide;
+                const float planar = std::sqrt(
+                    projectiles[i].velocity.x * projectiles[i].velocity.x +
+                    projectiles[i].velocity.z * projectiles[i].velocity.z);
+                if (planar < 0.04f) {
+                    projectiles[i].velocity.x = 0.0f;
+                    projectiles[i].velocity.z = 0.0f;
+                }
+            }
             
             // Ballistic drop per projectile type. Bullets, grenades and
             // flashbangs fall at the full rate; an RPG rocket is powered and
@@ -2390,6 +2440,7 @@ void Game::updateProjectiles(float deltaTime) {
             // frame's swept segment so fast rounds cannot skip the cloud.
             const int ptype = projectiles[i].type;
             if ((ptype == 0 || ptype == 3 || ptype == 4 || ptype == 6) &&
+                !projectiles[i].isShrapnel &&
                 glm::length(projectiles[i].position - prevPos) > 0.001f) {
                 carveSmokeHoles(prevPos, projectiles[i].position, 0.9f);
             }
@@ -2399,6 +2450,8 @@ void Game::updateProjectiles(float deltaTime) {
             bool isFlashbang = projectiles[i].type == 2;
             bool isRpg = projectiles[i].type == 5;
             bool isSmoke = projectiles[i].type == 8;
+            const bool timedThrowable = projectiles[i].timeFused &&
+                                        (isGrenade || isFlashbang || isSmoke);
 
             auto detonateAndDeactivate = [&](const glm::vec3& atPos) {
                 if (projectiles[i].detonated || !projectiles[i].active) return; // Prevent double detonation
@@ -2423,7 +2476,7 @@ void Game::updateProjectiles(float deltaTime) {
 
             // Deployed riot-shield walls block projectiles (and absorb shots
             // on their bullet-resistant window when that upgrade is fitted).
-            if (projectiles[i].active &&
+            if (!timedThrowable && projectiles[i].active &&
                 checkShieldWallProjectile(projectiles[i], prevPos,
                                           projectiles[i].position)) {
                 continue;
@@ -2431,48 +2484,118 @@ void Game::updateProjectiles(float deltaTime) {
 
             // FPV drones are small flying targets: any bullet can shoot them
             // down (the owner's own shot is ignored).
-            if (projectiles[i].active &&
+            if (!timedThrowable && projectiles[i].active &&
                 checkProjectileDroneCollision(projectiles[i], prevPos)) {
                 continue;
             }
             
-            // Check map block collisions for grenades/flashbangs (they should bounce, not stick)
+            // Map block collisions for grenades/flashbangs/rockets/smoke.
+            // Impact-fused throwables detonate on contact; timed grenades
+            // bounce off the surface (with a little loss) and slide on floors.
             if ((isGrenade || isFlashbang || isRpg || isSmoke) && currentMap) {
                 const std::vector<MapBlock>& blocks = currentMap->getCollisionBlocks();
-                glm::vec3 rayDir = projectiles[i].position - prevPos;
-                float rayLength = glm::length(rayDir);
-                
-                if (rayLength > 0.001f) {
-                    rayDir = rayDir / rayLength; // Normalize
-                }
-                
-                for (const MapBlock& block : blocks) {
-                    if (!block.solid) continue;
+                const glm::vec3 seg = projectiles[i].position - prevPos;
+                const float segLength = glm::length(seg);
+                const glm::vec3 rayDir =
+                    segLength > 0.0001f ? seg / segLength : glm::vec3(0.0f);
 
-                    // Direct hit (slow grenades) respects the block rotation.
-                    if (block.containsPoint(projectiles[i].position)) {
-                        // No bounce: detonate on impact.
-                        detonateAndDeactivate(projectiles[i].position);
-                        break;
-                    }
+                bool surfaceHit = false;
+                float nearestT = std::numeric_limits<float>::infinity();
+                glm::vec3 hitPoint = projectiles[i].position;
+                glm::vec3 hitNormal(0.0f, 1.0f, 0.0f);
+                const MapBlock* hitBlock = nullptr;
 
-                    // Swept collision for fast-moving grenades, against the
-                    // real oriented block box.
-                    if (rayLength > 0.1f) {
+                if (segLength > 0.0001f) {
+                    for (const MapBlock& block : blocks) {
+                        if (!block.solid) continue;
                         const MapBlockRayHit hit =
-                            intersectMapBlockRay(block, prevPos, rayDir, rayLength);
-                        if (hit.hit) {
-                            // Position grenade just before the impact point.
-                            projectiles[i].position =
-                                prevPos + rayDir * std::max(0.0f, hit.distance - 0.01f);
-
-                            // No bounce: detonate on impact.
-                            detonateAndDeactivate(projectiles[i].position);
-                            break;
+                            intersectMapBlockRay(block, prevPos, rayDir, segLength);
+                        if (hit.hit && hit.distance <= segLength + 0.001f &&
+                            hit.distance < nearestT) {
+                            nearestT = hit.distance;
+                            hitPoint = hit.point;
+                            hitNormal = hit.normal;
+                            hitBlock = &block;
+                            surfaceHit = true;
                         }
                     }
                 }
-                
+                // Fallback for a projectile that ended inside a block (e.g.
+                // spawned embedded or moved less than a frame's epsilon):
+                // push it out through the nearest oriented face.
+                if (!surfaceHit) {
+                    for (const MapBlock& block : blocks) {
+                        if (!block.solid ||
+                            !block.containsPoint(projectiles[i].position)) continue;
+                        glm::vec3 ax, ay, az;
+                        mapBlockBasis(block, ax, ay, az);
+                        const glm::vec3 rel = projectiles[i].position - block.position;
+                        const glm::vec3 local(glm::dot(rel, ax), glm::dot(rel, ay),
+                                              glm::dot(rel, az));
+                        const glm::vec3 half = block.scale * 0.5f;
+                        int axis = 0;
+                        float bestPen = 1.0e30f;
+                        for (int a = 0; a < 3; ++a) {
+                            const float pen = half[a] - std::abs(local[a]);
+                            if (pen < bestPen) { bestPen = pen; axis = a; }
+                        }
+                        const glm::vec3 axes[3] = {ax, ay, az};
+                        const float sign = local[axis] >= 0.0f ? 1.0f : -1.0f;
+                        hitNormal = axes[axis] * sign;
+                        hitPoint = projectiles[i].position + hitNormal * bestPen;
+                        hitBlock = &block;
+                        surfaceHit = true;
+                        break;
+                    }
+                }
+
+                if (surfaceHit) {
+                    if (timedThrowable) {
+                        // Keep the grenade on the surface and reflect the
+                        // normal velocity component. Floors use a lower
+                        // restitution and keep some tangential speed so it
+                        // skids before friction stops it.
+                        projectiles[i].position = hitPoint + hitNormal * 0.015f;
+                        glm::vec3 v = projectiles[i].velocity;
+                        const float vn = glm::dot(v, hitNormal);
+                        const bool floor = hitNormal.y > 0.55f;
+                        const int floorTex = hitBlock ? hitBlock->textureId : -1;
+                        const float restitution = floor ? 0.22f : 0.55f;
+                        const float tangentKeep = floor
+                            ? weapon_defs::floorImpactGrip(floorTex)
+                            : 0.88f;
+                        if (floor) projectiles[i].groundTextureId = floorTex;
+                        if (vn < 0.0f) {
+                            const glm::vec3 tangent = v - hitNormal * vn;
+                            float bounce = -vn * restitution;
+                            if (floor && bounce < 0.40f) bounce = 0.0f;
+                            v = tangent * tangentKeep + hitNormal * bounce;
+                            if (floor && bounce <= 0.0f) {
+                                v.y = 0.0f;
+                                projectiles[i].grounded = true;
+                            } else if (floor) {
+                                projectiles[i].grounded = false;
+                            }
+                        } else if (floor) {
+                            v.y = std::max(0.0f, v.y);
+                            projectiles[i].grounded = true;
+                        }
+                        if (!floor) projectiles[i].grounded = false;
+                        projectiles[i].velocity = v;
+                        projectiles[i].bounces += 1;
+                        if (projectiles[i].bounces <= 4) {
+                            playSoundEffect("bullet_impact",
+                                             projectiles[i].position, 0.35f, 1.2f);
+                        }
+                    } else {
+                        projectiles[i].position = hitPoint;
+                        detonateAndDeactivate(projectiles[i].position);
+                    }
+                }
+                if (timedThrowable) {
+                    projectilePrevPosInitialized[i] = true;
+                    projectilePrevPos[i] = projectiles[i].position;
+                }
                 // Store current position for next frame
                 prevGrenadePositions[i] = projectiles[i].position;
             }
@@ -2498,39 +2621,71 @@ void Game::updateProjectiles(float deltaTime) {
                 clamped.z = std::min(boundZ, std::max(-boundZ, clamped.z));
                 clamped.y = std::max(-9.8f, std::min(maxY - 0.1f, clamped.y));
 
-                detonateAndDeactivate(clamped);
-                continue;
+                // Timed grenades bounce off the map bounds and only detonate
+                // if they fall out of the bottom of the world.
+                if (timedThrowable && projectiles[i].position.y > -9.5f) {
+                    if (projectiles[i].position.x > boundX) {
+                        projectiles[i].velocity.x = -std::abs(projectiles[i].velocity.x) * 0.55f;
+                    } else if (projectiles[i].position.x < -boundX) {
+                        projectiles[i].velocity.x = std::abs(projectiles[i].velocity.x) * 0.55f;
+                    }
+                    if (projectiles[i].position.z > boundZ) {
+                        projectiles[i].velocity.z = -std::abs(projectiles[i].velocity.z) * 0.55f;
+                    } else if (projectiles[i].position.z < -boundZ) {
+                        projectiles[i].velocity.z = std::abs(projectiles[i].velocity.z) * 0.55f;
+                    }
+                    if (projectiles[i].position.y > maxY) {
+                        projectiles[i].velocity.y = -std::abs(projectiles[i].velocity.y) * 0.40f;
+                    }
+                    projectiles[i].position = clamped;
+                } else {
+                    detonateAndDeactivate(clamped);
+                    continue;
+                }
             }
 
-            // Update lifetime
-            projectiles[i].lifetime -= deltaTime;
-
-            // Detonate / expire with no bounce
-            if (projectiles[i].lifetime <= 0.0f) {
-                // Grenade, RPG rocket, Flashbang or smoke canister -> pop.
-                if (isGrenade || isFlashbang || isRpg || isSmoke) {
+            if (timedThrowable) {
+                // Timed grenades use fuseTimer, not the generic lifetime.
+                projectiles[i].fuseTimer -= deltaTime;
+                if (projectiles[i].fuseTimer <= 0.0f) {
                     detonateAndDeactivate(projectiles[i].position);
-                } else {
-                    projectiles[i].active = false;
-                    activeProjectiles--;
+                    continue;
                 }
-                continue;
+            } else {
+                // Update lifetime
+                projectiles[i].lifetime -= deltaTime;
+
+                // Detonate / expire with no bounce
+                if (projectiles[i].lifetime <= 0.0f) {
+                    // Grenade, RPG rocket, Flashbang or smoke canister -> pop.
+                    if (isGrenade || isFlashbang || isRpg || isSmoke) {
+                        detonateAndDeactivate(projectiles[i].position);
+                    } else {
+                        projectiles[i].active = false;
+                        activeProjectiles--;
+                    }
+                    continue;
+                }
             }
 
             // Vehicles are solid targets: AP rounds can penetrate their
             // armour and damage modules; non-penetrating rounds bounce off.
-            if (checkProjectileVehicleCollision(projectiles[i])) {
+            if (!timedThrowable && checkProjectileVehicleCollision(projectiles[i])) {
                 continue;
             }
 
-            // Check collision with enemies first
-            bool hitTarget = checkProjectileEnemyCollision(projectiles[i]);
-            if (projectiles[i].owner == 0 &&
-                ((networkClient && networkClient->isConnected()) || localBots_)) {
-                // Our own shot: remote bodies are either network-relayed or
-                // single-player bots. The hit is resolved on this client
-                // (see checkProjectileRemoteCollision).
-                hitTarget = checkProjectileRemoteCollision(projectiles[i]) || hitTarget;
+            // Check collision with enemies first. Timed grenades pass through
+            // bodies and keep rolling until their fuse expires.
+            bool hitTarget = false;
+            if (!timedThrowable) {
+                hitTarget = checkProjectileEnemyCollision(projectiles[i]);
+                if (projectiles[i].owner == 0 &&
+                    ((networkClient && networkClient->isConnected()) || localBots_)) {
+                    // Our own shot: remote bodies are either network-relayed or
+                    // single-player bots. The hit is resolved on this client
+                    // (see checkProjectileRemoteCollision).
+                    hitTarget = checkProjectileRemoteCollision(projectiles[i]) || hitTarget;
+                }
             }
             if (hitTarget && projectiles[i].active) {
                 // Smoke pops on contact regardless of who threw it. It deals
@@ -2602,7 +2757,17 @@ void Game::updateProjectiles(float deltaTime) {
 
             // Relayed bullets: stop at our own body. The shooter resolves the
             // damage; this only ends the visible bullet where it hits us.
-            if (projectiles[i].active && checkProjectilePlayerBody(projectiles[i])) {
+            if (!timedThrowable && projectiles[i].active &&
+                checkProjectilePlayerBody(projectiles[i])) {
+                continue;
+            }
+
+            // Timed grenades already resolved their map / boundary collisions
+            // above; keep their sweep state in sync and skip the generic wall
+            // test (which would otherwise detonate them on contact).
+            if (timedThrowable) {
+                projectilePrevPosInitialized[i] = true;
+                projectilePrevPos[i] = projectiles[i].position;
                 continue;
             }
 
@@ -3055,6 +3220,21 @@ void Game::updateFirePatches(float deltaTime) {
 }
 
 void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
+    // Grenade launcher shells dispatch on their selected ammunition payload.
+    if (source && source->type == 1) {
+        if (source->ammoType == ammo::GL_SMOKE) {
+            spawnSmokeCloud(position);
+            return;
+        }
+        if (source->ammoType == ammo::GL_GAS) {
+            spawnGasCloud(position);
+            return;
+        }
+        if (source->ammoType == ammo::GL_EMP) {
+            detonateEmpGrenade(position);
+            return;
+        }
+    }
     // RPG warheads carry their own explosive profile; grenades keep the
     // baseline blast. Armour interaction also follows the round type.
     const ammo::Type blastAmmo = source ? source->ammoType : ammo::FMJ;
@@ -3072,26 +3252,24 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     // without hitting the cloud directly.
     pushSmokeFromBlast(position, explosionRadius_ * 2.4f, 11.0f);
     
-    // Create big red explosion cube that will expand and fade
-    // Find an inactive explosion slot
+    // Explosion visual: a particle fireball / smoke cloud rendered by
+    // renderExplosions(). No opaque placeholder cube.
     for (int i = 0; i < MAX_EXPLOSIONS; i++) {
         if (!explosions[i].active) {
+            explosions[i] = Explosion{};
             explosions[i].position = position;
-            explosions[i].scale = 0.5f;  // Start small
-            explosions[i].maxScale = 3.0f;  // Grow to 3 units
-            explosions[i].lifetime = 0.5f;  // 0.5 seconds duration
+            explosions[i].scale = 0.5f;
+            explosions[i].maxScale = std::max(3.0f, explosionRadius_ * 0.9f);
+            explosions[i].lifetime = 0.75f;
             explosions[i].active = true;
-            explosions[i].color = glm::vec3(1.0f, 0.0f, 0.0f);  // RED
-            std::cout << "Explosion effect created! Scale: " << explosions[i].scale << std::endl;
+            explosions[i].color = glm::vec3(1.0f, 0.48f, 0.10f);
+            explosions[i].age = 0.0f;
+            explosions[i].duration = explosions[i].lifetime;
+            explosions[i].seed = static_cast<float>(
+                (std::rand() % 100000) + 1) / 100000.0f;
             break;
         }
     }
-    
-    // Also draw immediate red cube for instant feedback
-    glm::mat4 model = glm::mat4(1.0f);
-    model = glm::translate(model, position);
-    model = glm::scale(model, glm::vec3(2.0f)); // Big 2-unit cube
-    renderer.drawCube(model, glm::vec3(1.0f, 0.0f, 0.0f)); // RED color for explosion
     
     // Damage nearby enemies. Explosions have no distance falloff: touching the
     // blast (within its radius) always deals the same damage.
@@ -3127,6 +3305,66 @@ void Game::createSimpleExplosion(glm::vec3 position, const Projectile* source) {
     const bool localBlast = !source || source->owner == 0;
     if (networkClient && networkClient->isConnected() && !localBlast) {
         return;
+    }
+
+    // Sharpnel burst: even azimuth coverage with two upward layers, plus a
+    // direct radial shrapnel check for bodies just outside the fireball. The
+    // owner's own body is ignored by the projectile hit rules (blast
+    // self-damage above handles that).
+    {
+        const uint32_t owner = source ? source->owner : 0u;
+        const float shardDamage = std::max(6.0f, blastDamage * 0.18f);
+        const float seedAngle = std::abs(position.x * 1.7f +
+                                        position.z * 2.3f + position.y * 3.1f);
+        constexpr int kAzimuths = 18;
+        constexpr float kLayers[2] = {0.06f, 0.52f};
+        for (int layer = 0; layer < 2; ++layer) {
+            const float y = kLayers[layer];
+            const float ring = std::sqrt(std::max(0.0f, 1.0f - y * y));
+            for (int a = 0; a < kAzimuths; ++a) {
+                const int k = layer * kAzimuths + a;
+                const float theta = seedAngle +
+                    6.2831853f * static_cast<float>(a) /
+                        static_cast<float>(kAzimuths);
+                glm::vec3 dir(std::cos(theta) * ring, y,
+                              std::sin(theta) * ring);
+                dir = glm::normalize(dir);
+                const float speed = 13.0f + static_cast<float>((k * 7) % 9);
+                if (!createProjectile(position + dir * 0.25f, dir * speed,
+                                      0.72f, owner, 3, ammo::FMJ)) {
+                    break;
+                }
+                const int slot = lastCreatedProjectile_;
+                if (slot >= 0) {
+                    projectiles[slot].isShrapnel = true;
+                    projectiles[slot].shrapnelDamage = shardDamage;
+                    projectiles[slot].wallPower = 0.0f;
+                    projectiles[slot].damageScale = 1.0f;
+                }
+            }
+        }
+
+        // A body just outside the fireball can still catch a shrapnel hit.
+        const float shrapnelRange = explosionRadius_ * 2.4f;
+        for (int j = 0; j < MAX_ENEMIES; ++j) {
+            Enemy& enemy = enemies[j];
+            if (!enemy.active || !enemy.alive) continue;
+            const glm::vec3 enemyFeet(enemy.x, enemy.y, enemy.z);
+            const float enemyHeight =
+                bodyHeight *
+                (isUndeadMode() ? undead::def(enemy.undeadKind).scale : 1.0f) *
+                std::max(0.25f, enemy.sizeScale);
+            const float dist = distanceToBody(position, enemyFeet, enemyHeight);
+            if (dist <= explosionRadius || dist > shrapnelRange) continue;
+            const glm::vec3 chest = enemyFeet +
+                                    glm::vec3(0.0f, enemyHeight * 0.55f, 0.0f);
+            if (wallThicknessBetween(position, chest) > 0.08f) continue;
+            const float falloff = glm::clamp(
+                1.0f - (dist - explosionRadius) /
+                    std::max(0.1f, shrapnelRange - explosionRadius),
+                0.35f, 1.0f);
+            applyEnemyDamage(enemy, shardDamage * falloff);
+        }
     }
 
     // Explosions also strike nearby vehicles (the local player's own vehicle
@@ -3266,43 +3504,181 @@ void Game::updateFlashbangEffect(float deltaTime) {
 void Game::updateExplosions(float deltaTime) {
     // Update all active explosions
     for (int i = 0; i < MAX_EXPLOSIONS; i++) {
-        if (explosions[i].active) {
-            // Reduce lifetime
-            explosions[i].lifetime -= deltaTime;
-            
-            // Grow the explosion
-            float growthRate = explosions[i].maxScale / 0.5f; // Grow to max in 0.5s
-            explosions[i].scale += growthRate * deltaTime;
-            
-            // Cap at max scale
-            if (explosions[i].scale > explosions[i].maxScale) {
-                explosions[i].scale = explosions[i].maxScale;
-            }
-            
-            // Deactivate if lifetime expired
-            if (explosions[i].lifetime <= 0.0f) {
-                explosions[i].active = false;
-            }
+        if (!explosions[i].active) continue;
+        if (explosions[i].duration <= 0.0f) {
+            explosions[i].duration = std::max(0.05f,
+                                              explosions[i].lifetime);
+            explosions[i].age = 0.0f;
+            explosions[i].seed = static_cast<float>((i + 1) * 37) / 97.0f +
+                std::sin(explosions[i].position.x * 3.1f +
+                         explosions[i].position.z * 2.7f) * 0.5f;
+        }
+        explosions[i].lifetime -= deltaTime;
+        explosions[i].age += deltaTime;
+        const float growthRate = explosions[i].maxScale / 0.5f;
+        explosions[i].scale += growthRate * deltaTime;
+        if (explosions[i].scale > explosions[i].maxScale)
+            explosions[i].scale = explosions[i].maxScale;
+        if (explosions[i].lifetime <= 0.0f) {
+            explosions[i].active = false;
+            explosions[i].duration = -1.0f;
         }
     }
 }
 
 void Game::renderExplosions() {
-    // Render all active explosions
-    for (int i = 0; i < MAX_EXPLOSIONS; i++) {
-        if (explosions[i].active) {
-            glm::mat4 model = glm::mat4(1.0f);
-            model = glm::translate(model, explosions[i].position);
-            model = glm::scale(model, glm::vec3(explosions[i].scale));
-            
-            // Fade out as lifetime decreases
-            float alpha = explosions[i].lifetime / 0.5f;
-            if (alpha > 1.0f) alpha = 1.0f;
-            if (alpha < 0.0f) alpha = 0.0f;
-            
-            // Red color with alpha based on lifetime
-            glm::vec3 color = explosions[i].color * alpha;
-            renderer.drawCube(model, color);
+    // Realistic-looking particle explosion: expanding fireball puffs, a hot
+    // core flash, expanding shockwave haze and lingering smoke/sparks. Every
+    // puff is an oriented alpha-blended box, built deterministically from the
+    // explosion seed so frames animate smoothly.
+    auto rnd = [](uint32_t& state) {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) * (1.0f / 16777216.0f);
+    };
+
+    for (int i = 0; i < MAX_EXPLOSIONS; ++i) {
+        const Explosion& e = explosions[i];
+        if (!e.active) continue;
+        const bool fresh = e.duration <= 0.0f;
+        const float duration = fresh ? std::max(0.05f, e.lifetime)
+                                     : e.duration;
+        const float age = fresh ? 0.0f : e.age;
+        const float t = glm::clamp(age / duration, 0.0f, 1.0f);
+        const float fade = std::pow(1.0f - t, 1.35f);
+        if (fade <= 0.002f) continue;
+
+        const bool emp = e.color.b > e.color.r * 1.25f;
+        const float radius = std::max(0.5f, e.maxScale * 0.52f);
+        // Fast initial expansion, slowing as it ages.
+        const float expand = 1.0f - std::pow(1.0f - t, 2.6f);
+        const glm::vec3 center = e.position + glm::vec3(0.0f, radius * 0.18f, 0.0f);
+        const float seed = fresh
+            ? static_cast<float>(i + 1) * 0.371f
+            : e.seed;
+        uint32_t state = static_cast<uint32_t>(std::abs(seed) * 100000.0f) +
+                         7919u * static_cast<uint32_t>(i + 1);
+
+        auto submitPuff = [&](const glm::vec3& at, float size,
+                              const glm::vec3& color, float alpha) {
+            if (alpha <= 0.002f) return;
+            const float a = rnd(state) * 6.2831853f;
+            const float tilt = rnd(state) * 3.1415926f;
+            const float roll = rnd(state) * 6.2831853f;
+            glm::mat4 rot(1.0f);
+            rot = glm::rotate(rot, a, glm::vec3(0.0f, 1.0f, 0.0f));
+            rot = glm::rotate(rot, tilt, glm::vec3(1.0f, 0.0f, 0.0f));
+            rot = glm::rotate(rot, roll, glm::vec3(0.0f, 0.0f, 1.0f));
+            const glm::vec3 ax = glm::vec3(rot[0]) * size;
+            const glm::vec3 ay = glm::vec3(rot[1]) * size * 0.92f;
+            const glm::vec3 az = glm::vec3(rot[2]) * size;
+            renderer.submitOrientedBox(at, ax, ay, az, color,
+                                       BlendMode::Alpha, alpha);
+        };
+
+        const glm::vec3 hot(1.0f, 0.96f, 0.78f);
+        const glm::vec3 yellow(1.0f, 0.78f, 0.24f);
+        const glm::vec3 orange(1.0f, 0.34f, 0.06f);
+        const glm::vec3 deep(0.38f, 0.06f, 0.03f);
+        const glm::vec3 smokeDark(0.13f, 0.13f, 0.14f);
+        const glm::vec3 empHot(0.86f, 0.95f, 1.0f);
+        const glm::vec3 empBlue(0.18f, 0.45f, 1.0f);
+
+        // Hot core flash for the first instants.
+        if (t < 0.28f) {
+            const float coreFade = (1.0f - t / 0.28f);
+            const float coreSize = radius * (0.75f + 1.4f * t);
+            const glm::vec3 coreColor = emp ? empHot : hot;
+            submitPuff(center, coreSize, coreColor, 0.55f * coreFade);
+            submitPuff(center + glm::vec3(0.0f, 0.1f, 0.0f),
+                       coreSize * 0.72f, coreColor, 0.50f * coreFade);
+        }
+
+        // Main fireball: 34 puffs spread through the blast volume. The outer
+        // shell turns orange/red then cools to dark smoke as t advances.
+        for (int p = 0; p < 34; ++p) {
+            const float z = 2.0f * rnd(state) - 1.0f;
+            const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+            const float theta = 6.2831853f * rnd(state);
+            const float radial = 0.16f + 0.84f * std::cbrt(rnd(state));
+            const float phase = rnd(state);
+            const float puffRadius = radius * expand * radial;
+            const glm::vec3 dir(std::cos(theta) * ring, z,
+                                std::sin(theta) * ring);
+            glm::vec3 at = center + dir * puffRadius;
+            // Slight buoyant rise as the fireball cools.
+            at.y += radius * 0.25f * t * t;
+            const float heat = glm::clamp(1.0f - t * 1.55f - phase * 0.22f,
+                                          0.0f, 1.0f);
+            glm::vec3 color;
+            if (emp) {
+                color = glm::mix(empBlue, empHot, heat);
+            } else if (heat > 0.72f) {
+                color = glm::mix(yellow, hot, (heat - 0.72f) / 0.28f);
+            } else if (heat > 0.35f) {
+                color = glm::mix(orange, yellow, (heat - 0.35f) / 0.37f);
+            } else {
+                color = glm::mix(deep, orange, heat / 0.35f);
+            }
+            const float size = radius * (0.26f + 0.20f * rnd(state)) *
+                               (0.55f + 0.85f * expand);
+            const float alpha = (0.20f + 0.35f * heat) * fade *
+                                (emp ? 0.9f : 1.0f);
+            submitPuff(at, size, color, alpha);
+
+            // Outer smoke/dark shell once the fireball starts cooling.
+            if (!emp && t > 0.18f && phase > 0.34f) {
+                const float smokeT = glm::clamp((t - 0.18f) / 0.82f,
+                                                0.0f, 1.0f);
+                glm::vec3 smokeAt = center + dir * (radius * 0.85f *
+                    (0.55f + 0.55f * expand)) +
+                    glm::vec3(0.0f, radius * 0.45f * smokeT, 0.0f);
+                const glm::vec3 smokeColor = glm::mix(deep * 0.7f, smokeDark,
+                                                      smokeT);
+                submitPuff(smokeAt, radius * (0.34f + 0.22f * rnd(state)) *
+                           (0.7f + 0.6f * smokeT), smokeColor,
+                           0.26f * smokeT * (1.0f - 0.55f * t) *
+                               std::min(1.0f, fade + 0.15f));
+            }
+        }
+
+        // Expanding shockwave haze: a flat ring of faint puffs near the base.
+        if (t < 0.48f) {
+            const float shockT = t / 0.48f;
+            const float shockR = radius * (0.35f + 1.15f * shockT);
+            const float shockFade = (1.0f - shockT);
+            for (int k = 0; k < 12; ++k) {
+                const float a = 6.2831853f * static_cast<float>(k) / 12.0f +
+                                e.seed * 6.0f;
+                const glm::vec3 at = center +
+                    glm::vec3(std::cos(a) * shockR, radius * 0.06f,
+                              std::sin(a) * shockR);
+                const glm::vec3 shockColor = emp
+                    ? glm::mix(empBlue, empHot, 0.45f)
+                    : glm::mix(orange, smokeDark, 0.55f);
+                submitPuff(at, radius * (0.22f + 0.10f * shockT),
+                           shockColor, 0.12f * shockFade);
+            }
+        }
+
+        // Fast bright sparks / embers shooting outward.
+        if (t < 0.62f) {
+            const int sparks = emp ? 14 : 24;
+            for (int s = 0; s < sparks; ++s) {
+                const float z = 2.0f * rnd(state) - 1.0f;
+                const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+                const float a = 6.2831853f * rnd(state);
+                const glm::vec3 dir(std::cos(a) * ring, z,
+                                    std::sin(a) * ring);
+                const float dist = radius * (0.25f + 1.55f * t) *
+                                   (0.65f + 0.7f * rnd(state));
+                const float fadeSpark = (1.0f - t / 0.62f);
+                const glm::vec3 sparkColor = emp
+                    ? glm::mix(empBlue, empHot, rnd(state))
+                    : glm::mix(hot, orange, rnd(state));
+                submitPuff(center + dir * dist,
+                           radius * (0.025f + 0.045f * rnd(state)),
+                           sparkColor, 0.75f * fadeSpark);
+            }
         }
     }
 }
@@ -3332,6 +3708,193 @@ float segmentDistanceSq(const glm::vec3& point, const glm::vec3& a,
 }
 
 } // namespace
+
+void Game::spawnGasCloud(const glm::vec3& position) {
+    int slot = -1;
+    for (int i = 0; i < MAX_GAS_CLOUDS; ++i) {
+        if (!gasClouds_[i].active) { slot = i; break; }
+    }
+    if (slot < 0) {
+        float oldest = -1.0f;
+        for (int i = 0; i < MAX_GAS_CLOUDS; ++i) {
+            if (gasClouds_[i].age > oldest) {
+                oldest = gasClouds_[i].age;
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) return;
+    GasCloud& cloud = gasClouds_[slot];
+    cloud = GasCloud{};
+    cloud.active = true;
+    cloud.position = position;
+    cloud.velocity = glm::vec3(0.0f);
+    cloud.age = 0.0f;
+    cloud.lifetime = 9.0f;
+    cloud.tickTimer = 0.0f;
+    cloud.radius = 4.2f;
+    cloud.height = 3.4f;
+    cloud.dps = 14.0f;
+    cloud.seed = static_cast<float>((slot + 1) * 131) +
+                 position.x * 17.0f + position.z * 11.0f;
+    playSoundEffect("flashbang_explode", position, 0.55f, 0.72f);
+    std::cout << "Gas cloud released at (" << position.x << ", "
+              << position.y << ", " << position.z << ")" << std::endl;
+}
+
+void Game::updateGasClouds(float deltaTime) {
+    for (GasCloud& cloud : gasClouds_) {
+        if (!cloud.active) continue;
+        cloud.age += deltaTime;
+        // Slow buoyant drift, damped so the cloud stays around the fight.
+        cloud.position.y += 0.05f * deltaTime;
+        if (glm::dot(cloud.velocity, cloud.velocity) > 1.0e-4f) {
+            cloud.position += cloud.velocity * deltaTime;
+            cloud.velocity *= std::exp(-2.0f * deltaTime);
+        }
+        if (cloud.age >= cloud.lifetime) {
+            cloud.active = false;
+            continue;
+        }
+        cloud.tickTimer -= deltaTime;
+        if (cloud.tickTimer > 0.0f) continue;
+        cloud.tickTimer += 0.5f;
+        const float tickDamage = cloud.dps * 0.5f;
+        for (int j = 0; j < MAX_ENEMIES; ++j) {
+            Enemy& enemy = enemies[j];
+            if (!enemy.active || !enemy.alive) continue;
+            const glm::vec3 enemyFeet(enemy.x, enemy.y, enemy.z);
+            const float enemyHeight =
+                bodyHeight *
+                (isUndeadMode() ? undead::def(enemy.undeadKind).scale : 1.0f) *
+                std::max(0.25f, enemy.sizeScale);
+            if (distanceToBody(cloud.position, enemyFeet, enemyHeight) < cloud.radius) {
+                applyEnemyDamage(enemy, tickDamage);
+            }
+        }
+        if (!isDead && !spectatorMode) {
+            const float d = distanceToStanceBody(
+                cloud.position, playerPos, camera.Yaw,
+                static_cast<uint8_t>(stance_));
+            if (d < cloud.radius) {
+                damagePlayer(tickDamage, ammo::FMJ, &cloud.position, nullptr,
+                             false, false);
+            }
+        }
+        if (localBots_) {
+            const auto views = localBots_->views();
+            for (const auto& v : views) {
+                if (v.isDead) continue;
+                const float dist = distanceToStanceBody(
+                    cloud.position, v.position, v.yaw, 0);
+                if (dist < cloud.radius) damageLocalBot(v.id, tickDamage);
+            }
+        }
+    }
+}
+
+void Game::renderGasClouds() {
+    // Gas uses the same soft volumetric puff construction as smoke, but with
+    // noticeably bigger particles and a sickly green haze.
+    constexpr int kPuffs = 220;
+    for (const GasCloud& cloud : gasClouds_) {
+        if (!cloud.active) continue;
+        const float fadeIn = glm::clamp(cloud.age / 0.55f, 0.0f, 1.0f);
+        const float fadeOut = glm::clamp((cloud.lifetime - cloud.age) / 2.2f,
+                                         0.0f, 1.0f);
+        const float fade = std::min(fadeIn, fadeOut);
+        if (fade <= 0.002f) continue;
+        const float grow = 0.78f + 0.22f * fadeIn;
+        const float pulse = 0.90f + 0.10f * std::sin(cloud.age * 3.2f);
+
+        for (int i = 0; i < kPuffs; ++i) {
+            uint32_t rng = static_cast<uint32_t>(
+                static_cast<int>(cloud.seed * 97.0f) + i * 7919);
+            const float r0 = smokeRand(rng);
+            const float r1 = smokeRand(rng);
+            const float r2 = smokeRand(rng);
+            const float r3 = smokeRand(rng);
+            const float r4 = smokeRand(rng);
+
+            const float z = 2.0f * r0 - 1.0f;
+            const float ring = std::sqrt(std::max(0.0f, 1.0f - z * z));
+            const float theta = 6.2831853f * r1;
+            // Gas fills a larger, billowing volume with bigger particles.
+            const float radial = 0.16f + 0.92f * std::cbrt(r2);
+            const glm::vec3 offset(
+                std::cos(theta) * ring * cloud.radius * radial,
+                z * cloud.height * 0.52f * radial +
+                    cloud.height * 0.18f,
+                std::sin(theta) * ring * cloud.radius * radial);
+            const glm::vec3 center = cloud.position + offset;
+
+            const float rim = glm::clamp((radial - 0.72f) / 0.28f, 0.0f, 1.0f);
+            const float edge = 1.0f - rim * rim * (3.0f - 2.0f * rim);
+            // Much larger particles than smoke: 1.5..2.4 world units per puff.
+            const float puffSize = (1.35f + 0.75f * r3) * grow *
+                                   (0.80f + 0.25f * edge);
+            const float baseAlpha = fade * (0.30f + 0.16f * edge) * pulse;
+            const float heightMix = glm::clamp(z * 0.5f + 0.5f, 0.0f, 1.0f);
+            const glm::vec3 shade = glm::mix(
+                glm::vec3(0.10f, 0.30f, 0.08f),
+                glm::vec3(0.30f, 0.64f, 0.16f),
+                heightMix) * (0.72f + 0.25f * r4);
+
+            auto submitPuff = [&](float scale, float alpha, float yaw,
+                                  float tilt, float roll) {
+                if (alpha <= 0.001f) return;
+                glm::mat4 rot(1.0f);
+                rot = glm::rotate(rot, glm::radians(yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+                rot = glm::rotate(rot, glm::radians(tilt), glm::vec3(1.0f, 0.0f, 0.0f));
+                rot = glm::rotate(rot, glm::radians(roll), glm::vec3(0.0f, 0.0f, 1.0f));
+                const glm::vec3 ax = glm::vec3(rot[0]) * (puffSize * scale);
+                const glm::vec3 ay = glm::vec3(rot[1]) * (puffSize * scale * 0.90f);
+                const glm::vec3 az = glm::vec3(rot[2]) * (puffSize * scale);
+                renderer.submitOrientedBox(center, ax, ay, az, shade,
+                                           BlendMode::Alpha, alpha);
+            };
+            submitPuff(1.0f, baseAlpha * 0.55f, r1 * 360.0f, r2 * 180.0f,
+                       r3 * 360.0f);
+            submitPuff(0.76f, baseAlpha * 0.42f, r2 * 360.0f, r3 * 180.0f,
+                       r0 * 360.0f);
+        }
+    }
+}
+
+void Game::detonateEmpGrenade(const glm::vec3& position) {
+    const float radius = std::max(5.0f, explosionRadius_ * 1.35f);
+    const float stunSeconds = 4.0f;
+    spawnDroneBangFx(position, AbilityGadget::EMP_DRONE, true);
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        Enemy& enemy = enemies[i];
+        if (!enemy.active || !enemy.alive) continue;
+        if (glm::length(glm::vec3(enemy.x, enemy.y, enemy.z) - position) >
+            radius + 0.5f) continue;
+        enemy.flashTimer = std::max(enemy.flashTimer, stunSeconds);
+    }
+    if (localBots_) {
+        localBots_->applyEmpInRadius(position, radius, stunSeconds,
+                                     playerTeam & 1);
+    }
+    for (int i = 0; i < MAX_REMOTE_PLAYERS; ++i) {
+        RemotePlayer& remote = remotePlayers[i];
+        if (!remote.active || remote.isDead) continue;
+        if (glm::length(remote.position - position) > radius) continue;
+        remote.anim.damage = std::max(remote.anim.damage, 0.6f);
+        addTracerReveal(remote.position, remote.id, remote.team, 2.0f);
+    }
+    // EMP also scrambles nearby vehicles' electronics.
+    for (int i = 0; i < vehicleCount_; ++i) {
+        vehicles::Vehicle& v = vehicleList_[i];
+        if (!v.active || v.destroyed) continue;
+        if (glm::length(v.position - position) > radius) continue;
+        applyVehicleDamage(i, 18.0f, ammo::FMJ, position,
+                           v.position + glm::vec3(0.0f, 0.6f, 0.0f),
+                           v.position - position, false, 1);
+    }
+    std::cout << "EMP grenade detonated at (" << position.x << ", "
+              << position.y << ", " << position.z << ")" << std::endl;
+}
 
 void Game::spawnSmokeCloud(const glm::vec3& position) {
     // Prefer an unused slot; when all are busy, recycle the oldest cloud so a
@@ -4010,6 +4573,9 @@ void Game::spawnEnemy(const glm::vec3& position) {
 }
 
 float Game::ammoDamage(const Projectile& projectile, float zoneMultiplier) const {
+    if (projectile.isShrapnel) {
+        return projectile.shrapnelDamage * projectile.damageScale * zoneMultiplier;
+    }
     const float range = ammo::rangeScale(projectile.ammoType,
                                          projectile.distanceTravelled);
     return humanoid::projectileBaseDamage(projectile.type) *

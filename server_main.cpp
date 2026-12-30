@@ -473,7 +473,8 @@ int main(int argc, char* argv[]) {
                 (w == 10 && player->primary != 3) ||
                 (w == 11 && player->primary != 4) ||
                 (w == 12 && !player->hasAPMine) ||
-                (w == 13 && !player->hasSmokeGrenade);
+                (w == 13 && !player->hasSmokeGrenade) ||
+                (w == 16 && player->primary != 6);
             if (invalid) player->weaponId = 0;
         }
 
@@ -916,6 +917,7 @@ int main(int argc, char* argv[]) {
                 case 10: return player->primary == 3;      // RPG
                 case 11: return player->primary == 4;      // gatling
                 case 14: return player->primary == 5;      // flamethrower
+                case 16: return player->primary == 6;      // grenade launcher
                 case 15: return player->melee == economy::MELEE_SHIELD;
                 default: return false;
             }
@@ -992,6 +994,9 @@ int main(int argc, char* argv[]) {
                     refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_PRIMARY_FLAMETHROWER:
                     if (player->primary != 5) return;
+                    refund = roles::priceFor(roleId, item); player->primary = 0; break;
+                case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:
+                    if (player->primary != 6) return;
                     refund = roles::priceFor(roleId, item); player->primary = 0; break;
                 case economy::ITEM_SIDEARM_PRO_PISTOL:
                     if (player->sidearm != 1) return;
@@ -1108,6 +1113,10 @@ int main(int argc, char* argv[]) {
             case economy::ITEM_PRIMARY_FLAMETHROWER:
                 if (economic && player->primary == 5) return;
                 player->primary = 5;
+                break;
+            case economy::ITEM_PRIMARY_GRENADE_LAUNCHER:
+                if (economic && player->primary == 6) return;
+                player->primary = 6;
                 break;
             case economy::ITEM_SIDEARM_PISTOL:
                 player->sidearm = 0;

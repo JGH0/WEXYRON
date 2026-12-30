@@ -30,7 +30,8 @@ public:
         AP_MINE,         ///< grenade slot: anti-personnel mine (placed)
         SMOKE_GRENADE,   ///< grenade slot: smoke screen (vision denial)
         FLAMETHROWER,    ///< primary: continuous burning fuel jet
-        SHIELD           ///< melee slot: riot shield with viewport + upgrades
+        SHIELD,          ///< melee slot: riot shield with viewport + upgrades
+        GRENADE_LAUNCHER ///< primary: launches impact / timed bouncing grenades
     };
 
     /// Weapon categories. The player carries at most one PRIMARY, one SIDEARM,
@@ -64,6 +65,7 @@ public:
             case RPG:
             case GATLING_GUN:
             case FLAMETHROWER:
+            case GRENADE_LAUNCHER:
             default:           return SLOT_PRIMARY;
         }
     }
@@ -130,7 +132,7 @@ public:
     bool isFirearm() const {
         return type == PISTOL || type == PRO_PISTOL || type == PUMP_SHOTGUN ||
                type == SNIPER || type == RPG || type == GATLING_GUN ||
-               type == FLAMETHROWER;
+               type == FLAMETHROWER || type == GRENADE_LAUNCHER;
     }
     float reloadSeconds() const {
         return weapon_defs::reloadSeconds(static_cast<int>(type));
@@ -286,6 +288,9 @@ public:
  */
 class Grenade : public Weapon {
 public:
+    /// Hand grenades are time-fused: they bounce off walls, slide on the
+    /// floor and detonate when the fuse burns out.
+    static constexpr float kFuseSeconds = 4.5f;
     Grenade(int count = 3, bool infiniteAmmo = false);
     void shoot(Game* game) override;
 };
@@ -295,8 +300,26 @@ public:
  */
 class Flashbang : public Weapon {
 public:
+    /// Thrown flashbangs are time-fused and bounce/slide like HE grenades.
+    static constexpr float kFuseSeconds = 2.5f;
     Flashbang(int count = 2, bool infiniteAmmo = false);
     void shoot(Game* game) override;
+};
+
+/**
+ * @brief Grenade launcher (primary weapon).
+ *
+ * Launches time-fused grenades that bounce off walls and slide on the floor
+ * before detonating. It is visually distinct from the RPG rocket launcher.
+ */
+class GrenadeLauncher : public Weapon {
+public:
+    static constexpr float kImpactVelocity = 58.0f;
+    static constexpr float kTimedVelocity = 52.0f;
+    static constexpr float kTimedFuseSeconds = 2.5f;
+    GrenadeLauncher();
+    void shoot(Game* game) override;
+    void altAttack(Game* game) override;
 };
 
 /**
@@ -307,6 +330,8 @@ public:
  */
 class SmokeGrenade : public Weapon {
 public:
+    /// Short-fused smoke canister: bounces / slides, then pops its cloud.
+    static constexpr float kFuseSeconds = 1.5f;
     SmokeGrenade(int count = 2, bool infiniteAmmo = false);
     void shoot(Game* game) override;
 };

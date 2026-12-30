@@ -394,7 +394,8 @@ void Game::applyRolePassiveWeapons(bool refill) {
     const float reserveScale = assaulter ? 1.5f : 1.0f;
 
     const WeaponType guns[] = {PISTOL, PRO_PISTOL, PUMP_SHOTGUN, SNIPER,
-                               RPG, GATLING_GUN, FLAMETHROWER};
+                               RPG, GATLING_GUN, FLAMETHROWER,
+                               GRENADE_LAUNCHER};
     for (WeaponType gun : guns) {
         Weapon* weapon = weaponInstance(gun);
         if (!weapon) continue;
@@ -1064,8 +1065,9 @@ bool Game::activateSecondaryAbility() {
                 playDryFire();
                 return false;
             }
+            // The class launcher fires a direct-impact grenade.
             if (!createProjectile(camera.Position, camera.Front * 65.0f,
-                                  3.0f, 0, 1)) {
+                                  3.0f, 0, 1, ammo::FMJ, 0)) {
                 playDryFire();
                 return false;
             }
